@@ -84,9 +84,9 @@ class AgyBridgeState:
             prompt,
             "--output-format",
             "stream-json",
-            "--mode",
-            self.mode,
         ]
+        if self.mode and self.mode != "default":
+            cmd.extend(["--mode", self.mode])
         if self.conversation_id:
             cmd.extend(["--conversation", self.conversation_id])
         if model and model != "default":
@@ -102,13 +102,11 @@ class AgyBridgeState:
         out_text = stdout.decode("utf-8", errors="replace").strip()
         err_text = stderr.decode("utf-8", errors="replace").strip()
 
-        if proc.returncode != 0:
-            raise RuntimeError(err_text or out_text or f"agy exited with code {proc.returncode}")
-
         deltas: list[str] = []
         final_response = ""
+        result_error = ""
         usage = None
-        tool_notes: list[str] = []
+        tools_done: list[dict] = []
 
         for raw_line in out_text.splitlines():
             line = raw_line.strip()
@@ -129,26 +127,49 @@ class AgyBridgeState:
                     self.conversation_id = su["conversation_id"]
                 if su.get("text_delta"):
                     deltas.append(su["text_delta"])
-                if su.get("step_type") not in (None, "user_input", "agent_response") and su.get("state") == "DONE":
-                    tool_notes.append(str(su.get("step_type")))
+                if su.get("step_type") == "tool" and su.get("state") == "DONE":
+                    tinfo = su.get("tool_info") or {}
+                    tname = su.get("tool_name") or tinfo.get("name") or "tool"
+                    targs = tinfo.get("parameters") or {}
+                    toutput = str(tinfo.get("output") or "")
+                    tools_done.append(
+                        {
+                            "name": tname,
+                            "args": targs,
+                            "output": toutput[:2000],
+                            "status": "done",
+                        }
+                    )
             elif ev_type == "result":
                 res = ev.get("result") or {}
                 if res.get("conversation_id"):
                     self.conversation_id = res["conversation_id"]
                 if res.get("response"):
                     final_response = str(res["response"]).strip()
+                if res.get("error"):
+                    result_error = str(res["error"]).strip()
                 if res.get("usage"):
                     usage = res["usage"]
 
+        if proc.returncode != 0 and not final_response and not deltas:
+            raise RuntimeError(result_error or err_text or out_text or f"agy exited with code {proc.returncode}")
+
         streamed_text = "".join(deltas).strip()
         reply = final_response or streamed_text
-        if not reply and tool_notes:
-            reply = f"(Completed steps: {', '.join(tool_notes)})"
-        if not reply:
-            reply = "(No text response returned — check your Antigravity session or try rephrasing.)"
+        if not reply and result_error:
+            reply = f"Error: {result_error}"
+        elif not reply and tools_done:
+            summary = "\n".join(
+                f"- `{t['name']}`" + (f": {t['output'].splitlines()[-1][:140]}" if t["output"] else "")
+                for t in tools_done
+            )
+            reply = f"Completed tool calls:\n{summary}"
+        elif not reply:
+            reply = "(No text response returned — try rephrasing or starting a new conversation.)"
 
         return {
             "reply": reply,
+            "tools": tools_done,
             "conversationId": self.conversation_id,
             "usage": usage,
         }
@@ -251,7 +272,7 @@ def main():
     parser.add_argument("--workspace", default=os.getcwd(), help="Workspace directory")
     parser.add_argument("--host", default="127.0.0.1", help="Bind address (default 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8766, help="Port (default 8766)")
-    parser.add_argument("--mode", default="auto", help="agy execution mode (auto, accept-edits, plan)")
+    parser.add_argument("--mode", default="default", help="Optional agy execution mode (default, accept-edits, plan)")
     parser.add_argument("--agy", default=None, help="Path to agy executable")
     parser.add_argument("--token", default="", help="Bearer token (auto-generated if omitted)")
     args = parser.parse_args()

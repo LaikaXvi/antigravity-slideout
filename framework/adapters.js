@@ -217,7 +217,7 @@
 
   // 2. Custom HTTP JSON / SSE Endpoint adapter
   register("http", {
-    async send({ messages, context, config, signal, onToken }) {
+    async send({ messages, context, config, signal, onToken, onToolEvent }) {
       if (!config.endpointUrl) {
         throw new Error("Set an Endpoint URL in Settings first.");
       }
@@ -259,6 +259,16 @@
 
       try {
         const data = JSON.parse(res.text);
+        if (Array.isArray(data.tools) && typeof onToolEvent === "function") {
+          for (const t of data.tools) {
+            onToolEvent({
+              status: t.status || "done",
+              name: t.name || "tool",
+              args: t.args || {},
+              result: t.output || undefined,
+            });
+          }
+        }
         return (
           data.reply ||
           data.content ||
