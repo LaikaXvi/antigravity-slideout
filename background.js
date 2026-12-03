@@ -1,3 +1,61 @@
+const VERSION_URL =
+  "https://github.com/LaikaXvi/antigravity-slideout/releases/download/latest/version.json";
+const UPDATE_ALARM = "ag-check-updates";
+
+function compareVersions(a, b) {
+  const pa = String(a || "0").split(".").map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || "0").split(".").map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+  }
+  return 0;
+}
+
+async function checkForUpdates() {
+  try {
+    const res = await fetch(`${VERSION_URL}?t=${Date.now()}`, { cache: "no-store" });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const current = chrome.runtime.getManifest().version;
+    const hasUpdate = Boolean(data.version && compareVersions(data.version, current) > 0);
+    await chrome.storage.local.set({
+      agLatestRelease: {
+        version: data.version || current,
+        downloadUrl: data.downloadUrl || "",
+        hasUpdate,
+        checkedAt: Date.now(),
+      },
+    });
+    if (hasUpdate) {
+      await chrome.action.setBadgeText({ text: "NEW" });
+      await chrome.action.setBadgeBackgroundColor({ color: "#1a73e8" });
+      await chrome.action.setTitle({
+        title: `Antigravity Slide-Out (Update v${data.version} available)`,
+      });
+    } else {
+      await chrome.action.setBadgeText({ text: "" });
+      await chrome.action.setTitle({
+        title: "Toggle Antigravity Slide-Out (Alt+Shift+A)",
+      });
+    }
+    return { current, latest: data.version, hasUpdate, downloadUrl: data.downloadUrl };
+  } catch {
+    return null;
+  }
+}
+
+function scheduleUpdateChecks() {
+  chrome.alarms.create(UPDATE_ALARM, { periodInMinutes: 30 });
+  checkForUpdates();
+}
+
+chrome.runtime.onInstalled.addListener(scheduleUpdateChecks);
+chrome.runtime.onStartup.addListener(scheduleUpdateChecks);
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === UPDATE_ALARM) checkForUpdates();
+});
+
 async function toggleInTab(tabId) {
   if (!tabId) return;
   try {
@@ -39,6 +97,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     chrome.tabs.create({ url: msg.url });
     sendResponse({ ok: true });
     return false;
+  }
+
+  if (msg?.type === "AG_CHECK_UPDATES") {
+    checkForUpdates().then((info) => sendResponse(info || { error: "Could not reach GitHub." }));
+    return true;
   }
 
   if (msg?.type === "AG_PROXY_FETCH") {

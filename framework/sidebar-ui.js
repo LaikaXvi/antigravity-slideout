@@ -555,6 +555,18 @@
           : "0.0.0";
       versionLabel.textContent = "Checking…";
       try {
+        if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+          const info = await chrome.runtime.sendMessage({ type: "AG_CHECK_UPDATES" });
+          if (info && info.latest) {
+            if (info.hasUpdate) {
+              const dl = info.downloadUrl || `https://github.com/${UPDATE_REPO}/releases/latest`;
+              versionLabel.innerHTML = `Update <a href="${escapeHtml(dl)}" target="_blank" rel="noopener noreferrer">v${escapeHtml(info.latest)}</a> ready`;
+            } else {
+              versionLabel.textContent = `v${current} (up to date)`;
+            }
+            return;
+          }
+        }
         const res = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, {
           headers: { Accept: "application/vnd.github+json" },
         });
