@@ -16,6 +16,8 @@ import json
 import os
 import secrets
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import uvicorn
@@ -76,10 +78,30 @@ class PersistentAgyBridge:
         self.workspace = workspace
         self.token = token
         self.proc: asyncio.subprocess.Process | None = None
+        self.stderr_task: asyncio.Task | None = None
         self.active_model: str | None = None
         self.conversation_id: str | None = None
         self.cached_models: list[dict] | None = None
         self.lock = asyncio.Lock()
+
+    @staticmethod
+    def _win_creationflags() -> int:
+        if sys.platform != "win32":
+            return 0
+        return subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+
+    async def _drain_stderr(self, stream: asyncio.StreamReader | None):
+        if stream is None:
+            return
+        try:
+            while True:
+                line = await stream.readline()
+                if not line:
+                    break
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            pass
 
     async def list_models(self, force: bool = False) -> list[dict]:
         if self.cached_models is not None and not force:
@@ -89,7 +111,8 @@ class PersistentAgyBridge:
             "models",
             cwd=self.workspace,
             stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+            creationflags=self._win_creationflags(),
         )
         stdout, _ = await proc.communicate()
         models = []
@@ -107,6 +130,13 @@ class PersistentAgyBridge:
         return models
 
     async def close_process(self):
+        if self.stderr_task is not None:
+            self.stderr_task.cancel()
+            try:
+                await self.stderr_task
+            except Exception:
+                pass
+            self.stderr_task = None
         if self.proc is not None:
             try:
                 if self.proc.stdin and not self.proc.stdin.is_closing():
@@ -150,7 +180,9 @@ class PersistentAgyBridge:
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            creationflags=self._win_creationflags(),
         )
+        self.stderr_task = asyncio.create_task(self._drain_stderr(self.proc.stderr))
         self.active_model = target
 
         # Drain the initial "init" event so the process is warm and ready
