@@ -86,10 +86,13 @@ jobs:
           unzip -l antigravity-slideout.zip
 
       - name: Optional CRX3 & Chromium updates.xml (when CRX_PRIVATE_KEY secret is set)
-        if: ${{ secrets.CRX_PRIVATE_KEY != '' }}
         env:
           CRX_PRIVATE_KEY: ${{ secrets.CRX_PRIVATE_KEY }}
         run: |
+          if [ -z "$CRX_PRIVATE_KEY" ]; then
+            echo "CRX_PRIVATE_KEY secret not set; skipping CRX3 signing."
+            exit 0
+          fi
           npx --yes crx3 -p <(printf "%s" "$CRX_PRIVATE_KEY") -o antigravity-slideout.crx dist-ext
           EXT_ID=$(node -e '
             const crypto = require("crypto");
