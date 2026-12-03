@@ -902,7 +902,7 @@
                       : "");
                   return (
                     `<details class="ag-tool-card">` +
-                    `<summary><span class="ag-tool-name">${escapeHtml(t.name)}</span>` +
+                    `<summary><span class="ag-tool-name">${escapeHtml(t.label || t.name)}</span>` +
                     `<span class="ag-tool-state ag-${escapeHtml(t.status)}">${escapeHtml(t.status)}</span></summary>` +
                     `<div class="ag-tool-args">${escapeHtml(detail)}</div>` +
                     `</details>`
@@ -912,14 +912,17 @@
               `</div>`;
           }
           const isPending = msg.content === "…";
-          const bodyHtml = isPending
-            ? `<div class="ag-thinking" aria-label="Thinking"><span></span><span></span><span></span></div>`
-            : renderMarkdown(msg.content);
-          bubble.innerHTML = toolsHtml + bodyHtml;
+          const bodyHtml = isPending ? "" : renderMarkdown(msg.content);
+          const statusHtml = msg.status
+            ? `<div class="ag-live-status" aria-live="polite"><span class="ag-live-dot" aria-hidden="true"></span><span class="ag-live-text">${escapeHtml(
+                msg.status
+              )}</span></div>`
+            : "";
+          bubble.innerHTML = toolsHtml + bodyHtml + statusHtml;
         }
         row.appendChild(bubble);
 
-        if (msg.role === "assistant" && msg.content && msg.content !== "…" && !msg.isError) {
+        if (msg.role === "assistant" && msg.content && msg.content !== "…" && !msg.status && !msg.isError) {
           const actions = document.createElement("div");
           actions.className = "ag-msg-actions";
           actions.innerHTML = `<button type="button" class="ag-msg-action-btn ag-msg-copy-btn" data-msg-index="${idx}">Copy</button>`;
@@ -948,7 +951,7 @@
 
       const context = this._collectPageContext();
       this.messages.push({ role: "user", content: text });
-      const assistantMsg = { role: "assistant", content: "…", tools: [] };
+      const assistantMsg = { role: "assistant", content: "…", tools: [], status: "Thinking…" };
       this.messages.push(assistantMsg);
       this._renderMessages();
 
@@ -969,6 +972,10 @@
               started = true;
             }
             assistantMsg.content += chunk;
+            this._renderMessages();
+          },
+          onStatus: (statusText) => {
+            assistantMsg.status = statusText;
             this._renderMessages();
           },
           onToolEvent: (ev) => {
@@ -995,6 +1002,7 @@
           assistantMsg.isError = true;
         }
       } finally {
+        assistantMsg.status = "";
         this._resolveConfirm(false);
         this.abortController = null;
         this._setStreaming(false);

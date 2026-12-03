@@ -90,9 +90,29 @@
     return chunks.join("\n\n").trim();
   }
 
+  function formatActionLabel(name, args = {}) {
+    const n = String(name || "").toLowerCase();
+    const rawPath = args.path || args.Path || args.TargetFile || "";
+    const base = rawPath ? String(rawPath).split(/[\\/]/).pop() : "";
+    if (n === "read_page") return "Reading current page…";
+    if (n === "click_element") return `Clicking ${args.text || args.selector || "element"}…`;
+    if (n === "type_text") return "Typing into page…";
+    if (n === "scroll_page") return `Scrolling ${args.direction || "page"}…`;
+    if (n === "navigate") return "Navigating…";
+    if (n === "read_file" || n === "view_file") return base ? `Reading ${base}…` : "Reading file…";
+    if (n === "write_file" || n === "write_to_file") return base ? `Writing ${base}…` : "Writing file…";
+    if (n === "edit_file" || n === "replace_file_content") return base ? `Editing ${base}…` : "Editing file…";
+    if (n === "list_dir") return base ? `Listing ${base}…` : "Listing workspace…";
+    if (n === "run_command") {
+      const cmd = String(args.command || args.CommandLine || "").trim().slice(0, 36);
+      return cmd ? `Running ${cmd}…` : "Running command…";
+    }
+    return n ? `Working on ${n.replace(/_/g, " ")}…` : "Working…";
+  }
+
   // 1. Google Gemini API adapter with multi-step tool calling
   register("gemini", {
-    async send({ messages, context, config, signal, onToolEvent, confirmTool }) {
+    async send({ messages, context, config, signal, onToolEvent, onStatus, confirmTool }) {
       if (!config.apiKey) {
         throw new Error("Enter your Gemini API key in Settings (gear icon).");
       }
@@ -140,6 +160,7 @@
           throw err;
         }
 
+        onStatus?.(step === 0 ? "Thinking…" : "Working…");
         const body = { contents };
         if (tools.length) body.tools = tools;
 
@@ -173,8 +194,10 @@
         for (const callPart of functionCalls) {
           const { name, args = {} } = callPart.functionCall;
           const isSensitive = toolsLib?.SENSITIVE_TOOLS?.has(name);
+          const label = formatActionLabel(name, args);
 
-          onToolEvent?.({ status: "running", name, args });
+          onStatus?.(label);
+          onToolEvent?.({ status: "running", name, label, args });
 
           let result;
           if (isSensitive && !config.autoApproveTools && typeof confirmTool === "function") {
@@ -217,7 +240,7 @@
 
   // 2. Custom HTTP JSON / SSE Endpoint adapter (streams SSE live when supported)
   register("http", {
-    async send({ messages, context, config, signal, onToken, onToolEvent }) {
+    async send({ messages, context, config, signal, onToken, onToolEvent, onStatus }) {
       if (!config.endpointUrl) {
         throw new Error("Set an Endpoint URL in Settings first.");
       }
@@ -264,6 +287,9 @@
               if (!raw || raw === "[DONE]") continue;
               try {
                 const parsed = JSON.parse(raw);
+                if (parsed.status && typeof onStatus === "function") {
+                  onStatus(parsed.status);
+                }
                 if (parsed.tool && typeof onToolEvent === "function") {
                   onToolEvent(parsed.tool);
                 }

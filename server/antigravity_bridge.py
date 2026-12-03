@@ -41,6 +41,35 @@ def find_agy_binary(explicit: str | None = None) -> str:
     )
 
 
+def format_tool_action(name: str, args: dict) -> str:
+    args = args or {}
+    n = (name or "").lower()
+    raw_path = args.get("Path") or args.get("TargetFile") or args.get("path") or args.get("DirectoryPath") or ""
+    base = Path(str(raw_path)).name if raw_path else ""
+
+    if n in ("view_file", "read_file", "read_resource"):
+        return f"Reading {base}" if base else "Reading file…"
+    if n in ("write_to_file", "write_file"):
+        return f"Writing {base}" if base else "Writing file…"
+    if n in ("replace_file_content", "multi_replace_file_content", "edit_file", "sed_file"):
+        return f"Editing {base}" if base else "Editing file…"
+    if n == "run_command":
+        summary = args.get("toolSummary") or args.get("CommandLine") or args.get("command") or ""
+        short = str(summary).strip().splitlines()[0][:42] if summary else ""
+        return f"Running {short}…" if short else "Running command…"
+    if n in ("list_dir", "find_by_name", "grep_search"):
+        return f"Searching {base}" if base else "Searching workspace…"
+    if n == "search_web":
+        q = str(args.get("query") or "").strip()[:36]
+        return f'Searching "{q}"…' if q else "Searching the web…"
+    if n == "read_url_content":
+        return "Reading web page…"
+    if n.startswith("browser_") or n in ("open_browser_url", "read_browser_page"):
+        return "Operating browser…"
+    label = n.replace("_", " ").strip()
+    return f"Working on {label}…" if label else "Working…"
+
+
 class PersistentAgyBridge:
     def __init__(self, agy_bin: str, workspace: str, token: str):
         self.agy_bin = agy_bin
@@ -149,6 +178,7 @@ class PersistentAgyBridge:
             payload = json.dumps({"event": "user", "message": {"content": prompt}}) + "\n"
             proc.stdin.write(payload.encode("utf-8"))
             await proc.stdin.drain()
+            yield {"status": "Thinking…"}
 
             deltas: list[str] = []
             tools_done: list[dict] = []
@@ -198,17 +228,21 @@ class PersistentAgyBridge:
                         targs = tinfo.get("parameters") or {}
                         state = (su.get("state") or "").upper()
                         if state == "ACTIVE":
-                            yield {"tool": {"name": tname, "args": targs, "status": "running"}}
+                            action_label = format_tool_action(tname, targs)
+                            yield {"status": action_label}
+                            yield {"tool": {"name": tname, "label": action_label, "args": targs, "status": "running"}}
                         elif state == "DONE":
                             toutput = str(tinfo.get("output") or "")
                             tool_obj = {
                                 "name": tname,
+                                "label": format_tool_action(tname, targs),
                                 "args": targs,
                                 "output": toutput[:2000],
                                 "status": "done",
                             }
                             tools_done.append(tool_obj)
                             yield {"tool": tool_obj}
+                            yield {"status": "Working…"}
                 elif ev_type == "result":
                     res = ev.get("result") or {}
                     if res.get("conversation_id"):
