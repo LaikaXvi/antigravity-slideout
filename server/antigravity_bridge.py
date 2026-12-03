@@ -83,7 +83,7 @@ class AgyBridgeState:
             "-p",
             prompt,
             "--output-format",
-            "json",
+            "stream-json",
             "--mode",
             self.mode,
         ]
@@ -105,27 +105,52 @@ class AgyBridgeState:
         if proc.returncode != 0:
             raise RuntimeError(err_text or out_text or f"agy exited with code {proc.returncode}")
 
-        # agy --output-format json prints a JSON object on the final line
-        payload = None
-        for line in reversed(out_text.splitlines()):
-            line = line.strip()
-            if line.startswith("{") and line.endswith("}"):
-                try:
-                    payload = json.loads(line)
-                    break
-                except json.JSONDecodeError:
-                    continue
+        deltas: list[str] = []
+        final_response = ""
+        usage = None
+        tool_notes: list[str] = []
 
-        if payload is None:
-            return {"reply": out_text, "conversationId": self.conversation_id}
+        for raw_line in out_text.splitlines():
+            line = raw_line.strip()
+            if not (line.startswith("{") and line.endswith("}")):
+                continue
+            try:
+                ev = json.loads(line)
+            except json.JSONDecodeError:
+                continue
 
-        if payload.get("conversation_id"):
-            self.conversation_id = payload["conversation_id"]
+            if ev.get("conversation_id"):
+                self.conversation_id = ev["conversation_id"]
+
+            ev_type = ev.get("event")
+            if ev_type == "step_update":
+                su = ev.get("step_update") or {}
+                if su.get("conversation_id"):
+                    self.conversation_id = su["conversation_id"]
+                if su.get("text_delta"):
+                    deltas.append(su["text_delta"])
+                if su.get("step_type") not in (None, "user_input", "agent_response") and su.get("state") == "DONE":
+                    tool_notes.append(str(su.get("step_type")))
+            elif ev_type == "result":
+                res = ev.get("result") or {}
+                if res.get("conversation_id"):
+                    self.conversation_id = res["conversation_id"]
+                if res.get("response"):
+                    final_response = str(res["response"]).strip()
+                if res.get("usage"):
+                    usage = res["usage"]
+
+        streamed_text = "".join(deltas).strip()
+        reply = final_response or streamed_text
+        if not reply and tool_notes:
+            reply = f"(Completed steps: {', '.join(tool_notes)})"
+        if not reply:
+            reply = "(No text response returned — check your Antigravity session or try rephrasing.)"
 
         return {
-            "reply": (payload.get("response") or "").strip(),
+            "reply": reply,
             "conversationId": self.conversation_id,
-            "usage": payload.get("usage"),
+            "usage": usage,
         }
 
 
