@@ -1,11 +1,18 @@
 /**
  * Antigravity Slide-Out Sidebar UI Framework (Vanilla HTML/JS/CSS + Shadow DOM)
- * Includes tool-call cards, inline approval prompts, and GitHub update checking.
+ * Mirrors the Antigravity side-panel chat layout with bottom model selector,
+ * collapsible tool steps, inline approval prompts, and full keyboard isolation.
  */
 (function (global) {
   "use strict";
 
   const UPDATE_REPO = "LaikaXvi/antigravity-slideout";
+  const MODEL_PRESETS = [
+    { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash" },
+    { id: "gemini-2.5-pro", label: "Gemini 2.5 Pro" },
+    { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite" },
+    { id: "gemini-2.0-flash", label: "Gemini 2.0 Flash" },
+  ];
 
   function escapeHtml(str) {
     return String(str)
@@ -63,6 +70,39 @@
     return out;
   }
 
+  /**
+   * Manually performs Backspace / Delete if an aggressive host-page capture listener
+   * called preventDefault() on a keyboard event targeting our input/textarea.
+   */
+  function applyManualDeleteIfPrevented(e) {
+    const el = e.target;
+    if (!el || (el.tagName !== "TEXTAREA" && el.tagName !== "INPUT")) return;
+    if (!e.defaultPrevented) return;
+    if (e.key !== "Backspace" && e.key !== "Delete") return;
+
+    const start = el.selectionStart ?? el.value.length;
+    const end = el.selectionEnd ?? el.value.length;
+    let nextVal = el.value;
+    let nextPos = start;
+
+    if (start !== end) {
+      nextVal = el.value.slice(0, start) + el.value.slice(end);
+      nextPos = start;
+    } else if (e.key === "Backspace" && start > 0) {
+      nextVal = el.value.slice(0, start - 1) + el.value.slice(start);
+      nextPos = start - 1;
+    } else if (e.key === "Delete" && start < el.value.length) {
+      nextVal = el.value.slice(0, start) + el.value.slice(start + 1);
+      nextPos = start;
+    } else {
+      return;
+    }
+
+    el.value = nextVal;
+    el.setSelectionRange(nextPos, nextPos);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
   class SlideOutSidebar {
     constructor(options = {}) {
       this.options = options;
@@ -76,7 +116,7 @@
         endpointUrl: "http://localhost:8080/chat",
         apiKey: "",
         model: "gemini-2.5-flash",
-        width: 430,
+        width: 440,
         enableBrowserTools: true,
         enableLocalTools: false,
         enableCodeExecution: false,
@@ -142,16 +182,21 @@
         typeof chrome !== "undefined" && chrome.runtime?.getManifest
           ? chrome.runtime.getManifest().version
           : "dev";
+
       return `
         <div class="ag-resize-handle" title="Drag to resize"></div>
         <header class="ag-header">
           <div class="ag-brand">
-            <span class="ag-dot" aria-hidden="true"></span>
-            <span>Antigravity</span>
-            <span class="ag-badge" id="agAdapterBadge">gemini</span>
+            <span class="ag-logo" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="5 17 12 5 19 17"></polyline>
+                <circle cx="12" cy="15.5" r="1.4" fill="currentColor" stroke="none"></circle>
+              </svg>
+            </span>
+            <span class="ag-title" id="agConvTitle">New Conversation</span>
           </div>
           <div class="ag-header-actions">
-            <button type="button" class="ag-icon-btn" id="agNewBtn" title="New chat" aria-label="New chat">
+            <button type="button" class="ag-icon-btn" id="agNewBtn" title="New conversation" aria-label="New conversation">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <line x1="12" y1="5" x2="12" y2="19"></line>
                 <line x1="5" y1="12" x2="19" y2="12"></line>
@@ -174,11 +219,11 @@
 
         <section class="ag-settings" id="agSettingsPanel" hidden>
           <div class="ag-field">
-            <label for="agAdapterSelect">Backend Adapter</label>
+            <label for="agAdapterSelect">Backend</label>
             <select id="agAdapterSelect">
-              <option value="gemini">Google Gemini API (Tools Enabled)</option>
-              <option value="http">Custom HTTP JSON / SSE Endpoint</option>
-              <option value="demo">Demo (local preview)</option>
+              <option value="gemini">Google Gemini API</option>
+              <option value="http">Custom HTTP JSON / SSE</option>
+              <option value="demo">Demo</option>
             </select>
           </div>
           <div class="ag-field" id="agEndpointField">
@@ -186,7 +231,7 @@
             <input id="agEndpointInput" type="url" placeholder="http://localhost:8080/chat" />
           </div>
           <div class="ag-field" id="agModelField">
-            <label for="agModelInput">Model</label>
+            <label for="agModelInput">Custom Model ID</label>
             <input id="agModelInput" type="text" placeholder="gemini-2.5-flash" />
           </div>
           <div class="ag-field" id="agApiKeyField">
@@ -197,7 +242,7 @@
           <div class="ag-toggles" id="agToolsSection">
             <label class="ag-check">
               <input type="checkbox" id="agBrowserToolsCheck" />
-              <span>Browser operation tools (read, click, type, scroll, navigate)</span>
+              <span>Browser tools (read, click, type, scroll, navigate)</span>
             </label>
             <label class="ag-check">
               <input type="checkbox" id="agLocalToolsCheck" />
@@ -244,25 +289,48 @@
           </div>
         </div>
 
-        <footer class="ag-composer">
-          <div class="ag-context-row">
-            <button type="button" class="ag-chip" id="agContextChip" title="Attach current page title, URL, and selected text">
-              <span>+ Attach page context</span>
-            </button>
-          </div>
-          <div class="ag-input-box">
+        <footer class="ag-composer-wrap">
+          <div class="ag-composer-card">
+            <div class="ag-context-pill-row" id="agContextPillRow" hidden>
+              <span class="ag-pill">
+                <span class="ag-pill-text" id="agContextPillText">Page context</span>
+                <button type="button" class="ag-pill-x" id="agRemoveContextBtn" aria-label="Remove context">&times;</button>
+              </span>
+            </div>
+
             <textarea
               id="agInput"
               class="ag-textarea"
               rows="1"
-              placeholder="Ask anything… (Enter to send)"
+              placeholder="Ask anything…"
             ></textarea>
-            <button type="button" id="agSendBtn" class="ag-send-btn" title="Send" aria-label="Send">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="22" y1="2" x2="11" y2="13"></line>
-                <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
-              </svg>
-            </button>
+
+            <div class="ag-composer-bar">
+              <div class="ag-composer-left">
+                <button type="button" class="ag-bar-btn" id="agAttachBtn" title="Attach current page title, URL, and selection" aria-label="Attach page context">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="12" y1="5" x2="12" y2="19"></line>
+                    <line x1="5" y1="12" x2="19" y2="12"></line>
+                  </svg>
+                </button>
+
+                <button type="button" class="ag-bar-btn" id="agToolsPillBtn" title="Configure tools">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"></path>
+                  </svg>
+                  <span id="agToolsPillLabel">Tools</span>
+                </button>
+
+                <select id="agBottomModelSelect" class="ag-model-select" title="Select model" aria-label="Select model"></select>
+              </div>
+
+              <button type="button" id="agSendBtn" class="ag-send-btn" title="Send (Enter)" aria-label="Send">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="12" y1="19" x2="12" y2="5"></line>
+                  <polyline points="5 12 12 5 19 12"></polyline>
+                </svg>
+              </button>
+            </div>
           </div>
         </footer>
       `;
@@ -272,7 +340,7 @@
       const $ = (sel) => this.rootEl.querySelector(sel);
       this.els = {
         resizeHandle: $(".ag-resize-handle"),
-        badge: $("#agAdapterBadge"),
+        convTitle: $("#agConvTitle"),
         newBtn: $("#agNewBtn"),
         settingsBtn: $("#agSettingsBtn"),
         closeBtn: $("#agCloseBtn"),
@@ -303,7 +371,13 @@
         confirmArgs: $("#agConfirmArgs"),
         denyBtn: $("#agDenyBtn"),
         allowBtn: $("#agAllowBtn"),
-        contextChip: $("#agContextChip"),
+        contextPillRow: $("#agContextPillRow"),
+        contextPillText: $("#agContextPillText"),
+        removeContextBtn: $("#agRemoveContextBtn"),
+        attachBtn: $("#agAttachBtn"),
+        toolsPillBtn: $("#agToolsPillBtn"),
+        toolsPillLabel: $("#agToolsPillLabel"),
+        bottomModelSelect: $("#agBottomModelSelect"),
         input: $("#agInput"),
         sendBtn: $("#agSendBtn"),
       };
@@ -312,15 +386,30 @@
     _bindEvents() {
       const { els } = this;
 
+      // Full keyboard isolation: prevent host page listeners from hijacking Backspace/Space/shortcuts
+      const isolateKey = (e) => {
+        e.stopPropagation();
+        if (e.type === "keydown") {
+          applyManualDeleteIfPrevented(e);
+        }
+      };
+      for (const evt of ["keydown", "keyup", "keypress"]) {
+        this.rootEl.addEventListener(evt, isolateKey);
+        this.hostEl.addEventListener(evt, (e) => e.stopPropagation());
+      }
+
       els.closeBtn.addEventListener("click", () => this.close());
       els.newBtn.addEventListener("click", () => this.clearChat());
 
-      els.settingsBtn.addEventListener("click", () => {
+      const toggleSettings = () => {
         const opening = els.settingsPanel.hidden;
         els.settingsPanel.hidden = !opening;
         els.settingsBtn.classList.toggle("ag-active", opening);
         els.settingsStatus.textContent = "";
-      });
+      };
+
+      els.settingsBtn.addEventListener("click", toggleSettings);
+      els.toolsPillBtn.addEventListener("click", toggleSettings);
 
       els.adapterSelect.addEventListener("change", () => this._updateFieldVisibility());
       els.localToolsCheck.addEventListener("change", () => this._updateFieldVisibility());
@@ -342,22 +431,32 @@
         els.settingsStatus.classList.remove("ag-error");
       });
 
-      els.checkUpdateBtn.addEventListener("click", () => this._checkForUpdates());
+      els.bottomModelSelect.addEventListener("change", async () => {
+        this.config.model = els.bottomModelSelect.value;
+        els.modelInput.value = this.config.model;
+        await this.storage.set({ agConfig: this.config });
+      });
 
+      els.checkUpdateBtn.addEventListener("click", () => this._checkForUpdates());
       els.allowBtn.addEventListener("click", () => this._resolveConfirm(true));
       els.denyBtn.addEventListener("click", () => this._resolveConfirm(false));
 
-      els.contextChip.addEventListener("click", () => {
-        this.includeContext = !this.includeContext;
-        els.contextChip.classList.toggle("ag-chip-on", this.includeContext);
-        els.contextChip.textContent = this.includeContext
-          ? "✓ Page context attached"
-          : "+ Attach page context";
-      });
+      const setContextAttached = (attached) => {
+        this.includeContext = attached;
+        els.attachBtn.classList.toggle("ag-bar-btn-on", attached);
+        els.contextPillRow.hidden = !attached;
+        if (attached) {
+          const title = (document.title || location.hostname || "Current page").trim();
+          els.contextPillText.textContent = title;
+        }
+      };
+
+      els.attachBtn.addEventListener("click", () => setContextAttached(!this.includeContext));
+      els.removeContextBtn.addEventListener("click", () => setContextAttached(false));
 
       els.input.addEventListener("input", () => {
         els.input.style.height = "auto";
-        els.input.style.height = `${Math.min(140, els.input.scrollHeight)}px`;
+        els.input.style.height = `${Math.min(160, els.input.scrollHeight)}px`;
       });
 
       els.input.addEventListener("keydown", (e) => {
@@ -377,20 +476,27 @@
       });
 
       els.messages.addEventListener("click", (e) => {
-        const btn = e.target.closest(".ag-copy-btn");
-        if (!btn) return;
-        const code = btn.closest(".ag-code-wrap")?.querySelector("code")?.textContent || "";
-        navigator.clipboard?.writeText(code).then(() => {
-          btn.textContent = "Copied";
-          setTimeout(() => (btn.textContent = "Copy"), 1200);
-        });
+        const copyBtn = e.target.closest(".ag-copy-btn");
+        if (copyBtn) {
+          const code = copyBtn.closest(".ag-code-wrap")?.querySelector("code")?.textContent || "";
+          navigator.clipboard?.writeText(code).then(() => {
+            copyBtn.textContent = "Copied";
+            setTimeout(() => (copyBtn.textContent = "Copy"), 1200);
+          });
+          return;
+        }
+        const sug = e.target.closest(".ag-suggestion");
+        if (sug) {
+          els.input.value = sug.dataset.prompt || sug.textContent || "";
+          this.send();
+        }
       });
 
       els.resizeHandle.addEventListener("mousedown", (e) => {
         e.preventDefault();
         this.rootEl.classList.add("ag-resizing");
         const onMove = (ev) => {
-          const nextWidth = Math.max(320, Math.min(760, window.innerWidth - ev.clientX));
+          const nextWidth = Math.max(320, Math.min(780, window.innerWidth - ev.clientX));
           this.config.width = nextWidth;
           this.rootEl.style.setProperty("--ag-width", `${nextWidth}px`);
         };
@@ -403,6 +509,19 @@
         window.addEventListener("mousemove", onMove);
         window.addEventListener("mouseup", onUp);
       });
+    }
+
+    _populateModelSelect() {
+      const sel = this.els.bottomModelSelect;
+      const current = this.config.model || "gemini-2.5-flash";
+      const list = [...MODEL_PRESETS];
+      if (!list.some((m) => m.id === current)) {
+        list.unshift({ id: current, label: current });
+      }
+      sel.innerHTML = list
+        .map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label)}</option>`)
+        .join("");
+      sel.value = current;
     }
 
     async _checkForUpdates() {
@@ -458,7 +577,15 @@
       els.autoApproveCheck.checked = Boolean(config.autoApproveTools);
       els.toolServerUrlInput.value = config.toolServerUrl;
       els.toolServerTokenInput.value = config.toolServerToken;
-      els.badge.textContent = config.adapter;
+
+      const enabledCount =
+        (config.enableBrowserTools ? 1 : 0) +
+        (config.enableLocalTools ? 1 : 0) +
+        (config.enableCodeExecution ? 1 : 0);
+      els.toolsPillLabel.textContent = enabledCount ? `Tools · ${enabledCount}` : "Tools";
+      els.toolsPillBtn.classList.toggle("ag-bar-btn-on", enabledCount > 0);
+
+      this._populateModelSelect();
       this._updateFieldVisibility();
     }
 
@@ -510,13 +637,35 @@
       };
     }
 
+    _updateHeaderTitle() {
+      const firstUser = this.messages.find((m) => m.role === "user");
+      if (firstUser && firstUser.content) {
+        const clean = firstUser.content.replace(/\s+/g, " ").trim();
+        this.els.convTitle.textContent = clean.length > 36 ? `${clean.slice(0, 36)}…` : clean;
+      } else {
+        this.els.convTitle.textContent = "New Conversation";
+      }
+    }
+
     _renderMessages() {
+      this._updateHeaderTitle();
       const box = this.els.messages;
       if (!this.messages.length) {
         box.innerHTML = `
           <div class="ag-empty">
-            <h2>Antigravity Slide-Out</h2>
-            <p>Browser tools are ready. Open Settings (gear icon) to enter your Gemini API key or connect the local file &amp; code execution server.</p>
+            <div class="ag-empty-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="5 17 12 5 19 17"></polyline>
+                <circle cx="12" cy="15.5" r="1.4" fill="currentColor" stroke="none"></circle>
+              </svg>
+            </div>
+            <h2>What are we working on?</h2>
+            <p>Use browser tools directly on this tab, or connect the local server for file editing and code execution.</p>
+            <div class="ag-suggestions">
+              <button type="button" class="ag-suggestion" data-prompt="Read this page and summarize the key points.">Summarize this page</button>
+              <button type="button" class="ag-suggestion" data-prompt="Inspect the interactive elements on this page.">Inspect page</button>
+              <button type="button" class="ag-suggestion" data-prompt="List the files in my local workspace.">List workspace</button>
+            </div>
           </div>`;
         return;
       }
@@ -538,11 +687,11 @@
               msg.tools
                 .map(
                   (t) =>
-                    `<div class="ag-tool-card">` +
-                    `<div class="ag-tool-head"><span>${escapeHtml(t.name)}</span>` +
-                    `<span class="ag-tool-state ag-${escapeHtml(t.status)}">${escapeHtml(t.status)}</span></div>` +
-                    `<div class="ag-tool-args">${escapeHtml(JSON.stringify(t.args || {}))}</div>` +
-                    `</div>`
+                    `<details class="ag-tool-card">` +
+                    `<summary><span class="ag-tool-name">${escapeHtml(t.name)}</span>` +
+                    `<span class="ag-tool-state ag-${escapeHtml(t.status)}">${escapeHtml(t.status)}</span></summary>` +
+                    `<div class="ag-tool-args">${escapeHtml(JSON.stringify(t.args || {}, null, 2))}</div>` +
+                    `</details>`
                 )
                 .join("") +
               `</div>`;
@@ -558,10 +707,10 @@
     _setStreaming(active) {
       const btn = this.els.sendBtn;
       btn.classList.toggle("ag-stop", active);
-      btn.title = active ? "Stop" : "Send";
+      btn.title = active ? "Stop" : "Send (Enter)";
       btn.innerHTML = active
-        ? `<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"></rect></svg>`
-        : `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>`;
+        ? `<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"></rect></svg>`
+        : `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="5 12 12 5 19 12"></polyline></svg>`;
     }
 
     async send() {
