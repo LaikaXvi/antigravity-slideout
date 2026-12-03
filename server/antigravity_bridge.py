@@ -11,6 +11,7 @@ Usage:
 
 import argparse
 import asyncio
+from contextlib import asynccontextmanager
 import json
 import os
 import secrets
@@ -148,7 +149,9 @@ def build_app(state: BridgeState) -> Starlette:
             except Exception as exc:
                 return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
 
-    async def on_shutdown():
+    @asynccontextmanager
+    async def lifespan(_app: Starlette):
+        yield
         await state.close_agent()
 
     app = Starlette(
@@ -157,7 +160,7 @@ def build_app(state: BridgeState) -> Starlette:
             Route("/reset", reset, methods=["POST"]),
             Route("/chat", chat, methods=["POST"]),
         ],
-        on_shutdown=[on_shutdown],
+        lifespan=lifespan,
     )
     app.add_middleware(
         CORSMiddleware,
