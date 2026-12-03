@@ -215,69 +215,129 @@
     },
   });
 
-  // 2. Custom HTTP JSON / SSE Endpoint adapter
+  // 2. Custom HTTP JSON / SSE Endpoint adapter (streams SSE live when supported)
   register("http", {
     async send({ messages, context, config, signal, onToken, onToolEvent }) {
       if (!config.endpointUrl) {
         throw new Error("Set an Endpoint URL in Settings first.");
       }
-      const headers = { "Content-Type": "application/json" };
+      const headers = {
+        "Content-Type": "application/json",
+        Accept: "text/event-stream, application/json",
+      };
       if (config.apiKey) {
         headers["Authorization"] = `Bearer ${config.apiKey}`;
       }
-      const res = await crossOriginFetch(
-        config.endpointUrl,
-        {
+      const payload = JSON.stringify({ model: config.model || undefined, messages, context });
+
+      // Prefer direct streaming fetch (bridge sends Access-Control-Allow-Origin: *)
+      // so tokens and tool cards render live in real time without waiting for EOF.
+      try {
+        const response = await fetch(config.endpointUrl, {
           method: "POST",
           headers,
-          body: JSON.stringify({ model: config.model || undefined, messages, context }),
-        },
-        signal
-      );
+          body: payload,
+          signal,
+        });
+        const ct = response.headers.get("content-type") || "";
+        if (!response.ok) {
+          const errText = await response.text();
+          throw new Error(`HTTP ${response.status}: ${errText.slice(0, 240)}`);
+        }
 
-      if (res.contentType.includes("text/event-stream")) {
-        let acc = "";
-        for (const line of res.text.split(/\r?\n/)) {
-          if (!line.startsWith("data:")) continue;
-          const payload = line.slice(5).trim();
-          if (!payload || payload === "[DONE]") continue;
-          try {
-            const parsed = JSON.parse(payload);
-            const delta =
-              parsed.delta || parsed.text || parsed.choices?.[0]?.delta?.content || "";
-            if (delta) {
-              acc += delta;
-              onToken?.(delta);
+        if (ct.includes("text/event-stream") && response.body) {
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buf = "";
+          let acc = "";
+          let finalReply = "";
+
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buf += decoder.decode(value, { stream: true });
+            const lines = buf.split(/\r?\n/);
+            buf = lines.pop() || "";
+            for (const line of lines) {
+              if (!line.startsWith("data:")) continue;
+              const raw = line.slice(5).trim();
+              if (!raw || raw === "[DONE]") continue;
+              try {
+                const parsed = JSON.parse(raw);
+                if (parsed.tool && typeof onToolEvent === "function") {
+                  onToolEvent(parsed.tool);
+                }
+                const delta =
+                  parsed.delta || parsed.text || parsed.choices?.[0]?.delta?.content || "";
+                if (delta) {
+                  acc += delta;
+                  onToken?.(delta);
+                }
+                if (parsed.reply) {
+                  finalReply = parsed.reply;
+                }
+              } catch {
+                acc += raw;
+                onToken?.(raw);
+              }
             }
-          } catch {
-            acc += payload;
-            onToken?.(payload);
           }
+          return acc || finalReply || "(No response)";
         }
-        return acc;
-      }
 
-      try {
-        const data = JSON.parse(res.text);
-        if (Array.isArray(data.tools) && typeof onToolEvent === "function") {
-          for (const t of data.tools) {
-            onToolEvent({
-              status: t.status || "done",
-              name: t.name || "tool",
-              args: t.args || {},
-              result: t.output || undefined,
-            });
+        const text = await response.text();
+        try {
+          const data = JSON.parse(text);
+          if (Array.isArray(data.tools) && typeof onToolEvent === "function") {
+            for (const t of data.tools) {
+              onToolEvent({
+                status: t.status || "done",
+                name: t.name || "tool",
+                args: t.args || {},
+                result: t.output || undefined,
+              });
+            }
           }
+          return (
+            data.reply ||
+            data.content ||
+            data.text ||
+            data.choices?.[0]?.message?.content ||
+            JSON.stringify(data, null, 2)
+          );
+        } catch {
+          return text;
         }
-        return (
-          data.reply ||
-          data.content ||
-          data.text ||
-          data.choices?.[0]?.message?.content ||
-          JSON.stringify(data, null, 2)
+      } catch (directErr) {
+        if (directErr.name === "AbortError") throw directErr;
+        // Fallback to background proxy fetch if host page CSP blocks direct fetch
+        const res = await crossOriginFetch(
+          config.endpointUrl,
+          { method: "POST", headers: { ...headers, Accept: "application/json" }, body: payload },
+          signal
         );
-      } catch {
-        return res.text;
+        try {
+          const data = JSON.parse(res.text);
+          if (Array.isArray(data.tools) && typeof onToolEvent === "function") {
+            for (const t of data.tools) {
+              onToolEvent({
+                status: t.status || "done",
+                name: t.name || "tool",
+                args: t.args || {},
+                result: t.output || undefined,
+              });
+            }
+          }
+          return (
+            data.reply ||
+            data.content ||
+            data.text ||
+            data.choices?.[0]?.message?.content ||
+            JSON.stringify(data, null, 2)
+          );
+        } catch {
+          return res.text;
+        }
       }
     },
   });

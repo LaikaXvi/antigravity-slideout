@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """
-Antigravity Slide-Out CLI Bridge Server.
-Wraps the official `agy` CLI (`agy -p --output-format json`) so the browser
-slide-out uses your signed-in Google AI Ultra subscription directly (including
-Gemini 4 Neon, Orchestrator, Claude, and native file/code tools) with zero
-separate Gemini API key required.
+Antigravity Slide-Out Persistent CLI Bridge Server (Google AI Ultra).
+Keeps a single warm `agy --input-format stream-json --output-format stream-json`
+process running in memory for fast, reliable, real-time SSE streaming with
+live tool-call updates and Cloudflare-safe keep-alive heartbeats.
 
 Usage:
   python server/antigravity_bridge.py --workspace "C:\\Users\\You\\Documents\\remote" --port 8766
@@ -23,7 +22,7 @@ import uvicorn
 from starlette.applications import Starlette
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, StreamingResponse
 from starlette.routing import Route
 
 
@@ -42,12 +41,13 @@ def find_agy_binary(explicit: str | None = None) -> str:
     )
 
 
-class AgyBridgeState:
-    def __init__(self, agy_bin: str, workspace: str, token: str, mode: str):
+class PersistentAgyBridge:
+    def __init__(self, agy_bin: str, workspace: str, token: str):
         self.agy_bin = agy_bin
         self.workspace = workspace
         self.token = token
-        self.mode = mode
+        self.proc: asyncio.subprocess.Process | None = None
+        self.active_model: str | None = None
         self.conversation_id: str | None = None
         self.cached_models: list[dict] | None = None
         self.lock = asyncio.Lock()
@@ -77,105 +77,173 @@ class AgyBridgeState:
             self.cached_models = models
         return models
 
-    async def run_prompt(self, prompt: str, model: str | None = None) -> dict:
+    async def close_process(self):
+        if self.proc is not None:
+            try:
+                if self.proc.stdin and not self.proc.stdin.is_closing():
+                    self.proc.stdin.close()
+                if self.proc.returncode is None:
+                    self.proc.terminate()
+                    try:
+                        await asyncio.wait_for(self.proc.wait(), timeout=3)
+                    except asyncio.TimeoutError:
+                        self.proc.kill()
+            except Exception:
+                pass
+            finally:
+                self.proc = None
+                self.active_model = None
+                self.conversation_id = None
+
+    async def ensure_process(self, requested_model: str | None = None) -> asyncio.subprocess.Process:
+        target = requested_model if (requested_model and requested_model != "default") else None
+        if (
+            self.proc is not None
+            and self.proc.returncode is None
+            and self.active_model == target
+        ):
+            return self.proc
+
+        await self.close_process()
         cmd = [
             self.agy_bin,
-            "-p",
-            prompt,
+            "--input-format",
+            "stream-json",
             "--output-format",
             "stream-json",
         ]
-        if self.mode and self.mode != "default":
-            cmd.extend(["--mode", self.mode])
-        if self.conversation_id:
-            cmd.extend(["--conversation", self.conversation_id])
-        if model and model != "default":
-            cmd.extend(["--model", model])
+        if target:
+            cmd.extend(["--model", target])
 
-        proc = await asyncio.create_subprocess_exec(
+        self.proc = await asyncio.create_subprocess_exec(
             *cmd,
             cwd=self.workspace,
+            stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        stdout, stderr = await proc.communicate()
-        out_text = stdout.decode("utf-8", errors="replace").strip()
-        err_text = stderr.decode("utf-8", errors="replace").strip()
+        self.active_model = target
 
-        deltas: list[str] = []
-        final_response = ""
-        result_error = ""
-        usage = None
-        tools_done: list[dict] = []
+        # Drain the initial "init" event so the process is warm and ready
+        try:
+            first_line = await asyncio.wait_for(self.proc.stdout.readline(), timeout=20)
+            if first_line:
+                line = first_line.decode("utf-8", errors="replace").strip()
+                if line.startswith("{"):
+                    ev = json.loads(line)
+                    if ev.get("conversation_id"):
+                        self.conversation_id = ev["conversation_id"]
+        except Exception:
+            pass
 
-        for raw_line in out_text.splitlines():
-            line = raw_line.strip()
-            if not (line.startswith("{") and line.endswith("}")):
-                continue
-            try:
-                ev = json.loads(line)
-            except json.JSONDecodeError:
-                continue
+        return self.proc
 
-            if ev.get("conversation_id"):
-                self.conversation_id = ev["conversation_id"]
+    async def stream_turn(self, prompt: str, model: str | None = None):
+        """Async generator yielding dict events: delta, tool, ping, done, error."""
+        async with self.lock:
+            proc = await self.ensure_process(model)
+            if not proc.stdin or not proc.stdout:
+                yield {"error": "agy process pipes unavailable"}
+                return
 
-            ev_type = ev.get("event")
-            if ev_type == "step_update":
-                su = ev.get("step_update") or {}
-                if su.get("conversation_id"):
-                    self.conversation_id = su["conversation_id"]
-                if su.get("text_delta"):
-                    deltas.append(su["text_delta"])
-                if su.get("step_type") == "tool" and su.get("state") == "DONE":
-                    tinfo = su.get("tool_info") or {}
-                    tname = su.get("tool_name") or tinfo.get("name") or "tool"
-                    targs = tinfo.get("parameters") or {}
-                    toutput = str(tinfo.get("output") or "")
-                    tools_done.append(
-                        {
-                            "name": tname,
-                            "args": targs,
-                            "output": toutput[:2000],
-                            "status": "done",
-                        }
-                    )
-            elif ev_type == "result":
-                res = ev.get("result") or {}
-                if res.get("conversation_id"):
-                    self.conversation_id = res["conversation_id"]
-                if res.get("response"):
-                    final_response = str(res["response"]).strip()
-                if res.get("error"):
-                    result_error = str(res["error"]).strip()
-                if res.get("usage"):
-                    usage = res["usage"]
+            payload = json.dumps({"event": "user", "message": {"content": prompt}}) + "\n"
+            proc.stdin.write(payload.encode("utf-8"))
+            await proc.stdin.drain()
 
-        if proc.returncode != 0 and not final_response and not deltas:
-            raise RuntimeError(result_error or err_text or out_text or f"agy exited with code {proc.returncode}")
+            deltas: list[str] = []
+            tools_done: list[dict] = []
+            final_response = ""
+            result_error = ""
+            usage = None
 
-        streamed_text = "".join(deltas).strip()
-        reply = final_response or streamed_text
-        if not reply and result_error:
-            reply = f"Error: {result_error}"
-        elif not reply and tools_done:
-            summary = "\n".join(
-                f"- `{t['name']}`" + (f": {t['output'].splitlines()[-1][:140]}" if t["output"] else "")
-                for t in tools_done
-            )
-            reply = f"Completed tool calls:\n{summary}"
-        elif not reply:
-            reply = "(No text response returned — try rephrasing or starting a new conversation.)"
+            while True:
+                try:
+                    raw_line = await asyncio.wait_for(proc.stdout.readline(), timeout=5.0)
+                except asyncio.TimeoutError:
+                    if proc.returncode is not None:
+                        yield {"error": f"agy exited unexpectedly (code {proc.returncode})"}
+                        await self.close_process()
+                        return
+                    yield {"ping": True}
+                    continue
 
-        return {
-            "reply": reply,
-            "tools": tools_done,
-            "conversationId": self.conversation_id,
-            "usage": usage,
-        }
+                if not raw_line:
+                    # EOF — process died
+                    await self.close_process()
+                    break
+
+                line = raw_line.decode("utf-8", errors="replace").strip()
+                if not (line.startswith("{") and line.endswith("}")):
+                    continue
+                try:
+                    ev = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+
+                if ev.get("conversation_id"):
+                    self.conversation_id = ev["conversation_id"]
+
+                ev_type = ev.get("event")
+                if ev_type == "step_update":
+                    su = ev.get("step_update") or {}
+                    if su.get("conversation_id"):
+                        self.conversation_id = su["conversation_id"]
+                    if su.get("text_delta"):
+                        chunk = su["text_delta"]
+                        deltas.append(chunk)
+                        yield {"delta": chunk}
+                    if su.get("step_type") == "tool":
+                        tinfo = su.get("tool_info") or {}
+                        tname = su.get("tool_name") or tinfo.get("name") or "tool"
+                        targs = tinfo.get("parameters") or {}
+                        state = (su.get("state") or "").upper()
+                        if state == "ACTIVE":
+                            yield {"tool": {"name": tname, "args": targs, "status": "running"}}
+                        elif state == "DONE":
+                            toutput = str(tinfo.get("output") or "")
+                            tool_obj = {
+                                "name": tname,
+                                "args": targs,
+                                "output": toutput[:2000],
+                                "status": "done",
+                            }
+                            tools_done.append(tool_obj)
+                            yield {"tool": tool_obj}
+                elif ev_type == "result":
+                    res = ev.get("result") or {}
+                    if res.get("conversation_id"):
+                        self.conversation_id = res["conversation_id"]
+                    if res.get("response"):
+                        final_response = str(res["response"]).strip()
+                    if res.get("error"):
+                        result_error = str(res["error"]).strip()
+                    if res.get("usage"):
+                        usage = res["usage"]
+                    break
+
+            streamed_text = "".join(deltas).strip()
+            reply = final_response or streamed_text
+            if not reply and result_error:
+                reply = f"Error: {result_error}"
+            elif not reply and tools_done:
+                summary = "\n".join(
+                    f"- `{t['name']}`" + (f": {t['output'].splitlines()[-1][:140]}" if t["output"] else "")
+                    for t in tools_done
+                )
+                reply = f"Completed tool calls:\n{summary}"
+            elif not reply:
+                reply = "(No text response returned.)"
+
+            yield {
+                "done": True,
+                "reply": reply,
+                "tools": tools_done,
+                "conversationId": self.conversation_id,
+                "usage": usage,
+            }
 
 
-def build_app(state: AgyBridgeState) -> Starlette:
+def build_app(state: PersistentAgyBridge) -> Starlette:
     def check_auth(request: Request) -> bool:
         if not state.token:
             return True
@@ -185,8 +253,10 @@ def build_app(state: AgyBridgeState) -> Starlette:
         return JSONResponse(
             {
                 "ok": True,
-                "backend": "agy-cli",
+                "backend": "agy-cli-persistent",
                 "workspace": state.workspace,
+                "warm": state.proc is not None and state.proc.returncode is None,
+                "activeModel": state.active_model or "default",
                 "conversationId": state.conversation_id,
             }
         )
@@ -205,7 +275,7 @@ def build_app(state: AgyBridgeState) -> Starlette:
         if not check_auth(request):
             return JSONResponse({"ok": False, "error": "Unauthorized"}, status_code=401)
         async with state.lock:
-            state.conversation_id = None
+            await state.close_process()
         return JSONResponse({"ok": True})
 
     async def chat(request: Request):
@@ -228,26 +298,64 @@ def build_app(state: AgyBridgeState) -> Starlette:
                 f"[Browser page context]\n"
                 f"Title: {context.get('title', '')}\n"
                 f"URL: {context.get('url', '')}\n"
-                + (
-                    f"Selection:\n{context['selection']}\n"
-                    if context.get("selection")
-                    else ""
-                )
+                + (f"Selection:\n{context['selection']}\n" if context.get("selection") else "")
                 + f"\n[User message]\n{last_user}"
             )
         else:
             prompt = last_user
 
-        async with state.lock:
-            try:
-                result = await state.run_prompt(prompt, model=model)
-                return JSONResponse({"ok": True, **result})
-            except Exception as exc:
-                return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
+        wants_sse = "text/event-stream" in request.headers.get("accept", "")
+
+        if wants_sse:
+            async def sse_gen():
+                async for item in state.stream_turn(prompt, model=model):
+                    if item.get("ping"):
+                        yield ": keepalive\n\n"
+                        continue
+                    if item.get("error"):
+                        yield f"data: {json.dumps({'delta': 'Error: ' + item['error']})}\n\n"
+                        yield "data: [DONE]\n\n"
+                        return
+                    if item.get("done"):
+                        yield f"data: {json.dumps({'reply': item['reply']})}\n\n"
+                        yield "data: [DONE]\n\n"
+                        return
+                    yield f"data: {json.dumps(item)}\n\n"
+
+            return StreamingResponse(
+                sse_gen(),
+                media_type="text/event-stream",
+                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            )
+
+        final_item = None
+        async for item in state.stream_turn(prompt, model=model):
+            if item.get("error"):
+                return JSONResponse({"ok": False, "error": item["error"]}, status_code=500)
+            if item.get("done"):
+                final_item = item
+        if not final_item:
+            return JSONResponse({"ok": False, "error": "No response"}, status_code=500)
+        return JSONResponse(
+            {
+                "ok": True,
+                "reply": final_item["reply"],
+                "tools": final_item["tools"],
+                "conversationId": final_item["conversationId"],
+                "usage": final_item["usage"],
+            }
+        )
 
     @asynccontextmanager
     async def lifespan(_app: Starlette):
+        # Pre-warm the agy process on startup so the first message is instant
+        try:
+            async with state.lock:
+                await state.ensure_process()
+        except Exception:
+            pass
         yield
+        await state.close_process()
 
     app = Starlette(
         routes=[
@@ -262,17 +370,16 @@ def build_app(state: AgyBridgeState) -> Starlette:
         CORSMiddleware,
         allow_origins=["*"],
         allow_methods=["GET", "POST", "OPTIONS"],
-        allow_headers=["Content-Type", "Authorization"],
+        allow_headers=["Content-Type", "Authorization", "Accept"],
     )
     return app
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Antigravity Slide-Out CLI Bridge (AI Ultra)")
+    parser = argparse.ArgumentParser(description="Antigravity Slide-Out Persistent CLI Bridge")
     parser.add_argument("--workspace", default=os.getcwd(), help="Workspace directory")
     parser.add_argument("--host", default="127.0.0.1", help="Bind address (default 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8766, help="Port (default 8766)")
-    parser.add_argument("--mode", default="default", help="Optional agy execution mode (default, accept-edits, plan)")
     parser.add_argument("--agy", default=None, help="Path to agy executable")
     parser.add_argument("--token", default="", help="Bearer token (auto-generated if omitted)")
     args = parser.parse_args()
@@ -281,13 +388,13 @@ def main():
     workspace = str(Path(args.workspace).resolve())
     token = args.token or secrets.token_urlsafe(24)
 
-    print("Antigravity Slide-Out CLI Bridge (Google AI Ultra)")
+    print("Antigravity Slide-Out Persistent CLI Bridge (Google AI Ultra)")
     print(f"  agy:       {agy_bin}")
     print(f"  Endpoint:  http://{args.host}:{args.port}/chat")
     print(f"  Workspace: {workspace}")
     print(f"  Token:     {token}")
 
-    state = AgyBridgeState(agy_bin=agy_bin, workspace=workspace, token=token, mode=args.mode)
+    state = PersistentAgyBridge(agy_bin=agy_bin, workspace=workspace, token=token)
     app = build_app(state)
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
 
