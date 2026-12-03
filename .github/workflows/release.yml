@@ -1,0 +1,97 @@
+name: Build & Release Extension
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional version tag to publish (e.g. v1.2.1)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  validate-and-package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate manifest, JS syntax, and Python server
+        run: |
+          node -e '
+            const fs = require("fs");
+            const m = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
+            if (m.manifest_version !== 3) throw new Error("Expected MV3");
+            const required = [
+              m.background.service_worker,
+              m.web_accessible_resources[0].resources[0],
+              m.icons["16"], m.icons["32"], m.icons["48"], m.icons["128"],
+              "content.js", "framework/tools.js", "framework/adapters.js", "framework/sidebar-ui.js"
+            ];
+            for (const f of required) {
+              if (!fs.existsSync(f)) throw new Error("Missing file: " + f);
+            }
+            console.log("Manifest validated: v" + m.version);
+          '
+          node --check background.js
+          node --check content.js
+          node --check framework/tools.js
+          node --check framework/adapters.js
+          node --check framework/sidebar-ui.js
+          python3 -m py_compile server/tool_server.py
+
+      - name: Package extension zip
+        run: |
+          zip -r antigravity-slideout.zip \
+            manifest.json \
+            background.js \
+            content.js \
+            demo.html \
+            README.md \
+            framework/ \
+            icons/
+          unzip -l antigravity-slideout.zip
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: antigravity-slideout
+          path: antigravity-slideout.zip
+
+      - name: Determine release tag
+        id: tag
+        if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.release_tag != ''
+        run: |
+          if [ -n "${{ github.event.inputs.release_tag }}" ]; then
+            echo "name=${{ github.event.inputs.release_tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish GitHub Release
+        if: steps.tag.outputs.name != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.name }}
+          name: "Antigravity Slide-Out ${{ steps.tag.outputs.name }}"
+          generate_release_notes: true
+          files: |
+            antigravity-slideout.zip
+            server/tool_server.py

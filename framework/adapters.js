@@ -1,0 +1,298 @@
+/**
+ * Pluggable transport adapters for Antigravity Slide-Out Framework.
+ * Includes a full Gemini Function Calling + Code Execution agent loop.
+ */
+(function (global) {
+  "use strict";
+
+  const registry = new Map();
+
+  function register(name, adapter) {
+    registry.set(name, adapter);
+  }
+
+  function get(name) {
+    return registry.get(name) || registry.get("gemini");
+  }
+
+  async function crossOriginFetch(url, init, signal) {
+    if (
+      typeof chrome !== "undefined" &&
+      chrome.runtime &&
+      typeof chrome.runtime.sendMessage === "function" &&
+      location.protocol !== "chrome-extension:"
+    ) {
+      if (signal?.aborted) {
+        const err = new Error("Aborted");
+        err.name = "AbortError";
+        throw err;
+      }
+      const res = await chrome.runtime.sendMessage({
+        type: "AG_PROXY_FETCH",
+        url,
+        method: init.method || "POST",
+        headers: init.headers || {},
+        body: init.body || null,
+      });
+      if (!res || !res.ok) {
+        throw new Error(res?.error || `HTTP ${res?.status || "error"}`);
+      }
+      return res;
+    }
+
+    const response = await fetch(url, { ...init, signal });
+    const text = await response.text();
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}: ${text.slice(0, 240)}`);
+    }
+    return {
+      ok: true,
+      status: response.status,
+      contentType: response.headers.get("content-type") || "",
+      text,
+    };
+  }
+
+  async function executeLocalTool(name, args, config, signal) {
+    const base = (config.toolServerUrl || "http://127.0.0.1:8765").replace(/\/+$/, "");
+    const headers = { "Content-Type": "application/json" };
+    if (config.toolServerToken) {
+      headers["Authorization"] = `Bearer ${config.toolServerToken}`;
+    }
+    const res = await crossOriginFetch(
+      `${base}/tool`,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ name, args }),
+      },
+      signal
+    );
+    try {
+      return JSON.parse(res.text);
+    } catch {
+      return { ok: true, output: res.text };
+    }
+  }
+
+  function formatGeminiParts(parts) {
+    const chunks = [];
+    for (const part of parts) {
+      if (part.text) {
+        chunks.push(part.text);
+      } else if (part.executableCode?.code) {
+        const lang = (part.executableCode.language || "python").toLowerCase();
+        chunks.push(`\`\`\`${lang}\n${part.executableCode.code}\n\`\`\``);
+      } else if (part.codeExecutionResult?.output) {
+        chunks.push(`\`\`\`output\n${part.codeExecutionResult.output.trim()}\n\`\`\``);
+      }
+    }
+    return chunks.join("\n\n").trim();
+  }
+
+  // 1. Google Gemini API adapter with multi-step tool calling
+  register("gemini", {
+    async send({ messages, context, config, signal, onToolEvent, confirmTool }) {
+      if (!config.apiKey) {
+        throw new Error("Enter your Gemini API key in Settings (gear icon).");
+      }
+
+      const toolsLib = global.AntigravityTools;
+      const model = encodeURIComponent(config.model || "gemini-2.5-flash");
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
+        config.apiKey
+      )}`;
+
+      const functionDeclarations = [];
+      if (toolsLib && config.enableBrowserTools) {
+        functionDeclarations.push(...toolsLib.BROWSER_TOOL_DECLARATIONS);
+      }
+      if (toolsLib && config.enableLocalTools && config.toolServerUrl) {
+        functionDeclarations.push(...toolsLib.LOCAL_TOOL_DECLARATIONS);
+      }
+
+      const tools = [];
+      if (functionDeclarations.length) {
+        tools.push({ functionDeclarations });
+      } else if (config.enableCodeExecution) {
+        tools.push({ codeExecution: {} });
+      }
+
+      const contents = messages.map((m, idx) => {
+        let text = m.content;
+        if (idx === messages.length - 1 && m.role === "user" && context) {
+          text =
+            `[Page context]\nTitle: ${context.title}\nURL: ${context.url}` +
+            (context.selection ? `\nSelected text:\n${context.selection}` : "") +
+            `\n\n[User message]\n${text}`;
+        }
+        return {
+          role: m.role === "assistant" ? "model" : "user",
+          parts: [{ text }],
+        };
+      });
+
+      const maxSteps = 8;
+      for (let step = 0; step < maxSteps; step++) {
+        if (signal?.aborted) {
+          const err = new Error("Aborted");
+          err.name = "AbortError";
+          throw err;
+        }
+
+        const body = { contents };
+        if (tools.length) body.tools = tools;
+
+        const res = await crossOriginFetch(
+          url,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          },
+          signal
+        );
+
+        const data = JSON.parse(res.text);
+        const candidate = data.candidates?.[0];
+        const parts = candidate?.content?.parts || [];
+        const functionCalls = parts.filter((p) => p.functionCall);
+
+        if (!functionCalls.length) {
+          const reply = formatGeminiParts(parts);
+          if (!reply) {
+            throw new Error(data.error?.message || "Empty response from Gemini API.");
+          }
+          return reply;
+        }
+
+        // Preserve model's tool-call turn in conversation history
+        contents.push({ role: "model", parts });
+
+        const responseParts = [];
+        for (const callPart of functionCalls) {
+          const { name, args = {} } = callPart.functionCall;
+          const isSensitive = toolsLib?.SENSITIVE_TOOLS?.has(name);
+
+          onToolEvent?.({ status: "running", name, args });
+
+          let result;
+          if (isSensitive && !config.autoApproveTools && typeof confirmTool === "function") {
+            const approved = await confirmTool({ name, args });
+            if (!approved) {
+              result = { ok: false, error: "User denied this tool call." };
+              onToolEvent?.({ status: "denied", name, args, result });
+              responseParts.push({ functionResponse: { name, response: result } });
+              continue;
+            }
+          }
+
+          try {
+            if (toolsLib?.BROWSER_TOOL_NAMES?.has(name)) {
+              result = await toolsLib.executeBrowserTool(name, args);
+            } else if (toolsLib?.LOCAL_TOOL_NAMES?.has(name)) {
+              result = await executeLocalTool(name, args, config, signal);
+            } else {
+              result = { ok: false, error: `Unsupported tool: ${name}` };
+            }
+          } catch (err) {
+            result = { ok: false, error: err.message || String(err) };
+          }
+
+          onToolEvent?.({
+            status: result?.ok === false ? "error" : "done",
+            name,
+            args,
+            result,
+          });
+          responseParts.push({ functionResponse: { name, response: result } });
+        }
+
+        contents.push({ role: "user", parts: responseParts });
+      }
+
+      return "Reached maximum tool steps (8) for a single turn. Ask me to continue if needed.";
+    },
+  });
+
+  // 2. Custom HTTP JSON / SSE Endpoint adapter
+  register("http", {
+    async send({ messages, context, config, signal, onToken }) {
+      if (!config.endpointUrl) {
+        throw new Error("Set an Endpoint URL in Settings first.");
+      }
+      const headers = { "Content-Type": "application/json" };
+      if (config.apiKey) {
+        headers["Authorization"] = `Bearer ${config.apiKey}`;
+      }
+      const res = await crossOriginFetch(
+        config.endpointUrl,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ model: config.model || undefined, messages, context }),
+        },
+        signal
+      );
+
+      if (res.contentType.includes("text/event-stream")) {
+        let acc = "";
+        for (const line of res.text.split(/\r?\n/)) {
+          if (!line.startsWith("data:")) continue;
+          const payload = line.slice(5).trim();
+          if (!payload || payload === "[DONE]") continue;
+          try {
+            const parsed = JSON.parse(payload);
+            const delta =
+              parsed.delta || parsed.text || parsed.choices?.[0]?.delta?.content || "";
+            if (delta) {
+              acc += delta;
+              onToken?.(delta);
+            }
+          } catch {
+            acc += payload;
+            onToken?.(payload);
+          }
+        }
+        return acc;
+      }
+
+      try {
+        const data = JSON.parse(res.text);
+        return (
+          data.reply ||
+          data.content ||
+          data.text ||
+          data.choices?.[0]?.message?.content ||
+          JSON.stringify(data, null, 2)
+        );
+      } catch {
+        return res.text;
+      }
+    },
+  });
+
+  // 3. Built-in Demo adapter
+  register("demo", {
+    async send({ messages, context, signal, onToken }) {
+      const last = messages[messages.length - 1]?.content || "";
+      const ctxNote = context
+        ? `\n\nAttached page: **${context.title || "Untitled"}** (${context.url})`
+        : "";
+      const full = `Demo mode received: \`${last}\`${ctxNote}\n\nSwitch to **Google Gemini API** in Settings to use live chat and tools.`;
+      const chunks = full.match(/.{1,14}/gs) || [full];
+      for (const chunk of chunks) {
+        if (signal?.aborted) {
+          const err = new Error("Aborted");
+          err.name = "AbortError";
+          throw err;
+        }
+        onToken?.(chunk);
+        await new Promise((r) => setTimeout(r, 12));
+      }
+      return full;
+    },
+  });
+
+  global.AntigravityAdapters = { register, get };
+})(typeof window !== "undefined" ? window : globalThis);
