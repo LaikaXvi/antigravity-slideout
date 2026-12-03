@@ -22,8 +22,70 @@
       .replace(/"/g, "&quot;");
   }
 
+  function highlightCode(rawCode, lang) {
+    const escaped = escapeHtml(rawCode);
+    const l = String(lang || "").toLowerCase();
+    if (!l || l === "text" || l === "txt" || l === "output" || l === "code") {
+      return escaped;
+    }
+    // Single-pass safe token highlighter (comments, strings, keywords, numbers)
+    const tokenRe =
+      /(\/\/[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b(?:const|let|var|function|return|async|await|if|else|for|while|switch|case|break|continue|try|catch|finally|throw|new|class|extends|import|export|from|default|true|false|null|undefined|def|elif|pass|with|as|yield|lambda|None|True|False|in|not|and|or|struct|impl|pub|fn|match|type|interface)\b|\b\d+(?:\.\d+)?\b)/g;
+    return escaped.replace(tokenRe, (m) => {
+      if (m.startsWith("//") || m.startsWith("#") || m.startsWith("/*")) {
+        return `<span class="ag-tok-com">${m}</span>`;
+      }
+      if (m.startsWith('"') || m.startsWith("'") || m.startsWith("`")) {
+        return `<span class="ag-tok-str">${m}</span>`;
+      }
+      if (/^\d/.test(m)) {
+        return `<span class="ag-tok-num">${m}</span>`;
+      }
+      return `<span class="ag-tok-kw">${m}</span>`;
+    });
+  }
+
+  function formatInline(line) {
+    // Protect inline code spans first so markdown inside backticks isn't transformed
+    const codeSpans = [];
+    let out = escapeHtml(line).replace(/`([^`]+)`/g, (_, code) => {
+      const idx = codeSpans.length;
+      codeSpans.push(`<code>${code}</code>`);
+      return `\u0000CODE${idx}\u0000`;
+    });
+
+    out = out.replace(
+      /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+      '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>'
+    );
+    out = out.replace(
+      /(^|[\s(])(https?:\/\/[^\s<)]+)/g,
+      '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>'
+    );
+    out = out.replace(/\*\*\*([^*]+)\*\*\*/g, "<strong><em>$1</em></strong>");
+    out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    out = out.replace(/\*([^*]+)\*/g, "<em>$1</em>");
+    out = out.replace(/~~([^~]+)~~/g, "<del>$1</del>");
+
+    out = out.replace(/\u0000CODE(\d+)\u0000/g, (_, i) => codeSpans[Number(i)] || "");
+    return out;
+  }
+
+  function splitTableRow(line) {
+    return line
+      .trim()
+      .replace(/^\|/, "")
+      .replace(/\|$/, "")
+      .split("|")
+      .map((cell) => cell.trim());
+  }
+
+  function isTableSep(line) {
+    return /^\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$/.test(line.trim());
+  }
+
   function renderMarkdown(text) {
-    const src = String(text || "");
+    const src = String(text || "").replace(/\r\n/g, "\n");
     const parts = src.split(/(```[\s\S]*?```)/g);
     let html = "";
 
@@ -37,37 +99,121 @@
           `<div class="ag-code-wrap">` +
           `<div class="ag-code-bar"><span>${escapeHtml(lang || "code")}</span>` +
           `<button type="button" class="ag-copy-btn">Copy</button></div>` +
-          `<pre><code>${escapeHtml(code)}</code></pre></div>`;
+          `<pre><code>${highlightCode(code, lang)}</code></pre></div>`;
         continue;
       }
 
-      const blocks = part.trim().split(/\n{2,}/);
-      for (const block of blocks) {
-        if (!block.trim()) continue;
-        const lines = block.split("\n");
-        if (lines.every((l) => /^\s*[-*]\s+/.test(l))) {
-          const items = lines
-            .map((l) => `<li>${formatInline(l.replace(/^\s*[-*]\s+/, ""))}</li>`)
-            .join("");
-          html += `<ul>${items}</ul>`;
-        } else {
-          html += `<p>${lines.map(formatInline).join("<br>")}</p>`;
+      const lines = part.split("\n");
+      let i = 0;
+      while (i < lines.length) {
+        const line = lines[i];
+        const trimmed = line.trim();
+        if (!trimmed) {
+          i++;
+          continue;
         }
+
+        // Horizontal rule
+        if (/^(?:---+|\*\*\*+|___+)$/.test(trimmed)) {
+          html += "<hr>";
+          i++;
+          continue;
+        }
+
+        // Headings (# .. ####)
+        const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+        if (hMatch) {
+          const level = hMatch[1].length;
+          html += `<h${level}>${formatInline(hMatch[2])}</h${level}>`;
+          i++;
+          continue;
+        }
+
+        // GFM Table
+        if (trimmed.includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+          const headers = splitTableRow(line);
+          i += 2;
+          const rows = [];
+          while (i < lines.length && lines[i].trim() && lines[i].includes("|")) {
+            rows.push(splitTableRow(lines[i]));
+            i++;
+          }
+          const thead = `<thead><tr>${headers.map((h) => `<th>${formatInline(h)}</th>`).join("")}</tr></thead>`;
+          const tbody = `<tbody>${rows
+            .map((r) => `<tr>${headers.map((_, ci) => `<td>${formatInline(r[ci] || "")}</td>`).join("")}</tr>`)
+            .join("")}</tbody>`;
+          html += `<div class="ag-table-wrap"><table>${thead}${tbody}</table></div>`;
+          continue;
+        }
+
+        // Blockquotes & GitHub Alerts ([!NOTE], [!TIP], [!IMPORTANT], [!WARNING], [!CAUTION])
+        if (trimmed.startsWith(">")) {
+          const quoteLines = [];
+          while (i < lines.length && lines[i].trim().startsWith(">")) {
+            quoteLines.push(lines[i].trim().replace(/^>\s?/, ""));
+            i++;
+          }
+          const alertMatch = quoteLines[0]?.match(/^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]$/i);
+          if (alertMatch) {
+            const kind = alertMatch[1].toLowerCase();
+            const body = quoteLines.slice(1).map(formatInline).join("<br>");
+            html += `<div class="ag-alert ag-alert-${kind}"><div class="ag-alert-title">${escapeHtml(
+              alertMatch[1]
+            )}</div><div>${body}</div></div>`;
+          } else {
+            html += `<blockquote>${quoteLines.map(formatInline).join("<br>")}</blockquote>`;
+          }
+          continue;
+        }
+
+        // Unordered / task list
+        if (/^\s*[-*+]\s+/.test(line)) {
+          const items = [];
+          while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+            const itemText = lines[i].replace(/^\s*[-*+]\s+/, "");
+            const taskMatch = itemText.match(/^\[( |x|X)\]\s+([\s\S]+)$/);
+            if (taskMatch) {
+              const checked = taskMatch[1].toLowerCase() === "x";
+              items.push(
+                `<li class="ag-task"><span class="ag-task-box${checked ? " ag-checked" : ""}">${
+                  checked ? "✓" : ""
+                }</span><span>${formatInline(taskMatch[2])}</span></li>`
+              );
+            } else {
+              items.push(`<li>${formatInline(itemText)}</li>`);
+            }
+            i++;
+          }
+          html += `<ul>${items.join("")}</ul>`;
+          continue;
+        }
+
+        // Ordered list
+        if (/^\s*\d+\.\s+/.test(line)) {
+          const items = [];
+          while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+            items.push(`<li>${formatInline(lines[i].replace(/^\s*\d+\.\s+/, ""))}</li>`);
+            i++;
+          }
+          html += `<ol>${items.join("")}</ol>`;
+          continue;
+        }
+
+        // Paragraph
+        const paraLines = [];
+        while (
+          i < lines.length &&
+          lines[i].trim() &&
+          !/^(#{1,4}\s+|[-*+]\s+|\d+\.\s+|>|---+|\*\*\*+|___+)/.test(lines[i].trim()) &&
+          !(lines[i].includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1]))
+        ) {
+          paraLines.push(lines[i]);
+          i++;
+        }
+        html += `<p>${paraLines.map(formatInline).join("<br>")}</p>`;
       }
     }
     return html || "<p></p>";
-  }
-
-  function formatInline(line) {
-    let out = escapeHtml(line);
-    out = out.replace(/`([^`]+)`/g, "<code>$1</code>");
-    out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-    out = out.replace(/\*([^*]+)\*/g, "<em>$1</em>");
-    out = out.replace(
-      /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
-      '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>'
-    );
-    return out;
   }
 
   /**
@@ -505,6 +651,16 @@
           });
           return;
         }
+        const copyMsgBtn = e.target.closest(".ag-msg-copy-btn");
+        if (copyMsgBtn) {
+          const idx = Number(copyMsgBtn.dataset.msgIndex);
+          const raw = this.messages[idx]?.content || "";
+          navigator.clipboard?.writeText(raw).then(() => {
+            copyMsgBtn.textContent = "Copied";
+            setTimeout(() => (copyMsgBtn.textContent = "Copy"), 1200);
+          });
+          return;
+        }
         const sug = e.target.closest(".ag-suggestion");
         if (sug) {
           els.input.value = sug.dataset.prompt || sug.textContent || "";
@@ -719,7 +875,8 @@
       }
 
       box.innerHTML = "";
-      for (const msg of this.messages) {
+      for (let idx = 0; idx < this.messages.length; idx++) {
+        const msg = this.messages[idx];
         const row = document.createElement("div");
         row.className = `ag-msg ag-msg-${msg.role}${msg.isError ? " ag-msg-error" : ""}`;
         const bubble = document.createElement("div");
@@ -733,20 +890,41 @@
             toolsHtml =
               `<div class="ag-tool-list">` +
               msg.tools
-                .map(
-                  (t) =>
+                .map((t) => {
+                  const detail =
+                    JSON.stringify(t.args || {}, null, 2) +
+                    (t.result
+                      ? `\n\n--- output ---\n${
+                          typeof t.result === "string"
+                            ? t.result
+                            : JSON.stringify(t.result, null, 2)
+                        }`
+                      : "");
+                  return (
                     `<details class="ag-tool-card">` +
                     `<summary><span class="ag-tool-name">${escapeHtml(t.name)}</span>` +
                     `<span class="ag-tool-state ag-${escapeHtml(t.status)}">${escapeHtml(t.status)}</span></summary>` +
-                    `<div class="ag-tool-args">${escapeHtml(JSON.stringify(t.args || {}, null, 2))}</div>` +
+                    `<div class="ag-tool-args">${escapeHtml(detail)}</div>` +
                     `</details>`
-                )
+                  );
+                })
                 .join("") +
               `</div>`;
           }
-          bubble.innerHTML = toolsHtml + renderMarkdown(msg.content);
+          const isPending = msg.content === "…";
+          const bodyHtml = isPending
+            ? `<div class="ag-thinking" aria-label="Thinking"><span></span><span></span><span></span></div>`
+            : renderMarkdown(msg.content);
+          bubble.innerHTML = toolsHtml + bodyHtml;
         }
         row.appendChild(bubble);
+
+        if (msg.role === "assistant" && msg.content && msg.content !== "…" && !msg.isError) {
+          const actions = document.createElement("div");
+          actions.className = "ag-msg-actions";
+          actions.innerHTML = `<button type="button" class="ag-msg-action-btn ag-msg-copy-btn" data-msg-index="${idx}">Copy</button>`;
+          row.appendChild(actions);
+        }
         box.appendChild(row);
       }
       box.scrollTop = box.scrollHeight;
