@@ -1,18 +1,20 @@
 ﻿<#
 .SYNOPSIS
-  Starts the bare-machine Antigravity CLI bridge (and optional Cloudflare tunnel)
-  from a standalone Windows PowerShell session outside Antigravity IDE.
+  Starts the bare-machine Antigravity CLI bridge and a Cloudflare HTTPS tunnel
+  (remote-accessible by default, bearer-token protected) from a standalone
+  Windows PowerShell session outside Antigravity IDE.
 
 .EXAMPLE
   .\scripts\start-bridge.ps1
-  .\scripts\start-bridge.ps1 -SkipPermissions -Tunnel
+  .\scripts\start-bridge.ps1 -SkipPermissions
+  .\scripts\start-bridge.ps1 -LocalOnly
 #>
 param(
     [string]$Workspace = "C:\Users\Layla Branom\Documents\remote",
     [int]$Port = 8766,
     [string]$Mode = "accept-edits",
     [switch]$SkipPermissions,
-    [switch]$Tunnel
+    [switch]$LocalOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -49,10 +51,10 @@ if ($SkipPermissions) {
     $argsList += "--skip-permissions"
 }
 
-if ($Tunnel) {
+if (-not $LocalOnly) {
     $cfExe = Join-Path $env:LOCALAPPDATA "Programs\dev-tools\cloudflared.exe"
     if (Test-Path $cfExe) {
-        Write-Host "Starting Cloudflare Quick Tunnel in a new window..." -ForegroundColor Cyan
+        Write-Host "Starting Cloudflare HTTPS Tunnel in a new window (use <tunnel-url>/chat on remote devices)..." -ForegroundColor Cyan
         Start-Process powershell -ArgumentList "-NoExit", "-Command", "& '$cfExe' tunnel --url http://127.0.0.1:$Port --no-autoupdate"
     } else {
         Write-Warning "cloudflared.exe not found at $cfExe; starting local bridge only."
