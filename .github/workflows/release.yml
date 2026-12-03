@@ -77,6 +77,7 @@ jobs:
           node --check framework/adapters.js
           node --check framework/sidebar-ui.js
           python3 -m py_compile server/tool_server.py
+          python3 -m py_compile server/antigravity_bridge.py
 
       - name: Package extension zip
         run: |

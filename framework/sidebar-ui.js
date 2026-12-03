@@ -115,7 +115,7 @@
       this.availableModels = [...MODEL_PRESETS];
       this.config = {
         adapter: "gemini",
-        endpointUrl: "http://localhost:8080/chat",
+        endpointUrl: "http://127.0.0.1:8766/chat",
         apiKey: localDefaults.apiKey || "",
         model: localDefaults.model || "gemini-2.5-flash",
         width: 440,
@@ -232,14 +232,14 @@
           <div class="ag-field">
             <label for="agAdapterSelect">Backend</label>
             <select id="agAdapterSelect">
+              <option value="http">Antigravity Bridge (AI Ultra / SDK) / Custom HTTP</option>
               <option value="gemini">Google Gemini API</option>
-              <option value="http">Custom HTTP JSON / SSE</option>
               <option value="demo">Demo</option>
             </select>
           </div>
           <div class="ag-field" id="agEndpointField">
-            <label for="agEndpointInput">Endpoint URL</label>
-            <input id="agEndpointInput" type="url" placeholder="http://localhost:8080/chat" />
+            <label for="agEndpointInput">Bridge / Endpoint URL</label>
+            <input id="agEndpointInput" type="url" placeholder="http://127.0.0.1:8766/chat" />
           </div>
           <div class="ag-field" id="agModelField">
             <label for="agModelInput">Custom Model ID</label>
