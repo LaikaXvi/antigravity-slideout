@@ -73,10 +73,19 @@ def format_tool_action(name: str, args: dict) -> str:
 
 
 class PersistentAgyBridge:
-    def __init__(self, agy_bin: str, workspace: str, token: str):
+    def __init__(
+        self,
+        agy_bin: str,
+        workspace: str,
+        token: str,
+        mode: str = "default",
+        skip_permissions: bool = False,
+    ):
         self.agy_bin = agy_bin
         self.workspace = workspace
         self.token = token
+        self.mode = mode
+        self.skip_permissions = skip_permissions
         self.proc: asyncio.subprocess.Process | None = None
         self.stderr_task: asyncio.Task | None = None
         self.active_model: str | None = None
@@ -171,6 +180,10 @@ class PersistentAgyBridge:
             "--output-format",
             "stream-json",
         ]
+        if self.mode and self.mode != "default":
+            cmd.extend(["--mode", self.mode])
+        if self.skip_permissions:
+            cmd.append("--dangerously-skip-permissions")
         if target:
             cmd.extend(["--model", target])
 
@@ -344,6 +357,16 @@ def build_app(state: PersistentAgyBridge) -> Starlette:
             await state.close_process()
         return JSONResponse({"ok": True})
 
+    async def reload_agent(request: Request):
+        """Restart the warm agy process to pick up newly registered MCP tools/plugins."""
+        if not check_auth(request):
+            return JSONResponse({"ok": False, "error": "Unauthorized"}, status_code=401)
+        async with state.lock:
+            model = state.active_model
+            await state.close_process()
+            await state.ensure_process(model)
+        return JSONResponse({"ok": True, "reloaded": True, "conversationId": state.conversation_id})
+
     async def chat(request: Request):
         if not check_auth(request):
             return JSONResponse({"ok": False, "error": "Unauthorized"}, status_code=401)
@@ -428,6 +451,7 @@ def build_app(state: PersistentAgyBridge) -> Starlette:
             Route("/health", health, methods=["GET"]),
             Route("/models", models, methods=["GET"]),
             Route("/reset", reset, methods=["POST"]),
+            Route("/reload", reload_agent, methods=["POST"]),
             Route("/chat", chat, methods=["POST"]),
         ],
         lifespan=lifespan,
@@ -447,6 +471,12 @@ def main():
     parser.add_argument("--host", default="127.0.0.1", help="Bind address (default 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8766, help="Port (default 8766)")
     parser.add_argument("--agy", default=None, help="Path to agy executable")
+    parser.add_argument("--mode", default="default", help="agy mode (default, accept-edits, plan)")
+    parser.add_argument(
+        "--skip-permissions",
+        action="store_true",
+        help="Pass --dangerously-skip-permissions to agy for unattended bare-machine tool execution",
+    )
     parser.add_argument("--token", default="", help="Bearer token (auto-generated if omitted)")
     args = parser.parse_args()
 
@@ -458,9 +488,16 @@ def main():
     print(f"  agy:       {agy_bin}")
     print(f"  Endpoint:  http://{args.host}:{args.port}/chat")
     print(f"  Workspace: {workspace}")
+    print(f"  Mode:      {args.mode}" + (" (skip-permissions)" if args.skip_permissions else ""))
     print(f"  Token:     {token}")
 
-    state = PersistentAgyBridge(agy_bin=agy_bin, workspace=workspace, token=token)
+    state = PersistentAgyBridge(
+        agy_bin=agy_bin,
+        workspace=workspace,
+        token=token,
+        mode=args.mode,
+        skip_permissions=args.skip_permissions,
+    )
     app = build_app(state)
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
 
