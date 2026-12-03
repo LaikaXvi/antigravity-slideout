@@ -315,5 +315,29 @@
       .filter((m) => m.id && !m.id.includes("embedding") && !m.id.includes("aqa"));
   }
 
-  global.AntigravityAdapters = { register, get, listGeminiModels };
+  async function listBridgeModels(endpointUrl, token) {
+    if (!endpointUrl) return [];
+    const modelsUrl = endpointUrl.replace(/\/chat\/?$/, "/models");
+    const headers = {};
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    const res = await crossOriginFetch(modelsUrl, { method: "GET", headers });
+    const data = JSON.parse(res.text);
+    return Array.isArray(data.models) ? data.models : [];
+  }
+
+  async function resetBridgeSession(endpointUrl, token) {
+    if (!endpointUrl) return;
+    const resetUrl = endpointUrl.replace(/\/chat\/?$/, "/reset");
+    const headers = { "Content-Type": "application/json" };
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    await crossOriginFetch(resetUrl, { method: "POST", headers, body: "{}" });
+  }
+
+  global.AntigravityAdapters = {
+    register,
+    get,
+    listGeminiModels,
+    listBridgeModels,
+    resetBridgeSession,
+  };
 })(typeof window !== "undefined" ? window : globalThis);

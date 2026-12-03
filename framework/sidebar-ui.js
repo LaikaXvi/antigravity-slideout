@@ -183,7 +183,10 @@
 
       parent.appendChild(this.hostEl);
 
-      if (this.config.adapter === "gemini" && this.config.apiKey) {
+      if (
+        (this.config.adapter === "gemini" && this.config.apiKey) ||
+        (this.config.adapter === "http" && this.config.endpointUrl)
+      ) {
         this._refreshModels().catch(() => {});
       }
     }
@@ -440,7 +443,10 @@
         this._syncSettingsUI();
         els.settingsStatus.textContent = "Saved";
         els.settingsStatus.classList.remove("ag-error");
-        if (this.config.adapter === "gemini" && this.config.apiKey) {
+        if (
+          (this.config.adapter === "gemini" && this.config.apiKey) ||
+          (this.config.adapter === "http" && this.config.endpointUrl)
+        ) {
           this._refreshModels().catch(() => {});
         }
       });
@@ -526,8 +532,12 @@
     }
 
     async _refreshModels() {
-      if (!this.adapters?.listGeminiModels || !this.config.apiKey) return;
-      const live = await this.adapters.listGeminiModels(this.config.apiKey);
+      let live = [];
+      if (this.config.adapter === "http" && this.adapters?.listBridgeModels && this.config.endpointUrl) {
+        live = await this.adapters.listBridgeModels(this.config.endpointUrl, this.config.apiKey);
+      } else if (this.config.adapter === "gemini" && this.adapters?.listGeminiModels && this.config.apiKey) {
+        live = await this.adapters.listGeminiModels(this.config.apiKey);
+      }
       if (!live.length) return;
       this.availableModels = live;
       await this.storage.set({ agModels: live });
@@ -659,6 +669,9 @@
       if (this.abortController) this.abortController.abort();
       this.messages = [];
       await this.storage.set({ agMessages: [] });
+      if (this.config.adapter === "http" && this.adapters?.resetBridgeSession && this.config.endpointUrl) {
+        this.adapters.resetBridgeSession(this.config.endpointUrl, this.config.apiKey).catch(() => {});
+      }
       this._renderMessages();
     }
 
