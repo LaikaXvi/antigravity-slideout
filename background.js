@@ -6,6 +6,7 @@ async function toggleInTab(tabId) {
     await chrome.scripting.executeScript({
       target: { tabId },
       files: [
+        "framework/local-config.js",
         "framework/tools.js",
         "framework/adapters.js",
         "framework/sidebar-ui.js",

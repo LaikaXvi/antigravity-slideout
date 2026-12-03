@@ -294,5 +294,26 @@
     },
   });
 
-  global.AntigravityAdapters = { register, get };
+  async function listGeminiModels(apiKey) {
+    if (!apiKey) return [];
+    const url = `https://generativelanguage.googleapis.com/v1beta/models?pageSize=100&key=${encodeURIComponent(
+      apiKey
+    )}`;
+    const res = await crossOriginFetch(url, { method: "GET", headers: {} });
+    const data = JSON.parse(res.text);
+    const models = Array.isArray(data.models) ? data.models : [];
+    return models
+      .filter(
+        (m) =>
+          Array.isArray(m.supportedGenerationMethods) &&
+          m.supportedGenerationMethods.includes("generateContent")
+      )
+      .map((m) => ({
+        id: String(m.name || "").replace(/^models\//, ""),
+        label: m.displayName || String(m.name || "").replace(/^models\//, ""),
+      }))
+      .filter((m) => m.id && !m.id.includes("embedding") && !m.id.includes("aqa"));
+  }
+
+  global.AntigravityAdapters = { register, get, listGeminiModels };
 })(typeof window !== "undefined" ? window : globalThis);

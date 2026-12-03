@@ -111,11 +111,13 @@
       this.cssText = options.cssText || "";
       this.cssUrl = options.cssUrl || "";
       this.messages = [];
+      const localDefaults = global.__AG_LOCAL_DEFAULTS || {};
+      this.availableModels = [...MODEL_PRESETS];
       this.config = {
         adapter: "gemini",
         endpointUrl: "http://localhost:8080/chat",
-        apiKey: "",
-        model: "gemini-2.5-flash",
+        apiKey: localDefaults.apiKey || "",
+        model: localDefaults.model || "gemini-2.5-flash",
         width: 440,
         enableBrowserTools: true,
         enableLocalTools: false,
@@ -136,12 +138,17 @@
     async mount(parent = document.documentElement) {
       if (this.hostEl) return;
 
-      const saved = await this.storage.get(["agConfig", "agMessages"]);
+      const saved = await this.storage.get(["agConfig", "agMessages", "agModels"]);
       if (saved.agConfig) {
-        this.config = { ...this.config, ...saved.agConfig };
+        const merged = { ...this.config, ...saved.agConfig };
+        if (!merged.apiKey && this.config.apiKey) merged.apiKey = this.config.apiKey;
+        this.config = merged;
         if (this.config.adapter === "antigravity-tab") {
           this.config.adapter = "gemini";
         }
+      }
+      if (Array.isArray(saved.agModels) && saved.agModels.length) {
+        this.availableModels = saved.agModels;
       }
       if (Array.isArray(saved.agMessages)) {
         this.messages = saved.agMessages;
@@ -175,6 +182,10 @@
       this._renderMessages();
 
       parent.appendChild(this.hostEl);
+
+      if (this.config.adapter === "gemini" && this.config.apiKey) {
+        this._refreshModels().catch(() => {});
+      }
     }
 
     _template() {
@@ -429,6 +440,9 @@
         this._syncSettingsUI();
         els.settingsStatus.textContent = "Saved";
         els.settingsStatus.classList.remove("ag-error");
+        if (this.config.adapter === "gemini" && this.config.apiKey) {
+          this._refreshModels().catch(() => {});
+        }
       });
 
       els.bottomModelSelect.addEventListener("change", async () => {
@@ -511,10 +525,19 @@
       });
     }
 
+    async _refreshModels() {
+      if (!this.adapters?.listGeminiModels || !this.config.apiKey) return;
+      const live = await this.adapters.listGeminiModels(this.config.apiKey);
+      if (!live.length) return;
+      this.availableModels = live;
+      await this.storage.set({ agModels: live });
+      this._populateModelSelect();
+    }
+
     _populateModelSelect() {
       const sel = this.els.bottomModelSelect;
       const current = this.config.model || "gemini-2.5-flash";
-      const list = [...MODEL_PRESETS];
+      const list = [...(this.availableModels?.length ? this.availableModels : MODEL_PRESETS)];
       if (!list.some((m) => m.id === current)) {
         list.unshift({ id: current, label: current });
       }
