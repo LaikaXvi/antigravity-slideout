@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Antigravity Slide-Out",
-  "version": "1.4.9",
+  "version": "1.4.10",
   "description": "In-browser HTML/JS/CSS slide-out AI sidebar with context menu search, agent DOM inspection/editing tools, and code execution.",
   "update_url": "https://github.com/LaikaXvi/antigravity-slideout/releases/download/latest/updates.xml",
   "permissions": [
@@ -39,7 +39,8 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "framework/sidebar.css"
+        "framework/sidebar.css",
+        "framework/fonts/FiraCode-VF.woff2"
       ],
       "matches": [
         "<all_urls>"

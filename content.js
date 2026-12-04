@@ -55,6 +55,7 @@
     if (sidebarInstance) return sidebarInstance;
     sidebarInstance = new window.AntigravitySlideOut.SlideOutSidebar({
       cssUrl: chrome.runtime.getURL("framework/sidebar.css"),
+      fontUrl: chrome.runtime.getURL("framework/fonts/FiraCode-VF.woff2"),
       storage: chromeStorageBridge,
     });
     await sidebarInstance.mount(document.documentElement);

@@ -1,6 +1,8 @@
 :host {
   all: initial;
-  font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: "AGFiraCode", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-ligatures: contextual common-ligatures;
+  font-feature-settings: "calt" 1, "liga" 1;
   color-scheme: light dark;
 }
 
@@ -38,8 +40,14 @@
   transform: translateX(100%);
   transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
   box-sizing: border-box;
-  font-size: 13.5px;
+  font-family: "AGFiraCode", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 400;
   line-height: 1.55;
+  letter-spacing: 0;
+  text-align: left;
+  font-variant-ligatures: contextual common-ligatures;
+  font-feature-settings: "calt" 1, "liga" 1;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -431,7 +439,7 @@
 }
 
 .ag-short-code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: "AGFiraCode", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 20px;
   font-weight: 700;
   letter-spacing: 0.14em;
@@ -440,7 +448,7 @@
 }
 
 .ag-short-url {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: "AGFiraCode", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 11px;
   color: var(--ag-muted);
   user-select: all;
@@ -848,7 +856,7 @@
   border-radius: 7px;
   background: var(--ag-surface);
   border: 1px solid var(--ag-border);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: "AGFiraCode", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 11px;
   color: var(--ag-muted);
   white-space: pre-wrap;
@@ -952,7 +960,7 @@
 }
 
 .ag-bubble code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: "AGFiraCode", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
   background: var(--ag-code-bg);
   border: 1px solid var(--ag-border);
@@ -1000,7 +1008,7 @@
   margin: 0;
   padding: 10px 12px;
   overflow-x: auto;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: "AGFiraCode", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
   line-height: 1.48;
 }
@@ -1047,7 +1055,7 @@
 }
 
 .ag-tool-name {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: "AGFiraCode", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 11.5px;
   color: var(--ag-text);
 }
@@ -1075,7 +1083,7 @@
   padding-top: 6px;
   border-top: 1px solid var(--ag-border);
   color: var(--ag-muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: "AGFiraCode", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 11px;
   white-space: pre-wrap;
   word-break: break-all;

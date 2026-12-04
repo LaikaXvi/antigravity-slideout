@@ -422,6 +422,7 @@
       this.adapters = options.adapters || global.AntigravityAdapters;
       this.cssText = options.cssText || "";
       this.cssUrl = options.cssUrl || "";
+      this.fontUrl = options.fontUrl || "";
       this.messages = [];
       this.conversationId = null;
       this.conversations = [];
@@ -456,6 +457,12 @@
 
     async mount(parent = document.documentElement) {
       if (this.hostEl) return;
+      if (this.fontUrl && !document.getElementById("ag-slideout-font-face")) {
+        const fontStyle = document.createElement("style");
+        fontStyle.id = "ag-slideout-font-face";
+        fontStyle.textContent = `@font-face { font-family: "AGFiraCode"; src: url("${this.fontUrl}") format("woff2"); font-weight: 300 700; font-style: normal; font-display: swap; }`;
+        (document.head || document.documentElement).appendChild(fontStyle);
+      }
 
       const saved = await this.storage.get([
         "agConfig",
