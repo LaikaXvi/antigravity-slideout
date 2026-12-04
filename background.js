@@ -254,25 +254,51 @@ async function ntfyPublish(topic, body) {
   });
 }
 
-async function getTargetTabId() {
+async function listNonIgnoredTabs() {
+  try {
+    const tabs = await chrome.tabs.query({});
+    return tabs
+      .filter((t) => t?.id && !isIgnoredUrl(t.url))
+      .map((t) => ({
+        tabId: t.id,
+        windowId: t.windowId,
+        active: Boolean(t.active),
+        title: t.title || "",
+        url: t.url || "",
+      }));
+  } catch {
+    return [];
+  }
+}
+
+async function getTargetTabId(explicitTabId = null) {
+  if (explicitTabId) {
+    try {
+      const t = await chrome.tabs.get(Number(explicitTabId));
+      if (!t) return { ignored: false, tabId: null };
+      if (isIgnoredUrl(t.url)) return { ignored: true, tabId: null };
+      return { ignored: false, tabId: t.id };
+    } catch {
+      return { ignored: false, tabId: null };
+    }
+  }
+  // Prefer the pinned non-ignored slide-out tabId first if it still exists,
+  // unless the currently active tab is also a valid non-ignored tab.
   try {
     const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    if (active?.id) {
-      if (isIgnoredUrl(active.url)) {
-        return { ignored: true, tabId: null };
-      }
+    if (active?.id && !isIgnoredUrl(active.url)) {
+      relayState.tabId = active.id;
       return { ignored: false, tabId: active.id };
     }
   } catch {
-    // fallback
+    // fallback to pinned relayState.tabId
   }
   if (relayState.tabId) {
     try {
       const t = await chrome.tabs.get(relayState.tabId);
       if (t && !isIgnoredUrl(t.url)) return { ignored: false, tabId: t.id };
-      return { ignored: true, tabId: null };
     } catch {
-      // fall through
+      relayState.tabId = null;
     }
   }
   return { ignored: false, tabId: null };
@@ -282,17 +308,26 @@ async function executeRelayCommand(cryptoKey, resTopic, cmd) {
   const reqId = cmd.id;
   let result;
   try {
-    const target = await getTargetTabId();
-    if (target.ignored) {
-      result = { ok: false, error: "Blocked: active tab is on an ignored domain." };
-    } else if (!target.tabId) {
-      result = { ok: false, error: "No active http(s) browser tab found." };
+    if (cmd.name === "list_tabs") {
+      const tabs = await listNonIgnoredTabs();
+      result = { ok: true, pinnedTabId: relayState.tabId, tabs };
     } else {
-      result = await sendToTabWithInject(target.tabId, {
-        type: "AG_EXEC_BROWSER_TOOL",
-        name: cmd.name,
-        args: cmd.args || {},
-      });
+      const explicitTabId = cmd.args?.tab_id ?? cmd.args?.tabId ?? null;
+      const target = await getTargetTabId(explicitTabId);
+      if (target.ignored) {
+        result = { ok: false, error: "Blocked: target tab is on an ignored domain." };
+      } else if (!target.tabId) {
+        result = { ok: false, error: "No non-ignored http(s) browser tab found." };
+      } else {
+        result = await sendToTabWithInject(target.tabId, {
+          type: "AG_EXEC_BROWSER_TOOL",
+          name: cmd.name,
+          args: cmd.args || {},
+        });
+        if (result && typeof result === "object" && !("tabId" in result)) {
+          result.tabId = target.tabId;
+        }
+      }
     }
   } catch (err) {
     result = { ok: false, error: err?.message || String(err) };
