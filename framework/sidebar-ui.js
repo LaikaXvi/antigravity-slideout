@@ -1722,17 +1722,25 @@
         this.els.settingsStatus.classList.add("ag-error");
         return false;
       }
+      const prevEndpoint = this.config.endpointUrl || "";
       const wasGeminiPreset = MODEL_PRESETS.some((m) => m.id === this.config.model);
       this.config.adapter = "http";
       this.config.endpointUrl = parsed.url;
       this.config.apiKey = parsed.token;
+      if (prevEndpoint && prevEndpoint !== parsed.url) {
+        this.conversationId = null;
+      }
       if (!this.config.model || wasGeminiPreset) {
         this.config.model = "default";
       }
       this.availableModels = [{ id: "default", label: DEFAULT_BRIDGE_MODEL_LABEL }];
       this._activeShortPair = null;
       if (this.els?.shareShortBox) this.els.shareShortBox.hidden = true;
-      await this.storage.set({ agConfig: this.config, agModels: this.availableModels });
+      await this.storage.set({
+        agConfig: this.config,
+        agModels: this.availableModels,
+        agConversationId: this.conversationId,
+      });
       this.els.quickPairInput.value = "";
       this._syncSettingsUI();
       this.els.settingsStatus.textContent = "Paired! Loading models…";

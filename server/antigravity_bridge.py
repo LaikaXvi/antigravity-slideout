@@ -383,105 +383,132 @@ class PersistentAgyBridge:
     ):
         """Async generator yielding dict events: delta, tool, ping, done, error."""
         async with self.lock:
-            self.recent_stderr.clear()
-            proc = await self.ensure_process(model, requested_conversation_id=conversation_id)
-            if not proc.stdin or not proc.stdout:
-                yield {"error": "agy process pipes unavailable"}
-                return
-
-            effective_prompt = prompt
-            if self.session_is_fresh and prior_messages:
-                history_prefix = format_prior_history(prior_messages)
-                if history_prefix:
-                    effective_prompt = history_prefix + prompt
-            self.session_is_fresh = False
-
-            payload = json.dumps({"event": "user", "message": {"content": effective_prompt}}) + "\n"
-            proc.stdin.write(payload.encode("utf-8"))
-            await proc.stdin.drain()
-            yield {"status": "Thinking…"}
-
             deltas: list[str] = []
             tools_done: list[dict] = []
             final_response = ""
             result_error = ""
             usage = None
+            drop_conversation = False
 
-            while True:
-                try:
-                    raw_line = await asyncio.wait_for(proc.stdout.readline(), timeout=5.0)
-                except asyncio.TimeoutError:
-                    if proc.returncode is not None:
-                        yield {"error": f"agy exited unexpectedly (code {proc.returncode})"}
-                        await self.close_process(preserve_conversation=True)
-                        return
-                    yield {"ping": True}
-                    continue
+            for attempt in range(2):
+                if attempt > 0:
+                    await self.close_process(preserve_conversation=not drop_conversation)
 
-                if not raw_line:
-                    # EOF — process died
-                    await asyncio.sleep(0.1)
-                    await self.close_process(preserve_conversation=True)
-                    break
+                self.recent_stderr.clear()
+                turn_cid = None if drop_conversation else conversation_id
+                proc = await self.ensure_process(model, requested_conversation_id=turn_cid)
+                if not proc.stdin or not proc.stdout:
+                    yield {"error": "agy process pipes unavailable"}
+                    return
 
-                line = raw_line.decode("utf-8", errors="replace").strip()
-                if not (line.startswith("{") and line.endswith("}")):
-                    continue
-                try:
-                    ev = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
+                effective_prompt = prompt
+                if self.session_is_fresh and prior_messages:
+                    history_prefix = format_prior_history(prior_messages)
+                    if history_prefix:
+                        effective_prompt = history_prefix + prompt
+                self.session_is_fresh = False
 
-                if ev.get("conversation_id"):
-                    self._set_conversation_id(ev["conversation_id"])
+                payload = json.dumps({"event": "user", "message": {"content": effective_prompt}}) + "\n"
+                proc.stdin.write(payload.encode("utf-8"))
+                await proc.stdin.drain()
+                if attempt == 0:
+                    yield {"status": "Thinking…"}
 
-                ev_type = ev.get("event")
-                if ev_type == "step_update":
-                    su = ev.get("step_update") or {}
-                    if su.get("conversation_id"):
-                        self._set_conversation_id(su["conversation_id"])
-                    if su.get("text_delta"):
-                        chunk = su["text_delta"]
-                        deltas.append(chunk)
-                        yield {"delta": chunk}
-                    if su.get("step_type") == "tool":
-                        tinfo = su.get("tool_info") or {}
-                        tname = su.get("tool_name") or tinfo.get("name") or "tool"
-                        targs = tinfo.get("parameters") or {}
-                        state = (su.get("state") or "").upper()
-                        if state == "ACTIVE":
-                            action_label = format_tool_action(tname, targs)
-                            yield {"status": action_label}
-                            yield {"tool": {"name": tname, "label": action_label, "args": targs, "status": "running"}}
-                        elif state == "DONE":
-                            toutput = str(tinfo.get("output") or "")
-                            tool_obj = {
-                                "name": tname,
-                                "label": format_tool_action(tname, targs),
-                                "args": targs,
-                                "output": toutput[:2000],
-                                "status": "done",
-                            }
-                            tools_done.append(tool_obj)
-                            yield {"tool": tool_obj}
-                            yield {"status": "Working…"}
-                elif ev_type == "result":
-                    res = ev.get("result") or {}
-                    if res.get("conversation_id"):
-                        self._set_conversation_id(res["conversation_id"])
-                    if res.get("response") or res.get("text"):
-                        final_response = str(res.get("response") or res.get("text")).strip()
-                    if res.get("error") or ev.get("error"):
-                        result_error = str(res.get("error") or ev.get("error")).strip()
-                    if res.get("usage"):
-                        usage = res["usage"]
-                    break
-                elif ev_type == "error":
-                    err_val = ev.get("error")
-                    if isinstance(err_val, dict):
-                        result_error = str(err_val.get("message") or err_val).strip()
-                    else:
-                        result_error = str(ev.get("message") or err_val or "").strip()
+                received_any = False
+                hit_immediate_eof = False
+
+                while True:
+                    try:
+                        raw_line = await asyncio.wait_for(proc.stdout.readline(), timeout=5.0)
+                    except asyncio.TimeoutError:
+                        if proc.returncode is not None:
+                            await asyncio.sleep(0.1)
+                            stderr_note = "\n".join(self.recent_stderr[-6:]).strip()
+                            if not received_any and attempt == 0:
+                                drop_conversation = True
+                                hit_immediate_eof = True
+                                await self.close_process(preserve_conversation=False)
+                                break
+                            yield {"error": stderr_note or f"agy exited unexpectedly (code {proc.returncode})"}
+                            await self.close_process(preserve_conversation=True)
+                            return
+                        yield {"ping": True}
+                        continue
+
+                    if not raw_line:
+                        # EOF — process died
+                        await asyncio.sleep(0.1)
+                        stderr_note = "\n".join(self.recent_stderr[-6:]).strip()
+                        missing_conv = bool(re.search(r"conversation.+not found", stderr_note, re.IGNORECASE))
+                        if missing_conv or (not received_any and attempt == 0 and (turn_cid or self.conversation_id)):
+                            drop_conversation = True
+                        await self.close_process(preserve_conversation=not drop_conversation)
+                        if not received_any and attempt == 0:
+                            hit_immediate_eof = True
+                        break
+
+                    line = raw_line.decode("utf-8", errors="replace").strip()
+                    if not (line.startswith("{") and line.endswith("}")):
+                        continue
+                    try:
+                        ev = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+
+                    received_any = True
+                    if ev.get("conversation_id"):
+                        self._set_conversation_id(ev["conversation_id"])
+
+                    ev_type = ev.get("event")
+                    if ev_type == "step_update":
+                        su = ev.get("step_update") or {}
+                        if su.get("conversation_id"):
+                            self._set_conversation_id(su["conversation_id"])
+                        if su.get("text_delta"):
+                            chunk = su["text_delta"]
+                            deltas.append(chunk)
+                            yield {"delta": chunk}
+                        if su.get("step_type") == "tool":
+                            tinfo = su.get("tool_info") or {}
+                            tname = su.get("tool_name") or tinfo.get("name") or "tool"
+                            targs = tinfo.get("parameters") or {}
+                            state = (su.get("state") or "").upper()
+                            if state == "ACTIVE":
+                                action_label = format_tool_action(tname, targs)
+                                yield {"status": action_label}
+                                yield {"tool": {"name": tname, "label": action_label, "args": targs, "status": "running"}}
+                            elif state == "DONE":
+                                toutput = str(tinfo.get("output") or "")
+                                tool_obj = {
+                                    "name": tname,
+                                    "label": format_tool_action(tname, targs),
+                                    "args": targs,
+                                    "output": toutput[:2000],
+                                    "status": "done",
+                                }
+                                tools_done.append(tool_obj)
+                                yield {"tool": tool_obj}
+                                yield {"status": "Working…"}
+                    elif ev_type == "result":
+                        res = ev.get("result") or {}
+                        if res.get("conversation_id"):
+                            self._set_conversation_id(res["conversation_id"])
+                        if res.get("response") or res.get("text"):
+                            final_response = str(res.get("response") or res.get("text")).strip()
+                        if res.get("error") or ev.get("error"):
+                            result_error = str(res.get("error") or ev.get("error")).strip()
+                        if res.get("usage"):
+                            usage = res["usage"]
+                        break
+                    elif ev_type == "error":
+                        err_val = ev.get("error")
+                        if isinstance(err_val, dict):
+                            result_error = str(err_val.get("message") or err_val).strip()
+                        else:
+                            result_error = str(ev.get("message") or err_val or "").strip()
+                        break
+
+                if not hit_immediate_eof:
                     break
 
             streamed_text = "".join(deltas).strip()
