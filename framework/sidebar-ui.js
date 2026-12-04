@@ -876,11 +876,21 @@
           if (typeof e.button === "number" && e.button !== 0) return;
           const path = typeof e.composedPath === "function" ? e.composedPath() : [];
           if (path.includes(this.hostEl)) return;
+          const opHost = document.getElementById("antigravity-operating-host");
+          if (opHost && path.includes(opHost)) return;
           if (e.target && this.hostEl && this.hostEl.contains(e.target)) return;
           this.close();
         },
         true
       );
+
+      // Immediate stop from the bottom-center operating indicator pill
+      window.addEventListener("ag-stop-operating", () => {
+        if (this.abortController) {
+          this._resolveConfirm(false);
+          this.abortController.abort();
+        }
+      });
       els.menuBtn.addEventListener("click", () => this.toggleDrawer());
       els.drawerBackdrop.addEventListener("click", () => this.closeDrawer());
       els.drawerNewBtn.addEventListener("click", () => this.newConversation());
@@ -2841,6 +2851,7 @@
       const text = this.els.input.value.trim();
       const outboundAttachments = this.pendingAttachments.slice();
       if ((!text && !outboundAttachments.length) || this.abortController) return;
+      global.AntigravityTools?.resumePageInteraction?.();
       this._syncBrowserRelay();
 
       this.els.input.value = "";

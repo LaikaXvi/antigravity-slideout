@@ -22,6 +22,30 @@
 
   const OPERATING_HOST_ID = "antigravity-operating-host";
   let operatingHideTimer = null;
+  let pageInteractionStopped = false;
+
+  function hideOperatingIndicator() {
+    if (operatingHideTimer) {
+      clearTimeout(operatingHideTimer);
+      operatingHideTimer = null;
+    }
+    const cur = document.getElementById(OPERATING_HOST_ID);
+    if (cur) cur.remove();
+  }
+
+  function stopPageInteraction() {
+    pageInteractionStopped = true;
+    hideOperatingIndicator();
+    try {
+      window.dispatchEvent(new CustomEvent("ag-stop-operating"));
+    } catch {
+      // ignore
+    }
+  }
+
+  function resumePageInteraction() {
+    pageInteractionStopped = false;
+  }
 
   function showOperatingIndicator(holdMs = 3000) {
     try {
@@ -57,17 +81,17 @@
               left: 50%;
               bottom: 18px;
               transform: translateX(-50%);
-              pointer-events: none;
+              pointer-events: auto;
               display: inline-flex;
               align-items: center;
               gap: 8px;
-              padding: 6px 14px;
+              padding: 5px 6px 5px 13px;
               border-radius: 999px;
-              background: rgba(15, 18, 26, 0.78);
+              background: rgba(15, 18, 26, 0.82);
               backdrop-filter: blur(10px);
               -webkit-backdrop-filter: blur(10px);
               border: 1px solid rgba(138, 180, 248, 0.28);
-              box-shadow: 0 6px 24px rgba(0, 0, 0, 0.26);
+              box-shadow: 0 6px 24px rgba(0, 0, 0, 0.28);
               color: rgba(232, 234, 237, 0.92);
               font: 500 12px/1.2 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
               letter-spacing: 0.01em;
@@ -81,6 +105,25 @@
               box-shadow: 0 0 8px rgba(96, 165, 250, 0.85);
               animation: ag-op-pulse 1.8s ease-in-out infinite;
             }
+            .ag-op-stop {
+              margin-left: 4px;
+              padding: 3px 10px;
+              border-radius: 999px;
+              border: 1px solid rgba(248, 113, 113, 0.45);
+              background: rgba(239, 68, 68, 0.22);
+              color: #fecaca;
+              font: 600 11px/1.2 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+              cursor: pointer;
+              transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+            }
+            .ag-op-stop:hover {
+              background: rgba(239, 68, 68, 0.38);
+              border-color: rgba(248, 113, 113, 0.75);
+              color: #ffffff;
+            }
+            .ag-op-stop:active {
+              transform: scale(0.96);
+            }
             @keyframes ag-op-pulse {
               0%, 100% { opacity: 0.55; transform: scale(0.92); }
               50% { opacity: 1; transform: scale(1.12); }
@@ -91,9 +134,15 @@
             <div class="ag-op-pill" role="status" aria-live="polite">
               <span class="ag-op-dot"></span>
               <span>antigravity is operating this page</span>
+              <button type="button" class="ag-op-stop" id="agOpStopBtn" title="Stop Antigravity page interaction immediately">Stop</button>
             </div>
           </div>
         `;
+        shadow.getElementById("agOpStopBtn")?.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          stopPageInteraction();
+        });
         document.documentElement.appendChild(host);
       }
       const wrap = host.shadowRoot?.getElementById("agOpWrap");
@@ -718,6 +767,13 @@
   ];
 
   async function executeBrowserTool(name, args) {
+    if (pageInteractionStopped) {
+      return {
+        ok: false,
+        stopped: true,
+        error: "Page interaction was stopped by the user. Send a new message to resume.",
+      };
+    }
     showOperatingIndicator(3000);
     switch (name) {
       case "read_page":
@@ -756,5 +812,7 @@
     LOCAL_TOOL_NAMES,
     SENSITIVE_TOOLS,
     executeBrowserTool,
+    stopPageInteraction,
+    resumePageInteraction,
   };
 })(typeof window !== "undefined" ? window : globalThis);
