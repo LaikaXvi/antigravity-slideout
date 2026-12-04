@@ -210,13 +210,14 @@ async function ntfyPublish(topic, body) {
 }
 
 async function getTargetTabId() {
+  if (relayState.tabId) return relayState.tabId;
   try {
     const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    if (active?.id && /^https?:\/\//i.test(active.url || "")) return active.id;
+    if (active?.id) return active.id;
   } catch {
     // fallback
   }
-  return relayState.tabId;
+  return null;
 }
 
 async function executeRelayCommand(cryptoKey, resTopic, cmd) {
@@ -320,6 +321,10 @@ function startRelay(token, tabId) {
   if (tabId) relayState.tabId = tabId;
   runRelayLoop(cleaned).catch((err) => console.warn("Relay loop stopped:", err));
 }
+
+chrome.tabs.onActivated.addListener((activeInfo) => {
+  if (activeInfo?.tabId) relayState.tabId = activeInfo.tabId;
+});
 
 function stopRelay() {
   relayState.running = false;

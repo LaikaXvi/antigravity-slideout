@@ -2820,6 +2820,7 @@
       const text = this.els.input.value.trim();
       const outboundAttachments = this.pendingAttachments.slice();
       if ((!text && !outboundAttachments.length) || this.abortController) return;
+      this._syncBrowserRelay();
 
       this.els.input.value = "";
       this.els.input.style.height = "auto";
