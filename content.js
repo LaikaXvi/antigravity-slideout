@@ -3,7 +3,7 @@
 
   const IGNORED_HOSTS = [
     "engage.ringcentral.com",
-    "agent-os.prod.porta.charter.com",
+    "agent-os.prod.portal.charter.com",
   ];
   const currentHost = (location.hostname || "").toLowerCase();
   if (IGNORED_HOSTS.some((h) => currentHost === h || currentHost.endsWith(`.${h}`))) {

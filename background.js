@@ -4,7 +4,7 @@ const UPDATE_ALARM = "ag-check-updates";
 const MENU_SEARCH_SELECTION = "ag-search-selection";
 const IGNORED_HOSTS = [
   "engage.ringcentral.com",
-  "agent-os.prod.porta.charter.com",
+  "agent-os.prod.portal.charter.com",
 ];
 
 function isIgnoredUrl(rawUrl) {
