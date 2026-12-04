@@ -378,6 +378,17 @@
         </header>
 
         <section class="ag-settings" id="agSettingsPanel" hidden>
+          <div class="ag-quick-pair">
+            <div class="ag-field">
+              <label for="agQuickPairInput">Quick Pair (agpair://, /pair# URL, or QR)</label>
+              <div class="ag-quick-pair-row">
+                <input id="agQuickPairInput" type="text" placeholder="Paste agpair://… or URL + Token" />
+                <button type="button" class="ag-btn ag-btn-primary" id="agQuickPairBtn">Pair</button>
+                <button type="button" class="ag-btn" id="agScanQrBtn" title="Scan Node QR code with webcam">QR</button>
+              </div>
+            </div>
+            <video id="agQrVideo" class="ag-qr-video" autoplay playsinline muted hidden></video>
+          </div>
           <div class="ag-field">
             <label for="agAdapterSelect">Backend</label>
             <select id="agAdapterSelect">
@@ -505,6 +516,10 @@
         settingsBtn: $("#agSettingsBtn"),
         closeBtn: $("#agCloseBtn"),
         settingsPanel: $("#agSettingsPanel"),
+        quickPairInput: $("#agQuickPairInput"),
+        quickPairBtn: $("#agQuickPairBtn"),
+        scanQrBtn: $("#agScanQrBtn"),
+        qrVideo: $("#agQrVideo"),
         adapterSelect: $("#agAdapterSelect"),
         endpointField: $("#agEndpointField"),
         endpointInput: $("#agEndpointInput"),
@@ -573,6 +588,14 @@
 
       els.adapterSelect.addEventListener("change", () => this._updateFieldVisibility());
       els.localToolsCheck.addEventListener("change", () => this._updateFieldVisibility());
+
+      els.quickPairBtn.addEventListener("click", () => this._applyQuickPair(els.quickPairInput.value));
+      els.quickPairInput.addEventListener("paste", () => {
+        setTimeout(() => {
+          if (els.quickPairInput.value.trim()) this._applyQuickPair(els.quickPairInput.value);
+        }, 20);
+      });
+      els.scanQrBtn.addEventListener("click", () => this._toggleQrScanner());
 
       els.saveSettingsBtn.addEventListener("click", async () => {
         this.config.adapter = els.adapterSelect.value;
@@ -685,6 +708,113 @@
         window.addEventListener("mousemove", onMove);
         window.addEventListener("mouseup", onUp);
       });
+    }
+
+    _parsePairPayload(raw) {
+      const s = String(raw || "").trim();
+      if (!s) return null;
+      let b64 = null;
+      if (s.startsWith("agpair://")) b64 = s.slice(9).trim();
+      else if (s.includes("/pair#")) b64 = s.split("/pair#")[1].trim();
+      if (b64) {
+        try {
+          const norm = b64.replace(/-/g, "+").replace(/_/g, "/");
+          const pad = norm + "=".repeat((4 - (norm.length % 4)) % 4);
+          const obj = JSON.parse(atob(pad));
+          const url = obj.url || obj.endpointUrl;
+          const token = obj.token || obj.apiKey;
+          if (url && token) return { url, token };
+        } catch {}
+      }
+      if (s.startsWith("{")) {
+        try {
+          const obj = JSON.parse(s);
+          const url = obj.url || obj.endpointUrl;
+          const token = obj.token || obj.apiKey;
+          if (url && token) return { url, token };
+        } catch {}
+      }
+      const uMatch = s.match(/https?:\/\/\S+/);
+      const tMatch = s.match(/Token:\s*(\S+)/i);
+      if (uMatch && tMatch) return { url: uMatch[0], token: tMatch[1] };
+      return null;
+    }
+
+    async _applyQuickPair(raw) {
+      const parsed = this._parsePairPayload(raw);
+      if (!parsed) {
+        this.els.settingsStatus.textContent = "Invalid pairing code";
+        this.els.settingsStatus.classList.add("ag-error");
+        return false;
+      }
+      this.config.adapter = "http";
+      this.config.endpointUrl = parsed.url;
+      this.config.apiKey = parsed.token;
+      await this.storage.set({ agConfig: this.config });
+      this.els.quickPairInput.value = "";
+      this._syncSettingsUI();
+      this.els.settingsStatus.textContent = "Paired! Loading models…";
+      this.els.settingsStatus.classList.remove("ag-error");
+      this._refreshModels().then(() => {
+        this.els.settingsStatus.textContent = "Paired & ready";
+      }).catch(() => {});
+      return true;
+    }
+
+    _stopQrScanner() {
+      if (this._qrTimer) {
+        clearInterval(this._qrTimer);
+        this._qrTimer = null;
+      }
+      if (this._qrStream) {
+        this._qrStream.getTracks().forEach((t) => t.stop());
+        this._qrStream = null;
+      }
+      if (this.els?.qrVideo) {
+        this.els.qrVideo.srcObject = null;
+        this.els.qrVideo.hidden = true;
+      }
+      if (this.els?.scanQrBtn) this.els.scanQrBtn.textContent = "QR";
+    }
+
+    async _toggleQrScanner() {
+      if (this._qrStream) {
+        this._stopQrScanner();
+        return;
+      }
+      if (typeof window.BarcodeDetector === "undefined") {
+        this.els.settingsStatus.textContent = "BarcodeDetector unavailable — paste agpair:// code.";
+        this.els.settingsStatus.classList.add("ag-error");
+        return;
+      }
+      try {
+        const detector = new window.BarcodeDetector({ formats: ["qr_code"] });
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "environment" },
+        });
+        this._qrStream = stream;
+        this.els.qrVideo.srcObject = stream;
+        this.els.qrVideo.hidden = false;
+        this.els.scanQrBtn.textContent = "Stop";
+        this.els.settingsStatus.textContent = "Point camera at Node QR…";
+        this.els.settingsStatus.classList.remove("ag-error");
+
+        this._qrTimer = setInterval(async () => {
+          try {
+            const codes = await detector.detect(this.els.qrVideo);
+            for (const c of codes) {
+              if (c.rawValue && (await this._applyQuickPair(c.rawValue))) {
+                this._stopQrScanner();
+                break;
+              }
+            }
+          } catch {}
+        }, 350);
+      } catch (err) {
+        this.els.settingsStatus.textContent = `Camera error: ${err.message}`;
+        this.els.settingsStatus.classList.add("ag-error");
+        this._stopQrScanner();
+      }
     }
 
     async _refreshModels() {
