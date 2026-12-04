@@ -14,7 +14,108 @@
   }
 
   function isInsideSlideOut(el) {
-    return Boolean(el?.closest?.("#antigravity-slideout-host"));
+    return Boolean(
+      el?.closest?.("#antigravity-slideout-host") ||
+      el?.closest?.("#antigravity-operating-host")
+    );
+  }
+
+  const OPERATING_HOST_ID = "antigravity-operating-host";
+  let operatingHideTimer = null;
+
+  function showOperatingIndicator(holdMs = 3000) {
+    try {
+      let host = document.getElementById(OPERATING_HOST_ID);
+      if (!host) {
+        host = document.createElement("div");
+        host.id = OPERATING_HOST_ID;
+        host.style.cssText =
+          "position:fixed;inset:0;pointer-events:none;z-index:2147483644;";
+        const shadow = host.attachShadow({ mode: "open" });
+        shadow.innerHTML = `
+          <style>
+            .ag-op-wrap {
+              position: fixed;
+              inset: 0;
+              pointer-events: none;
+              opacity: 0;
+              transition: opacity 220ms ease;
+            }
+            .ag-op-wrap.ag-op-visible {
+              opacity: 1;
+            }
+            .ag-op-vignette {
+              position: fixed;
+              inset: 0;
+              pointer-events: none;
+              box-shadow:
+                inset 0 0 88px rgba(99, 102, 241, 0.16),
+                inset 0 0 24px rgba(56, 189, 248, 0.10);
+            }
+            .ag-op-pill {
+              position: fixed;
+              left: 50%;
+              bottom: 18px;
+              transform: translateX(-50%);
+              pointer-events: none;
+              display: inline-flex;
+              align-items: center;
+              gap: 8px;
+              padding: 6px 14px;
+              border-radius: 999px;
+              background: rgba(15, 18, 26, 0.78);
+              backdrop-filter: blur(10px);
+              -webkit-backdrop-filter: blur(10px);
+              border: 1px solid rgba(138, 180, 248, 0.28);
+              box-shadow: 0 6px 24px rgba(0, 0, 0, 0.26);
+              color: rgba(232, 234, 237, 0.92);
+              font: 500 12px/1.2 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+              letter-spacing: 0.01em;
+              white-space: nowrap;
+            }
+            .ag-op-dot {
+              width: 7px;
+              height: 7px;
+              border-radius: 50%;
+              background: #60a5fa;
+              box-shadow: 0 0 8px rgba(96, 165, 250, 0.85);
+              animation: ag-op-pulse 1.8s ease-in-out infinite;
+            }
+            @keyframes ag-op-pulse {
+              0%, 100% { opacity: 0.55; transform: scale(0.92); }
+              50% { opacity: 1; transform: scale(1.12); }
+            }
+          </style>
+          <div class="ag-op-wrap" id="agOpWrap">
+            <div class="ag-op-vignette" aria-hidden="true"></div>
+            <div class="ag-op-pill" role="status" aria-live="polite">
+              <span class="ag-op-dot"></span>
+              <span>antigravity is operating this page</span>
+            </div>
+          </div>
+        `;
+        document.documentElement.appendChild(host);
+      }
+      const wrap = host.shadowRoot?.getElementById("agOpWrap");
+      if (wrap) {
+        requestAnimationFrame(() => wrap.classList.add("ag-op-visible"));
+      }
+      if (operatingHideTimer) clearTimeout(operatingHideTimer);
+      operatingHideTimer = setTimeout(() => {
+        const cur = document.getElementById(OPERATING_HOST_ID);
+        const w = cur?.shadowRoot?.getElementById("agOpWrap");
+        if (w) w.classList.remove("ag-op-visible");
+        setTimeout(() => {
+          const still = document.getElementById(OPERATING_HOST_ID);
+          const sw = still?.shadowRoot?.getElementById("agOpWrap");
+          if (still && sw && !sw.classList.contains("ag-op-visible")) {
+            still.remove();
+          }
+        }, 260);
+      }, holdMs);
+    } catch {
+      // ignore overlay errors
+    }
   }
 
   function findElement({ selector, text }) {
@@ -64,7 +165,7 @@
   function readPage(args = {}) {
     const maxChars = Math.min(12000, Math.max(500, Number(args.max_chars) || 6000));
     const clone = document.body.cloneNode(true);
-    clone.querySelectorAll("#antigravity-slideout-host, script, style, noscript").forEach((n) => n.remove());
+    clone.querySelectorAll("#antigravity-slideout-host, #antigravity-operating-host, script, style, noscript").forEach((n) => n.remove());
     const text = (clone.innerText || clone.textContent || "")
       .replace(/\s+\n/g, "\n")
       .replace(/\n{3,}/g, "\n\n")
@@ -617,6 +718,7 @@
   ];
 
   async function executeBrowserTool(name, args) {
+    showOperatingIndicator(3000);
     switch (name) {
       case "read_page":
         return readPage(args);
