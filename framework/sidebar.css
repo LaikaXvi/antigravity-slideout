@@ -41,7 +41,7 @@
   transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
   box-sizing: border-box;
   font-family: "AGFiraCode", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 400;
   line-height: 1.55;
   letter-spacing: 0;
@@ -1325,7 +1325,7 @@
   background: transparent;
   color: var(--ag-text);
   font-family: inherit;
-  font-size: 13.5px;
+  font-size: 12.5px;
   line-height: 1.48;
   resize: none;
   outline: none;
@@ -1356,15 +1356,16 @@
 
 .ag-bar-btn {
   height: 26px;
-  padding: 0 7px;
+  padding: 0 6px;
   border: none;
   border-radius: 7px;
   background: transparent;
   color: var(--ag-muted);
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  font-size: 11.5px;
+  gap: 3px;
+  flex-shrink: 0;
+  font-size: 10.5px;
   font-family: inherit;
   cursor: pointer;
   white-space: nowrap;
@@ -1383,16 +1384,19 @@
 
 .ag-model-select {
   height: 26px;
-  max-width: 165px;
-  padding: 0 6px;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 210px;
+  padding: 0 4px;
   border: none;
   border-radius: 7px;
   background: transparent;
   color: var(--ag-muted);
-  font-size: 11.5px;
+  font-size: 10.5px;
   font-family: inherit;
   cursor: pointer;
   outline: none;
+  overflow: hidden;
   text-overflow: ellipsis;
 }
 
