@@ -238,9 +238,74 @@
     },
   });
 
+  function buildRestoredHistoryPrefix(messages, maxMessages = 24, maxChars = 12000) {
+    const prior = (messages || [])
+      .slice(0, -1)
+      .filter(
+        (m) =>
+          (m.role === "user" || m.role === "assistant") &&
+          typeof m.content === "string" &&
+          m.content.trim() &&
+          m.content.trim() !== "…" &&
+          !m.isError
+      )
+      .slice(-maxMessages);
+    if (!prior.length) return "";
+    const chunks = [];
+    let total = 0;
+    for (let i = prior.length - 1; i >= 0; i--) {
+      const m = prior[i];
+      const role = m.role === "user" ? "User" : "Assistant";
+      let text = m.content.trim();
+      if (text.length > 2500) {
+        text = text.slice(0, 2500) + "… [truncated]";
+      }
+      const entry = `${role}: ${text}`;
+      if (total + entry.length > maxChars && chunks.length) break;
+      chunks.push(entry);
+      total += entry.length;
+    }
+    chunks.reverse();
+    if (!chunks.length) return "";
+    return (
+      "[Prior conversation history restored from slide-out]\n" +
+      chunks.join("\n\n") +
+      "\n\n[Current message]\n"
+    );
+  }
+
+  async function getBridgeHealth(endpointUrl, token, signal) {
+    if (!endpointUrl || !/\/chat\/?$/.test(endpointUrl)) return null;
+    const healthUrl = endpointUrl.replace(/\/chat\/?$/, "/health");
+    const headers = {};
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    try {
+      const response = await fetch(healthUrl, { method: "GET", headers, signal });
+      if (!response.ok) return null;
+      return await response.json();
+    } catch {
+      try {
+        const res = await crossOriginFetch(healthUrl, { method: "GET", headers }, signal);
+        return JSON.parse(res.text);
+      } catch {
+        return null;
+      }
+    }
+  }
+
   // 2. Custom HTTP JSON / SSE Endpoint adapter (streams SSE live when supported)
   register("http", {
-    async send({ messages, context, config, signal, onToken, onToolEvent, onStatus }) {
+    async send({
+      messages,
+      context,
+      config,
+      signal,
+      conversationId,
+      onConversationId,
+      onToken,
+      onToolEvent,
+      onStatus,
+    }) {
       if (!config.endpointUrl) {
         throw new Error("Set an Endpoint URL in Settings first.");
       }
@@ -251,7 +316,51 @@
       if (config.apiKey) {
         headers["Authorization"] = `Bearer ${config.apiKey}`;
       }
-      const payload = JSON.stringify({ model: config.model || undefined, messages, context });
+
+      let outboundMessages = messages;
+      let healthCid = null;
+      let reportedCid = null;
+      const reportCid = (cid) => {
+        if (cid && cid !== reportedCid) {
+          reportedCid = cid;
+          onConversationId?.(cid);
+        }
+      };
+
+      if (messages.length > 1) {
+        const health = await getBridgeHealth(config.endpointUrl, config.apiKey, signal);
+        if (health && health.ok) {
+          healthCid = health.conversationId || null;
+          const serverHandlesResume = Boolean(health.supportsHistoryResume);
+          if (!serverHandlesResume && healthCid && healthCid !== conversationId) {
+            const prefix = buildRestoredHistoryPrefix(messages);
+            if (prefix) {
+              outboundMessages = messages.map((m, idx) =>
+                idx === messages.length - 1 ? { ...m, content: prefix + (m.content || "") } : m
+              );
+            }
+          }
+        }
+      }
+
+      const payload = JSON.stringify({
+        model: config.model || undefined,
+        conversationId: conversationId || undefined,
+        messages: outboundMessages,
+        context,
+      });
+
+      const finalizeCid = async () => {
+        if (reportedCid) return;
+        if (healthCid) {
+          reportCid(healthCid);
+          return;
+        }
+        const health = await getBridgeHealth(config.endpointUrl, config.apiKey, signal);
+        if (health?.conversationId) {
+          reportCid(health.conversationId);
+        }
+      };
 
       // Prefer direct streaming fetch (bridge sends Access-Control-Allow-Origin: *)
       // so tokens and tool cards render live in real time without waiting for EOF.
@@ -287,6 +396,9 @@
               if (!raw || raw === "[DONE]") continue;
               try {
                 const parsed = JSON.parse(raw);
+                if (parsed.conversationId) {
+                  reportCid(parsed.conversationId);
+                }
                 if (parsed.status && typeof onStatus === "function") {
                   onStatus(parsed.status);
                 }
@@ -308,12 +420,16 @@
               }
             }
           }
+          await finalizeCid();
           return acc || finalReply || "(No response)";
         }
 
         const text = await response.text();
         try {
           const data = JSON.parse(text);
+          if (data.conversationId) {
+            reportCid(data.conversationId);
+          }
           if (Array.isArray(data.tools) && typeof onToolEvent === "function") {
             for (const t of data.tools) {
               onToolEvent({
@@ -324,6 +440,7 @@
               });
             }
           }
+          await finalizeCid();
           return (
             data.reply ||
             data.content ||
@@ -332,6 +449,7 @@
             JSON.stringify(data, null, 2)
           );
         } catch {
+          await finalizeCid();
           return text;
         }
       } catch (directErr) {
@@ -344,6 +462,9 @@
         );
         try {
           const data = JSON.parse(res.text);
+          if (data.conversationId) {
+            reportCid(data.conversationId);
+          }
           if (Array.isArray(data.tools) && typeof onToolEvent === "function") {
             for (const t of data.tools) {
               onToolEvent({
@@ -354,6 +475,7 @@
               });
             }
           }
+          await finalizeCid();
           return (
             data.reply ||
             data.content ||
@@ -362,6 +484,7 @@
             JSON.stringify(data, null, 2)
           );
         } catch {
+          await finalizeCid();
           return res.text;
         }
       }

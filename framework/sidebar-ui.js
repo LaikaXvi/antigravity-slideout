@@ -257,6 +257,7 @@
       this.cssText = options.cssText || "";
       this.cssUrl = options.cssUrl || "";
       this.messages = [];
+      this.conversationId = null;
       const localDefaults = global.__AG_LOCAL_DEFAULTS || {};
       this.availableModels = [...MODEL_PRESETS];
       this.config = {
@@ -284,7 +285,7 @@
     async mount(parent = document.documentElement) {
       if (this.hostEl) return;
 
-      const saved = await this.storage.get(["agConfig", "agMessages", "agModels"]);
+      const saved = await this.storage.get(["agConfig", "agMessages", "agModels", "agConversationId"]);
       if (saved.agConfig) {
         const merged = { ...this.config, ...saved.agConfig };
         if (!merged.apiKey && this.config.apiKey) merged.apiKey = this.config.apiKey;
@@ -299,6 +300,9 @@
       if (Array.isArray(saved.agMessages)) {
         this.messages = saved.agMessages;
       }
+      if (typeof saved.agConversationId === "string" && saved.agConversationId) {
+        this.conversationId = saved.agConversationId;
+      }
 
       this.hostEl = document.createElement("div");
       this.hostEl.id = "antigravity-slideout-host";
@@ -308,6 +312,7 @@
         const link = document.createElement("link");
         link.rel = "stylesheet";
         link.href = this.cssUrl;
+        link.addEventListener("load", () => this._scrollToBottom());
         this.shadow.appendChild(link);
       } else if (this.cssText) {
         const style = document.createElement("style");
@@ -325,9 +330,9 @@
       this._bindElements();
       this._bindEvents();
       this._syncSettingsUI();
-      this._renderMessages();
 
       parent.appendChild(this.hostEl);
+      this._renderMessages();
 
       if (
         (this.config.adapter === "gemini" && this.config.apiKey) ||
@@ -953,11 +958,51 @@
       this.els.toolServerTokenField.style.display = showLocal ? "flex" : "none";
     }
 
+    _scrollToBottom() {
+      const box = this.els?.messages;
+      if (!box) return;
+      const snap = () => {
+        box.scrollTop = box.scrollHeight;
+      };
+      snap();
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => {
+          snap();
+          requestAnimationFrame(snap);
+        });
+      }
+    }
+
     open() {
       if (!this.rootEl) return;
       this.isOpen = true;
       this.rootEl.classList.add("ag-open");
-      setTimeout(() => this.els.input.focus(), 180);
+      this._scrollToBottom();
+      if (!this.abortController) {
+        this.storage
+          .get(["agMessages", "agConversationId"])
+          .then((saved) => {
+            if (this.abortController) return;
+            if (typeof saved.agConversationId === "string" || saved.agConversationId === null) {
+              this.conversationId = saved.agConversationId || null;
+            }
+            if (Array.isArray(saved.agMessages)) {
+              const prevJson = JSON.stringify(this.messages);
+              const nextJson = JSON.stringify(saved.agMessages);
+              if (prevJson !== nextJson) {
+                this.messages = saved.agMessages;
+                this._renderMessages();
+                return;
+              }
+            }
+            this._scrollToBottom();
+          })
+          .catch(() => {});
+      }
+      setTimeout(() => {
+        this._scrollToBottom();
+        this.els.input.focus();
+      }, 180);
     }
 
     close() {
@@ -975,7 +1020,8 @@
       this._resolveConfirm(false);
       if (this.abortController) this.abortController.abort();
       this.messages = [];
-      await this.storage.set({ agMessages: [] });
+      this.conversationId = null;
+      await this.storage.set({ agMessages: [], agConversationId: null });
       if (this.config.adapter === "http" && this.adapters?.resetBridgeSession && this.config.endpointUrl) {
         this.adapters.resetBridgeSession(this.config.endpointUrl, this.config.apiKey).catch(() => {});
       }
@@ -1081,7 +1127,7 @@
         }
         box.appendChild(row);
       }
-      box.scrollTop = box.scrollHeight;
+      this._scrollToBottom();
     }
 
     _setStreaming(active) {
@@ -1117,6 +1163,13 @@
           context,
           config: this.config,
           signal: this.abortController.signal,
+          conversationId: this.conversationId,
+          onConversationId: (cid) => {
+            if (cid && cid !== this.conversationId) {
+              this.conversationId = cid;
+              this.storage.set({ agConversationId: cid }).catch(() => {});
+            }
+          },
           onToken: (chunk) => {
             if (!started) {
               assistantMsg.content = "";
@@ -1158,7 +1211,10 @@
         this.abortController = null;
         this._setStreaming(false);
         this._renderMessages();
-        await this.storage.set({ agMessages: this.messages.slice(-50) });
+        await this.storage.set({
+          agMessages: this.messages.slice(-50),
+          agConversationId: this.conversationId,
+        });
       }
     }
   }

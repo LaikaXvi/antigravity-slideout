@@ -72,6 +72,42 @@ def format_tool_action(name: str, args: dict) -> str:
     return f"Working on {label}…" if label else "Working…"
 
 
+def format_prior_history(messages: list[dict], max_messages: int = 24, max_chars: int = 12000) -> str:
+    """Format prior user/assistant turns to seed a fresh agy session if resume isn't available."""
+    prior = [
+        m
+        for m in (messages or [])
+        if m.get("role") in ("user", "assistant")
+        and isinstance(m.get("content"), str)
+        and m.get("content").strip()
+        and m.get("content").strip() != "…"
+        and not m.get("isError")
+    ]
+    if not prior:
+        return ""
+    prior = prior[-max_messages:]
+    chunks: list[str] = []
+    total = 0
+    for m in reversed(prior):
+        role = "User" if m["role"] == "user" else "Assistant"
+        text = m["content"].strip()
+        if len(text) > 2500:
+            text = text[:2500] + "… [truncated]"
+        entry = f"{role}: {text}"
+        if total + len(entry) > max_chars and chunks:
+            break
+        chunks.append(entry)
+        total += len(entry)
+    chunks.reverse()
+    if not chunks:
+        return ""
+    return (
+        "[Prior conversation history restored from slide-out]\n"
+        + "\n\n".join(chunks)
+        + "\n\n[Current message]\n"
+    )
+
+
 class PersistentAgyBridge:
     def __init__(
         self,
@@ -89,9 +125,48 @@ class PersistentAgyBridge:
         self.proc: asyncio.subprocess.Process | None = None
         self.stderr_task: asyncio.Task | None = None
         self.active_model: str | None = None
-        self.conversation_id: str | None = None
+        self.state_file = Path.home() / ".antigravity_slideout_sessions.json"
+        self.conversation_id: str | None = self._load_saved_conversation_id()
+        self.session_is_fresh: bool = self.conversation_id is None
         self.cached_models: list[dict] | None = None
         self.lock = asyncio.Lock()
+
+    def _load_saved_conversation_id(self) -> str | None:
+        try:
+            if self.state_file.exists():
+                data = json.loads(self.state_file.read_text(encoding="utf-8"))
+                cid = data.get(self.workspace)
+                if isinstance(cid, str) and cid.strip():
+                    return cid.strip()
+        except Exception:
+            pass
+        return None
+
+    def _save_conversation_id(self, cid: str | None):
+        try:
+            data = {}
+            if self.state_file.exists():
+                try:
+                    data = json.loads(self.state_file.read_text(encoding="utf-8"))
+                    if not isinstance(data, dict):
+                        data = {}
+                except Exception:
+                    data = {}
+            if cid:
+                data[self.workspace] = cid
+            else:
+                data.pop(self.workspace, None)
+            self.state_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+
+    def _set_conversation_id(self, cid: str | None):
+        if cid and cid != self.conversation_id:
+            self.conversation_id = cid
+            self._save_conversation_id(cid)
+        elif cid is None and self.conversation_id is not None:
+            self.conversation_id = None
+            self._save_conversation_id(None)
 
     @staticmethod
     def _win_creationflags() -> int:
@@ -138,7 +213,7 @@ class PersistentAgyBridge:
             self.cached_models = models
         return models
 
-    async def close_process(self):
+    async def close_process(self, preserve_conversation: bool = False):
         if self.stderr_task is not None:
             self.stderr_task.cancel()
             try:
@@ -161,18 +236,11 @@ class PersistentAgyBridge:
             finally:
                 self.proc = None
                 self.active_model = None
-                self.conversation_id = None
+        if not preserve_conversation:
+            self._set_conversation_id(None)
+            self.session_is_fresh = True
 
-    async def ensure_process(self, requested_model: str | None = None) -> asyncio.subprocess.Process:
-        target = requested_model if (requested_model and requested_model != "default") else None
-        if (
-            self.proc is not None
-            and self.proc.returncode is None
-            and self.active_model == target
-        ):
-            return self.proc
-
-        await self.close_process()
+    async def _spawn_agy(self, target_model: str | None, resume_id: str | None) -> bool:
         cmd = [
             self.agy_bin,
             "--input-format",
@@ -184,8 +252,10 @@ class PersistentAgyBridge:
             cmd.extend(["--mode", self.mode])
         if self.skip_permissions:
             cmd.append("--dangerously-skip-permissions")
-        if target:
-            cmd.extend(["--model", target])
+        if target_model:
+            cmd.extend(["--model", target_model])
+        if resume_id:
+            cmd.extend(["--conversation", resume_id])
 
         self.proc = await asyncio.create_subprocess_exec(
             *cmd,
@@ -196,31 +266,75 @@ class PersistentAgyBridge:
             creationflags=self._win_creationflags(),
         )
         self.stderr_task = asyncio.create_task(self._drain_stderr(self.proc.stderr))
-        self.active_model = target
+        self.active_model = target_model
 
         # Drain the initial "init" event so the process is warm and ready
         try:
             first_line = await asyncio.wait_for(self.proc.stdout.readline(), timeout=20)
-            if first_line:
-                line = first_line.decode("utf-8", errors="replace").strip()
-                if line.startswith("{"):
-                    ev = json.loads(line)
-                    if ev.get("conversation_id"):
-                        self.conversation_id = ev["conversation_id"]
+            if not first_line:
+                await self.proc.wait()
+                return False
+            line = first_line.decode("utf-8", errors="replace").strip()
+            if line.startswith("{"):
+                ev = json.loads(line)
+                if ev.get("conversation_id"):
+                    self._set_conversation_id(ev["conversation_id"])
+            return self.proc.returncode is None
         except Exception:
-            pass
+            return self.proc is not None and self.proc.returncode is None
 
+    async def ensure_process(
+        self,
+        requested_model: str | None = None,
+        requested_conversation_id: str | None = None,
+    ) -> asyncio.subprocess.Process:
+        target = requested_model if (requested_model and requested_model != "default") else None
+        want_cid = (requested_conversation_id or "").strip() or None
+        if (
+            self.proc is not None
+            and self.proc.returncode is None
+            and self.active_model == target
+            and (not want_cid or want_cid == self.conversation_id)
+        ):
+            return self.proc
+
+        resume_id = want_cid or self.conversation_id
+        await self.close_process(preserve_conversation=True)
+
+        if resume_id:
+            ok = await self._spawn_agy(target, resume_id)
+            if ok:
+                self.session_is_fresh = False
+                return self.proc
+            # Stale or unknown conversation ID (e.g. from another machine) — fall back cleanly
+            await self.close_process(preserve_conversation=False)
+
+        await self._spawn_agy(target, None)
+        self.session_is_fresh = True
         return self.proc
 
-    async def stream_turn(self, prompt: str, model: str | None = None):
+    async def stream_turn(
+        self,
+        prompt: str,
+        model: str | None = None,
+        conversation_id: str | None = None,
+        prior_messages: list[dict] | None = None,
+    ):
         """Async generator yielding dict events: delta, tool, ping, done, error."""
         async with self.lock:
-            proc = await self.ensure_process(model)
+            proc = await self.ensure_process(model, requested_conversation_id=conversation_id)
             if not proc.stdin or not proc.stdout:
                 yield {"error": "agy process pipes unavailable"}
                 return
 
-            payload = json.dumps({"event": "user", "message": {"content": prompt}}) + "\n"
+            effective_prompt = prompt
+            if self.session_is_fresh and prior_messages:
+                history_prefix = format_prior_history(prior_messages)
+                if history_prefix:
+                    effective_prompt = history_prefix + prompt
+            self.session_is_fresh = False
+
+            payload = json.dumps({"event": "user", "message": {"content": effective_prompt}}) + "\n"
             proc.stdin.write(payload.encode("utf-8"))
             await proc.stdin.drain()
             yield {"status": "Thinking…"}
@@ -237,14 +351,14 @@ class PersistentAgyBridge:
                 except asyncio.TimeoutError:
                     if proc.returncode is not None:
                         yield {"error": f"agy exited unexpectedly (code {proc.returncode})"}
-                        await self.close_process()
+                        await self.close_process(preserve_conversation=True)
                         return
                     yield {"ping": True}
                     continue
 
                 if not raw_line:
                     # EOF — process died
-                    await self.close_process()
+                    await self.close_process(preserve_conversation=True)
                     break
 
                 line = raw_line.decode("utf-8", errors="replace").strip()
@@ -256,13 +370,13 @@ class PersistentAgyBridge:
                     continue
 
                 if ev.get("conversation_id"):
-                    self.conversation_id = ev["conversation_id"]
+                    self._set_conversation_id(ev["conversation_id"])
 
                 ev_type = ev.get("event")
                 if ev_type == "step_update":
                     su = ev.get("step_update") or {}
                     if su.get("conversation_id"):
-                        self.conversation_id = su["conversation_id"]
+                        self._set_conversation_id(su["conversation_id"])
                     if su.get("text_delta"):
                         chunk = su["text_delta"]
                         deltas.append(chunk)
@@ -291,7 +405,7 @@ class PersistentAgyBridge:
                 elif ev_type == "result":
                     res = ev.get("result") or {}
                     if res.get("conversation_id"):
-                        self.conversation_id = res["conversation_id"]
+                        self._set_conversation_id(res["conversation_id"])
                     if res.get("response"):
                         final_response = str(res["response"]).strip()
                     if res.get("error"):
@@ -337,6 +451,7 @@ def build_app(state: PersistentAgyBridge) -> Starlette:
                 "warm": state.proc is not None and state.proc.returncode is None,
                 "activeModel": state.active_model or "default",
                 "conversationId": state.conversation_id,
+                "supportsHistoryResume": True,
             }
         )
 
@@ -363,8 +478,9 @@ def build_app(state: PersistentAgyBridge) -> Starlette:
             return JSONResponse({"ok": False, "error": "Unauthorized"}, status_code=401)
         async with state.lock:
             model = state.active_model
-            await state.close_process()
-            await state.ensure_process(model)
+            cid = state.conversation_id
+            await state.close_process(preserve_conversation=True)
+            await state.ensure_process(model, requested_conversation_id=cid)
         return JSONResponse({"ok": True, "reloaded": True, "conversationId": state.conversation_id})
 
     async def chat(request: Request):
@@ -378,9 +494,11 @@ def build_app(state: PersistentAgyBridge) -> Starlette:
         messages = body.get("messages") or []
         context = body.get("context")
         model = body.get("model") or None
+        conversation_id = body.get("conversationId") or None
         if not messages:
             return JSONResponse({"ok": False, "error": "No messages provided"}, status_code=400)
 
+        prior_messages = messages[:-1] if len(messages) > 1 else None
         last_user = messages[-1].get("content", "")
         if context:
             prompt = (
@@ -397,7 +515,12 @@ def build_app(state: PersistentAgyBridge) -> Starlette:
 
         if wants_sse:
             async def sse_gen():
-                async for item in state.stream_turn(prompt, model=model):
+                async for item in state.stream_turn(
+                    prompt,
+                    model=model,
+                    conversation_id=conversation_id,
+                    prior_messages=prior_messages,
+                ):
                     if item.get("ping"):
                         yield ": keepalive\n\n"
                         continue
@@ -406,7 +529,7 @@ def build_app(state: PersistentAgyBridge) -> Starlette:
                         yield "data: [DONE]\n\n"
                         return
                     if item.get("done"):
-                        yield f"data: {json.dumps({'reply': item['reply']})}\n\n"
+                        yield f"data: {json.dumps({'reply': item['reply'], 'conversationId': item['conversationId']})}\n\n"
                         yield "data: [DONE]\n\n"
                         return
                     yield f"data: {json.dumps(item)}\n\n"
@@ -418,7 +541,12 @@ def build_app(state: PersistentAgyBridge) -> Starlette:
             )
 
         final_item = None
-        async for item in state.stream_turn(prompt, model=model):
+        async for item in state.stream_turn(
+            prompt,
+            model=model,
+            conversation_id=conversation_id,
+            prior_messages=prior_messages,
+        ):
             if item.get("error"):
                 return JSONResponse({"ok": False, "error": item["error"]}, status_code=500)
             if item.get("done"):
@@ -444,7 +572,7 @@ def build_app(state: PersistentAgyBridge) -> Starlette:
         except Exception:
             pass
         yield
-        await state.close_process()
+        await state.close_process(preserve_conversation=True)
 
     app = Starlette(
         routes=[
