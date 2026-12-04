@@ -718,28 +718,9 @@
 
         <footer class="ag-composer-wrap">
           <div class="ag-composer-card" id="agComposerCard">
-            <div class="ag-context-pill-row" id="agContextPillRow" hidden>
-              <span class="ag-pill">
-                <span class="ag-pill-text" id="agContextPillText">Page context</span>
-                <button type="button" class="ag-pill-x" id="agRemoveContextBtn" aria-label="Remove context">&times;</button>
-              </span>
-            </div>
-
             <div class="ag-attach-row" id="agAttachPillRow" hidden></div>
 
             <div class="ag-input-row">
-              <button
-                type="button"
-                class="ag-plus-btn"
-                id="agFileAttachBtn"
-                title="Attach images, audio, PDFs, or other files"
-                aria-label="Attach files"
-              >
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                  <line x1="12" y1="5" x2="12" y2="19"></line>
-                  <line x1="5" y1="12" x2="19" y2="12"></line>
-                </svg>
-              </button>
               <input
                 id="agChatFileInput"
                 type="file"
@@ -757,12 +738,18 @@
 
             <div class="ag-composer-bar">
               <div class="ag-composer-left">
-                <button type="button" class="ag-bar-btn" id="agAttachBtn" title="Attach current page title, URL, text snippet, and selection" aria-label="Attach page context">
-                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-                    <polyline points="14 2 14 8 20 8"></polyline>
+                <button
+                  type="button"
+                  class="ag-bar-btn"
+                  id="agFileAttachBtn"
+                  title="Attach images, audio, PDFs, or other files"
+                  aria-label="Attach files"
+                >
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="12" y1="5" x2="12" y2="19"></line>
+                    <line x1="5" y1="12" x2="19" y2="12"></line>
                   </svg>
-                  <span>Page</span>
+                  <span>Attach</span>
                 </button>
 
                 <select id="agBottomModelSelect" class="ag-model-select" title="Select model" aria-label="Select model"></select>
@@ -840,13 +827,9 @@
         denyBtn: $("#agDenyBtn"),
         allowBtn: $("#agAllowBtn"),
         composerCard: $("#agComposerCard"),
-        contextPillRow: $("#agContextPillRow"),
-        contextPillText: $("#agContextPillText"),
-        removeContextBtn: $("#agRemoveContextBtn"),
         attachPillRow: $("#agAttachPillRow"),
         fileAttachBtn: $("#agFileAttachBtn"),
         chatFileInput: $("#agChatFileInput"),
-        attachBtn: $("#agAttachBtn"),
         bottomModelSelect: $("#agBottomModelSelect"),
         input: $("#agInput"),
         sendBtn: $("#agSendBtn"),
@@ -1064,19 +1047,6 @@
       els.checkUpdateBtn.addEventListener("click", () => this._checkForUpdates());
       els.allowBtn.addEventListener("click", () => this._resolveConfirm(true));
       els.denyBtn.addEventListener("click", () => this._resolveConfirm(false));
-
-      const setContextAttached = (attached) => {
-        this.includeContext = attached;
-        els.attachBtn.classList.toggle("ag-bar-btn-on", attached);
-        els.contextPillRow.hidden = !attached;
-        if (attached) {
-          const title = (document.title || location.hostname || "Current page").trim();
-          els.contextPillText.textContent = title;
-        }
-      };
-
-      els.attachBtn.addEventListener("click", () => setContextAttached(!this.includeContext));
-      els.removeContextBtn.addEventListener("click", () => setContextAttached(false));
 
       els.fileAttachBtn.addEventListener("click", () => els.chatFileInput.click());
       els.chatFileInput.addEventListener("change", () => {
