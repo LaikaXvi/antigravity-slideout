@@ -1596,19 +1596,26 @@
         this.els.settingsStatus.classList.add("ag-error");
         return false;
       }
+      const wasGeminiPreset = MODEL_PRESETS.some((m) => m.id === this.config.model);
       this.config.adapter = "http";
       this.config.endpointUrl = parsed.url;
       this.config.apiKey = parsed.token;
+      if (!this.config.model || wasGeminiPreset) {
+        this.config.model = "default";
+      }
+      this.availableModels = [{ id: "default", label: "Default (AI Ultra)" }];
       this._activeShortPair = null;
       if (this.els?.shareShortBox) this.els.shareShortBox.hidden = true;
-      await this.storage.set({ agConfig: this.config });
+      await this.storage.set({ agConfig: this.config, agModels: this.availableModels });
       this.els.quickPairInput.value = "";
       this._syncSettingsUI();
       this.els.settingsStatus.textContent = "Paired! Loading models…";
       this.els.settingsStatus.classList.remove("ag-error");
       this._refreshModels().then(() => {
         this.els.settingsStatus.textContent = "Paired & ready";
-      }).catch(() => {});
+      }).catch(() => {
+        this.els.settingsStatus.textContent = "Paired (using node default model)";
+      });
       return true;
     }
 
@@ -1697,17 +1704,33 @@
         live = await this.adapters.listGeminiModels(this.config.apiKey);
       }
       if (!live.length) return;
-      this.availableModels = live;
-      await this.storage.set({ agModels: live });
+      if (this.config.adapter === "http") {
+        const hasDefault = live.some((m) => m.id === "default");
+        const nextList = hasDefault ? live : [{ id: "default", label: "Default (AI Ultra)" }, ...live];
+        this.availableModels = nextList;
+        const cur = this.config.model || "default";
+        if (cur !== "default" && !nextList.some((m) => m.id === cur)) {
+          this.config.model = "default";
+          if (this.els?.modelInput) this.els.modelInput.value = "default";
+          await this.storage.set({ agConfig: this.config, agModels: nextList });
+        } else {
+          await this.storage.set({ agModels: nextList });
+        }
+      } else {
+        this.availableModels = live;
+        await this.storage.set({ agModels: live });
+      }
       this._populateModelSelect();
     }
 
     _populateModelSelect() {
       const sel = this.els.bottomModelSelect;
-      const current = this.config.model || "gemini-2.5-flash";
-      const list = [...(this.availableModels?.length ? this.availableModels : MODEL_PRESETS)];
+      const isHttp = this.config.adapter === "http";
+      const current = this.config.model || (isHttp ? "default" : "gemini-2.5-flash");
+      const fallbackList = isHttp ? [{ id: "default", label: "Default (AI Ultra)" }] : MODEL_PRESETS;
+      const list = [...(this.availableModels?.length ? this.availableModels : fallbackList)];
       if (!list.some((m) => m.id === current)) {
-        list.unshift({ id: current, label: current });
+        list.unshift({ id: current, label: current === "default" ? "Default (AI Ultra)" : current });
       }
       sel.innerHTML = list
         .map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label)}</option>`)

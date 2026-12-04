@@ -133,6 +133,7 @@ class PersistentAgyBridge:
         self.session_is_fresh: bool = self.conversation_id is None
         self.cached_models: list[dict] | None = None
         self.pair_tickets: dict[str, dict] = {}
+        self.recent_stderr: list[str] = []
         self.lock = asyncio.Lock()
 
     def mint_pair_ticket(self, ttl_sec: int = 900, max_uses: int = 5) -> dict:
@@ -200,6 +201,11 @@ class PersistentAgyBridge:
                 line = await stream.readline()
                 if not line:
                     break
+                text = line.decode("utf-8", errors="replace").strip()
+                if text and "logging before google.Init" not in text:
+                    self.recent_stderr.append(text)
+                    if len(self.recent_stderr) > 12:
+                        self.recent_stderr = self.recent_stderr[-12:]
         except asyncio.CancelledError:
             pass
         except Exception:
@@ -307,6 +313,15 @@ class PersistentAgyBridge:
         requested_conversation_id: str | None = None,
     ) -> asyncio.subprocess.Process:
         target = requested_model if (requested_model and requested_model != "default") else None
+        if target:
+            known = self.cached_models
+            if known is None:
+                try:
+                    known = await self.list_models(force=False)
+                except Exception:
+                    known = []
+            if known and not any(m.get("id") == target for m in known):
+                target = None
         want_cid = (requested_conversation_id or "").strip() or None
         if (
             self.proc is not None
@@ -327,7 +342,10 @@ class PersistentAgyBridge:
             # Stale or unknown conversation ID (e.g. from another machine) — fall back cleanly
             await self.close_process(preserve_conversation=False)
 
-        await self._spawn_agy(target, None)
+        ok = await self._spawn_agy(target, None)
+        if not ok and target is not None:
+            await self.close_process(preserve_conversation=False)
+            await self._spawn_agy(None, None)
         self.session_is_fresh = True
         return self.proc
 
@@ -340,6 +358,7 @@ class PersistentAgyBridge:
     ):
         """Async generator yielding dict events: delta, tool, ping, done, error."""
         async with self.lock:
+            self.recent_stderr.clear()
             proc = await self.ensure_process(model, requested_conversation_id=conversation_id)
             if not proc.stdin or not proc.stdout:
                 yield {"error": "agy process pipes unavailable"}
@@ -376,6 +395,7 @@ class PersistentAgyBridge:
 
                 if not raw_line:
                     # EOF — process died
+                    await asyncio.sleep(0.1)
                     await self.close_process(preserve_conversation=True)
                     break
 
@@ -424,16 +444,25 @@ class PersistentAgyBridge:
                     res = ev.get("result") or {}
                     if res.get("conversation_id"):
                         self._set_conversation_id(res["conversation_id"])
-                    if res.get("response"):
-                        final_response = str(res["response"]).strip()
-                    if res.get("error"):
-                        result_error = str(res["error"]).strip()
+                    if res.get("response") or res.get("text"):
+                        final_response = str(res.get("response") or res.get("text")).strip()
+                    if res.get("error") or ev.get("error"):
+                        result_error = str(res.get("error") or ev.get("error")).strip()
                     if res.get("usage"):
                         usage = res["usage"]
+                    break
+                elif ev_type == "error":
+                    err_val = ev.get("error")
+                    if isinstance(err_val, dict):
+                        result_error = str(err_val.get("message") or err_val).strip()
+                    else:
+                        result_error = str(ev.get("message") or err_val or "").strip()
                     break
 
             streamed_text = "".join(deltas).strip()
             reply = final_response or streamed_text
+            if not reply and not result_error and self.recent_stderr:
+                result_error = "\n".join(self.recent_stderr[-6:]).strip()
             if not reply and result_error:
                 reply = f"Error: {result_error}"
             elif not reply and tools_done:

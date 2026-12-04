@@ -374,7 +374,7 @@
       }
 
       const payload = JSON.stringify({
-        model: config.model || undefined,
+        model: config.model && config.model !== "default" ? config.model : undefined,
         conversationId: conversationId || undefined,
         messages: outboundMessages,
         context,
