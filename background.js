@@ -2,13 +2,11 @@ const VERSION_URL =
   "https://github.com/LaikaXvi/antigravity-slideout/releases/download/latest/version.json";
 const UPDATE_ALARM = "ag-check-updates";
 const MENU_SEARCH_SELECTION = "ag-search-selection";
-const MENU_INSPECT_DOM = "ag-inspect-dom";
 
 const CONTENT_SCRIPT_FILES = [
   "framework/local-config.js",
   "framework/jsqr.js",
   "framework/qrcode.js",
-  "framework/dom-inspector.js",
   "framework/tools.js",
   "framework/adapters.js",
   "framework/sidebar-ui.js",
@@ -66,11 +64,6 @@ function registerContextMenus() {
       title: 'Search with Antigravity: "%s"',
       contexts: ["selection"],
     });
-    chrome.contextMenus.create({
-      id: MENU_INSPECT_DOM,
-      title: "Inspect / Edit DOM with Antigravity",
-      contexts: ["all"],
-    });
   });
 }
 
@@ -105,23 +98,17 @@ async function toggleInTab(tabId) {
 
 if (chrome.contextMenus?.onClicked) {
   chrome.contextMenus.onClicked.addListener((info, tab) => {
-    if (!tab?.id) return;
-    if (info.menuItemId === MENU_SEARCH_SELECTION) {
-      const selected = String(info.selectionText || "").trim();
-      if (!selected) return;
-      sendToTabWithInject(tab.id, {
-        type: "AG_SELECTION_QUERY",
-        text: selected,
-        pageUrl: info.pageUrl || tab.url || "",
-        pageTitle: tab.title || "",
-      }).catch((err) =>
-        console.warn("Cannot send selection query on this page:", err.message)
-      );
-    } else if (info.menuItemId === MENU_INSPECT_DOM) {
-      sendToTabWithInject(tab.id, { type: "AG_START_INSPECTOR" }).catch((err) =>
-        console.warn("Cannot start DOM inspector on this page:", err.message)
-      );
-    }
+    if (!tab?.id || info.menuItemId !== MENU_SEARCH_SELECTION) return;
+    const selected = String(info.selectionText || "").trim();
+    if (!selected) return;
+    sendToTabWithInject(tab.id, {
+      type: "AG_SELECTION_QUERY",
+      text: selected,
+      pageUrl: info.pageUrl || tab.url || "",
+      pageTitle: tab.title || "",
+    }).catch((err) =>
+      console.warn("Cannot send selection query on this page:", err.message)
+    );
   });
 }
 

@@ -443,12 +443,7 @@
         toolServerToken: "",
       };
       this.includeContext = false;
-      this.includeDomContext = false;
-      this.domPanelOpen = false;
-      this.domTab = "html";
-      this.domEditMode = "inner";
       this._oneShotSelectionContext = null;
-      this.domInspector = global.AntigravityDomInspector?.instance || null;
       this.pendingAttachments = [];
       this.abortController = null;
       this.pendingConfirm = null;
@@ -563,12 +558,6 @@
             <span class="ag-title" id="agConvTitle">New Conversation</span>
           </div>
           <div class="ag-header-actions">
-            <button type="button" class="ag-icon-btn" id="agDomBtn" title="Live DOM Inspector & HTML Prototype Editor" aria-label="DOM Inspector">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="16 18 22 12 16 6"></polyline>
-                <polyline points="8 6 2 12 8 18"></polyline>
-              </svg>
-            </button>
             <button type="button" class="ag-icon-btn" id="agNewBtn" title="New conversation" aria-label="New conversation">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <line x1="12" y1="5" x2="12" y2="19"></line>
@@ -704,63 +693,6 @@
           </div>
         </section>
 
-        <section class="ag-dom-panel" id="agDomPanel" hidden>
-          <div class="ag-dom-toolbar">
-            <button type="button" class="ag-btn ag-btn-primary ag-dom-sm" id="agDomPickBtn" title="Hover & click any element on the page (Esc to cancel)">Pick</button>
-            <input type="text" id="agDomSelectorInput" class="ag-dom-sel-input" placeholder="CSS selector (e.g. main, #hero, .card)" />
-            <button type="button" class="ag-btn ag-dom-sm" id="agDomGoBtn" title="Select by CSS selector">Go</button>
-            <button type="button" class="ag-btn ag-dom-sm" id="agDomNavParent" title="Parent element">↑</button>
-            <button type="button" class="ag-btn ag-dom-sm" id="agDomNavPrev" title="Previous sibling">←</button>
-            <button type="button" class="ag-btn ag-dom-sm" id="agDomNavNext" title="Next sibling">→</button>
-            <button type="button" class="ag-btn ag-dom-sm" id="agDomNavChild" title="First child">↓</button>
-          </div>
-          <div class="ag-dom-meta" id="agDomMeta">Click <strong>Pick</strong> or enter a selector to inspect &amp; live-edit HTML/CSS.</div>
-          <div class="ag-dom-tabs">
-            <button type="button" class="ag-dom-tab ag-dom-tab-active" data-dom-tab="html">HTML</button>
-            <button type="button" class="ag-dom-tab" data-dom-tab="css">CSS &amp; Attrs</button>
-            <button type="button" class="ag-dom-tab" data-dom-tab="computed">Computed</button>
-            <div class="ag-dom-tabs-right">
-              <button type="button" class="ag-btn ag-dom-sm" id="agDomUndoBtn" disabled title="Undo last live DOM edit">Undo</button>
-              <button type="button" class="ag-btn ag-dom-sm" id="agDomAttachBtn" title="Attach selected element HTML &amp; styles to chat context">Attach</button>
-            </div>
-          </div>
-          <div class="ag-dom-pane" id="agDomPaneHtml">
-            <div class="ag-dom-subbar">
-              <label class="ag-dom-radio"><input type="radio" name="agDomHtmlMode" value="inner" checked /> innerHTML</label>
-              <label class="ag-dom-radio"><input type="radio" name="agDomHtmlMode" value="outer" /> outerHTML</label>
-              <div class="ag-dom-subbar-right">
-                <button type="button" class="ag-btn ag-dom-sm" id="agDomCopyHtmlBtn">Copy</button>
-                <button type="button" class="ag-btn ag-btn-primary ag-dom-sm" id="agDomApplyHtmlBtn">Apply Live</button>
-              </div>
-            </div>
-            <textarea id="agDomHtmlEditor" class="ag-dom-code" rows="6" spellcheck="false" placeholder="Select an element to edit its HTML live…"></textarea>
-          </div>
-          <div class="ag-dom-pane" id="agDomPaneCss" hidden>
-            <div class="ag-dom-subbar">
-              <span>Inline <code>style</code></span>
-              <button type="button" class="ag-btn ag-btn-primary ag-dom-sm" id="agDomApplyStyleBtn">Apply Style</button>
-            </div>
-            <textarea id="agDomStyleEditor" class="ag-dom-code" rows="2" spellcheck="false" placeholder="e.g. background: #111; color: #fff; padding: 16px;"></textarea>
-            <div class="ag-dom-subbar">
-              <span>Live Page CSS (<code>#ag-live-prototype-css</code>)</span>
-              <div class="ag-dom-subbar-right">
-                <button type="button" class="ag-btn ag-dom-sm" id="agDomClearCssBtn">Clear</button>
-                <button type="button" class="ag-btn ag-btn-primary ag-dom-sm" id="agDomApplyCssBtn">Inject CSS</button>
-              </div>
-            </div>
-            <textarea id="agDomPageCssEditor" class="ag-dom-code" rows="3" spellcheck="false" placeholder="/* Live prototype CSS rules injected into this page */"></textarea>
-            <div class="ag-dom-attr-row">
-              <input type="text" id="agDomAttrName" class="ag-dom-sel-input" placeholder="attr (e.g. class, data-mode)" />
-              <input type="text" id="agDomAttrVal" class="ag-dom-sel-input" placeholder="value" />
-              <button type="button" class="ag-btn ag-dom-sm" id="agDomSetAttrBtn">Set</button>
-            </div>
-          </div>
-          <div class="ag-dom-pane" id="agDomPaneComputed" hidden>
-            <pre id="agDomComputedPre" class="ag-dom-computed">No element selected.</pre>
-          </div>
-          <div class="ag-dom-status" id="agDomStatus"></div>
-        </section>
-
         <div class="ag-messages" id="agMessages"></div>
 
         <div class="ag-confirm-bar" id="agConfirmBar" hidden>
@@ -775,13 +707,9 @@
         <footer class="ag-composer-wrap">
           <div class="ag-composer-card" id="agComposerCard">
             <div class="ag-context-pill-row" id="agContextPillRow" hidden>
-              <span class="ag-pill" id="agPageContextPill" hidden>
+              <span class="ag-pill">
                 <span class="ag-pill-text" id="agContextPillText">Page context</span>
-                <button type="button" class="ag-pill-x" id="agRemoveContextBtn" aria-label="Remove page context">&times;</button>
-              </span>
-              <span class="ag-pill ag-pill-dom" id="agDomContextPill" hidden>
-                <span class="ag-pill-text" id="agDomContextPillText">DOM element</span>
-                <button type="button" class="ag-pill-x" id="agRemoveDomContextBtn" aria-label="Remove DOM context">&times;</button>
+                <button type="button" class="ag-pill-x" id="agRemoveContextBtn" aria-label="Remove context">&times;</button>
               </span>
             </div>
 
@@ -825,14 +753,6 @@
                   <span>Page</span>
                 </button>
 
-                <button type="button" class="ag-bar-btn" id="agDomBarBtn" title="Open Live DOM Inspector &amp; HTML Prototype Editor" aria-label="Live DOM Inspector">
-                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <polyline points="16 18 22 12 16 6"></polyline>
-                    <polyline points="8 6 2 12 8 18"></polyline>
-                  </svg>
-                  <span>DOM</span>
-                </button>
-
                 <button type="button" class="ag-bar-btn" id="agToolsPillBtn" title="Configure tools">
                   <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"></path>
@@ -866,7 +786,6 @@
         drawerNewBtn: $("#agDrawerNewBtn"),
         chatList: $("#agChatList"),
         convTitle: $("#agConvTitle"),
-        domBtn: $("#agDomBtn"),
         newBtn: $("#agNewBtn"),
         settingsBtn: $("#agSettingsBtn"),
         closeBtn: $("#agCloseBtn"),
@@ -909,33 +828,6 @@
         saveSettingsBtn: $("#agSaveSettingsBtn"),
         versionLabel: $("#agVersionLabel"),
         checkUpdateBtn: $("#agCheckUpdateBtn"),
-        domPanel: $("#agDomPanel"),
-        domPickBtn: $("#agDomPickBtn"),
-        domSelectorInput: $("#agDomSelectorInput"),
-        domGoBtn: $("#agDomGoBtn"),
-        domNavParent: $("#agDomNavParent"),
-        domNavPrev: $("#agDomNavPrev"),
-        domNavNext: $("#agDomNavNext"),
-        domNavChild: $("#agDomNavChild"),
-        domMeta: $("#agDomMeta"),
-        domUndoBtn: $("#agDomUndoBtn"),
-        domAttachBtn: $("#agDomAttachBtn"),
-        domPaneHtml: $("#agDomPaneHtml"),
-        domPaneCss: $("#agDomPaneCss"),
-        domPaneComputed: $("#agDomPaneComputed"),
-        domHtmlEditor: $("#agDomHtmlEditor"),
-        domCopyHtmlBtn: $("#agDomCopyHtmlBtn"),
-        domApplyHtmlBtn: $("#agDomApplyHtmlBtn"),
-        domStyleEditor: $("#agDomStyleEditor"),
-        domApplyStyleBtn: $("#agDomApplyStyleBtn"),
-        domPageCssEditor: $("#agDomPageCssEditor"),
-        domApplyCssBtn: $("#agDomApplyCssBtn"),
-        domClearCssBtn: $("#agDomClearCssBtn"),
-        domAttrName: $("#agDomAttrName"),
-        domAttrVal: $("#agDomAttrVal"),
-        domSetAttrBtn: $("#agDomSetAttrBtn"),
-        domComputedPre: $("#agDomComputedPre"),
-        domStatus: $("#agDomStatus"),
         messages: $("#agMessages"),
         confirmBar: $("#agConfirmBar"),
         confirmTitle: $("#agConfirmTitle"),
@@ -944,17 +836,12 @@
         allowBtn: $("#agAllowBtn"),
         composerCard: $("#agComposerCard"),
         contextPillRow: $("#agContextPillRow"),
-        pageContextPill: $("#agPageContextPill"),
         contextPillText: $("#agContextPillText"),
         removeContextBtn: $("#agRemoveContextBtn"),
-        domContextPill: $("#agDomContextPill"),
-        domContextPillText: $("#agDomContextPillText"),
-        removeDomContextBtn: $("#agRemoveDomContextBtn"),
         attachPillRow: $("#agAttachPillRow"),
         fileAttachBtn: $("#agFileAttachBtn"),
         chatFileInput: $("#agChatFileInput"),
         attachBtn: $("#agAttachBtn"),
-        domBarBtn: $("#agDomBarBtn"),
         toolsPillBtn: $("#agToolsPillBtn"),
         toolsPillLabel: $("#agToolsPillLabel"),
         bottomModelSelect: $("#agBottomModelSelect"),
@@ -1133,40 +1020,18 @@
       els.allowBtn.addEventListener("click", () => this._resolveConfirm(true));
       els.denyBtn.addEventListener("click", () => this._resolveConfirm(false));
 
-      const syncContextPills = () => {
-        const hasPage = Boolean(this.includeContext);
-        const hasDom = Boolean(this.includeDomContext && this.domInspector?.selectedEl?.isConnected);
-        if (!hasDom && this.includeDomContext) this.includeDomContext = false;
-        els.attachBtn.classList.toggle("ag-bar-btn-on", hasPage);
-        els.pageContextPill.hidden = !hasPage;
-        if (hasPage) {
+      const setContextAttached = (attached) => {
+        this.includeContext = attached;
+        els.attachBtn.classList.toggle("ag-bar-btn-on", attached);
+        els.contextPillRow.hidden = !attached;
+        if (attached) {
           const title = (document.title || location.hostname || "Current page").trim();
           els.contextPillText.textContent = title;
         }
-        els.domContextPill.hidden = !hasDom;
-        if (hasDom) {
-          const info = global.AntigravityDomInspector?.describeElement?.(this.domInspector.selectedEl, 200);
-          els.domContextPillText.textContent = `DOM: ${info?.label || info?.selector || "element"}`;
-        }
-        els.domAttachBtn.classList.toggle("ag-btn-primary", hasDom);
-        els.domAttachBtn.textContent = hasDom ? "Attached" : "Attach";
-        els.contextPillRow.hidden = !(hasPage || hasDom);
-      };
-      this._syncContextPills = syncContextPills;
-
-      const setContextAttached = (attached) => {
-        this.includeContext = attached;
-        syncContextPills();
       };
 
       els.attachBtn.addEventListener("click", () => setContextAttached(!this.includeContext));
       els.removeContextBtn.addEventListener("click", () => setContextAttached(false));
-      els.removeDomContextBtn.addEventListener("click", () => {
-        this.includeDomContext = false;
-        syncContextPills();
-      });
-
-      this._bindDomInspectorEvents();
 
       els.fileAttachBtn.addEventListener("click", () => els.chatFileInput.click());
       els.chatFileInput.addEventListener("change", () => {
@@ -2479,7 +2344,6 @@
     close() {
       if (!this.rootEl) return;
       this.closeDrawer();
-      this.domInspector?.stopPicking();
       this.isOpen = false;
       this.rootEl.classList.remove("ag-open");
     }
@@ -2487,34 +2351,6 @@
     toggle() {
       if (this.isOpen) this.close();
       else this.open();
-    }
-
-    openDomInspector(startPicker = false) {
-      this.open();
-      this.domPanelOpen = true;
-      if (this.els?.domPanel) this.els.domPanel.hidden = false;
-      if (this.els?.domBtn) this.els.domBtn.classList.add("ag-active");
-      if (this.els?.domBarBtn) this.els.domBarBtn.classList.add("ag-bar-btn-on");
-      if (this.els?.domPageCssEditor && global.AntigravityDomInspector?.getLiveCss) {
-        this.els.domPageCssEditor.value = global.AntigravityDomInspector.getLiveCss();
-      }
-      if (startPicker && this.domInspector) {
-        this.domInspector.startPicking();
-      }
-    }
-
-    toggleDomInspector() {
-      this.domPanelOpen = !this.domPanelOpen;
-      if (this.els?.domPanel) this.els.domPanel.hidden = !this.domPanelOpen;
-      if (this.els?.domBtn) this.els.domBtn.classList.toggle("ag-active", this.domPanelOpen);
-      if (this.els?.domBarBtn) this.els.domBarBtn.classList.toggle("ag-bar-btn-on", this.domPanelOpen);
-      if (this.domPanelOpen) {
-        if (this.els?.domPageCssEditor && global.AntigravityDomInspector?.getLiveCss) {
-          this.els.domPageCssEditor.value = global.AntigravityDomInspector.getLiveCss();
-        }
-      } else {
-        this.domInspector?.stopPicking();
-      }
     }
 
     async sendSelectionQuery(selectedText) {
@@ -2535,192 +2371,6 @@
       } else {
         this.els.input.focus();
       }
-    }
-
-    _setDomStatus(msg, isError = false) {
-      if (!this.els?.domStatus) return;
-      this.els.domStatus.textContent = msg || "";
-      this.els.domStatus.classList.toggle("ag-error", Boolean(isError));
-    }
-
-    _refreshDomInspectorView(info) {
-      const { els } = this;
-      if (!els?.domPanel) return;
-      if (!info) {
-        els.domMeta.innerHTML = "Click <strong>Pick</strong> or enter a selector to inspect &amp; live-edit HTML/CSS.";
-        els.domHtmlEditor.value = "";
-        els.domStyleEditor.value = "";
-        els.domComputedPre.textContent = "No element selected.";
-        this._syncContextPills?.();
-        return;
-      }
-      els.domSelectorInput.value = info.selector || "";
-      els.domMeta.textContent = `${info.label} · ${info.rect.width}×${info.rect.height}px · ${info.childCount} children`;
-      els.domHtmlEditor.value = this.domEditMode === "outer" ? info.outerHTML : info.innerHTML;
-      els.domStyleEditor.value = info.inlineStyle || "";
-      const attrsLines = Object.entries(info.attributes || {})
-        .map(([k, v]) => `  ${k}="${v}"`)
-        .join("\n");
-      const styleLines = Object.entries(info.computedStyles || {})
-        .map(([k, v]) => `  ${k}: ${v};`)
-        .join("\n");
-      els.domComputedPre.textContent =
-        `Selector: ${info.selector}\n` +
-        `Box: ${info.rect.width}×${info.rect.height} @ (${info.rect.x}, ${info.rect.y})\n` +
-        (attrsLines ? `\nAttributes:\n${attrsLines}\n` : "") +
-        (styleLines ? `\nComputed Styles:\n${styleLines}\n` : "") +
-        (info.textPreview ? `\nText:\n${info.textPreview}` : "");
-      this._syncContextPills?.();
-    }
-
-    _bindDomInspectorEvents() {
-      const { els } = this;
-      const inspector = this.domInspector;
-      if (!els?.domPanel || !inspector) return;
-
-      els.domBtn?.addEventListener("click", () => this.toggleDomInspector());
-      els.domBarBtn?.addEventListener("click", () => this.toggleDomInspector());
-
-      els.domPickBtn.addEventListener("click", () => {
-        if (inspector.picking) inspector.stopPicking();
-        else inspector.startPicking();
-      });
-
-      const selectFromInput = () => {
-        const sel = els.domSelectorInput.value.trim();
-        if (!sel) return;
-        const info = inspector.selectBySelector(sel);
-        if (!info) this._setDomStatus(`No match for "${sel}"`, true);
-        else this._setDomStatus(`Selected ${info.label}`);
-      };
-      els.domGoBtn.addEventListener("click", selectFromInput);
-      els.domSelectorInput.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          selectFromInput();
-        }
-      });
-
-      els.domNavParent.addEventListener("click", () => inspector.navigateSelection("parent"));
-      els.domNavPrev.addEventListener("click", () => inspector.navigateSelection("prev"));
-      els.domNavNext.addEventListener("click", () => inspector.navigateSelection("next"));
-      els.domNavChild.addEventListener("click", () => inspector.navigateSelection("child"));
-
-      els.domPanel.querySelectorAll(".ag-dom-tab").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const tab = btn.dataset.domTab;
-          this.domTab = tab;
-          els.domPanel.querySelectorAll(".ag-dom-tab").forEach((b) =>
-            b.classList.toggle("ag-dom-tab-active", b.dataset.domTab === tab)
-          );
-          els.domPaneHtml.hidden = tab !== "html";
-          els.domPaneCss.hidden = tab !== "css";
-          els.domPaneComputed.hidden = tab !== "computed";
-        });
-      });
-
-      els.domPanel.querySelectorAll('input[name="agDomHtmlMode"]').forEach((radio) => {
-        radio.addEventListener("change", () => {
-          this.domEditMode = radio.value;
-          if (inspector.selectedEl?.isConnected) {
-            this._refreshDomInspectorView(
-              global.AntigravityDomInspector.describeElement(inspector.selectedEl)
-            );
-          }
-        });
-      });
-
-      els.domApplyHtmlBtn.addEventListener("click", () => {
-        if (!inspector.selectedEl?.isConnected) {
-          this._setDomStatus("Pick or select an element first.", true);
-          return;
-        }
-        try {
-          const val = els.domHtmlEditor.value;
-          if (this.domEditMode === "outer") inspector.applyOuterHtml(inspector.selectedEl, val);
-          else inspector.applyInnerHtml(inspector.selectedEl, val);
-          this._setDomStatus("Applied live HTML edit.");
-        } catch (err) {
-          this._setDomStatus(err.message || "HTML edit failed.", true);
-        }
-      });
-
-      els.domCopyHtmlBtn.addEventListener("click", () => {
-        navigator.clipboard?.writeText(els.domHtmlEditor.value || "").then(
-          () => this._setDomStatus("Copied HTML to clipboard."),
-          () => this._setDomStatus("Clipboard blocked.", true)
-        );
-      });
-
-      els.domApplyStyleBtn.addEventListener("click", () => {
-        if (!inspector.selectedEl?.isConnected) {
-          this._setDomStatus("Pick or select an element first.", true);
-          return;
-        }
-        try {
-          inspector.applyInlineStyle(inspector.selectedEl, els.domStyleEditor.value);
-          this._setDomStatus("Applied inline style.");
-        } catch (err) {
-          this._setDomStatus(err.message || "Style update failed.", true);
-        }
-      });
-
-      els.domApplyCssBtn.addEventListener("click", () => {
-        global.AntigravityDomInspector.setLiveCss(els.domPageCssEditor.value, false);
-        this._setDomStatus("Injected live prototype CSS.");
-      });
-
-      els.domClearCssBtn.addEventListener("click", () => {
-        global.AntigravityDomInspector.clearLiveCss();
-        els.domPageCssEditor.value = "";
-        this._setDomStatus("Cleared live prototype CSS.");
-      });
-
-      els.domSetAttrBtn.addEventListener("click", () => {
-        if (!inspector.selectedEl?.isConnected) {
-          this._setDomStatus("Pick or select an element first.", true);
-          return;
-        }
-        const name = els.domAttrName.value.trim();
-        if (!name) {
-          this._setDomStatus("Enter an attribute name.", true);
-          return;
-        }
-        try {
-          inspector.setAttribute(inspector.selectedEl, name, els.domAttrVal.value);
-          this._setDomStatus(`Set ${name}="${els.domAttrVal.value}"`);
-        } catch (err) {
-          this._setDomStatus(err.message || "Attribute update failed.", true);
-        }
-      });
-
-      els.domUndoBtn.addEventListener("click", () => {
-        const res = inspector.undo();
-        if (res.ok) this._setDomStatus(`Undid edit (${res.remaining} left).`);
-      });
-
-      els.domAttachBtn.addEventListener("click", () => {
-        if (!inspector.selectedEl?.isConnected) {
-          this._setDomStatus("Pick or select an element first.", true);
-          return;
-        }
-        this.includeDomContext = !this.includeDomContext;
-        this._syncContextPills?.();
-        this._setDomStatus(
-          this.includeDomContext ? "Element attached as chat context." : "Detached element context."
-        );
-      });
-
-      inspector.onChange((eventName, payload) => {
-        if (eventName === "picking") {
-          els.domPickBtn.textContent = payload.picking ? "Cancel (Esc)" : "Pick";
-          this._setDomStatus(payload.picking ? "Hover and click any element on the page…" : "");
-        } else if (eventName === "select" || eventName === "mutated") {
-          this._refreshDomInspectorView(payload.info);
-        } else if (eventName === "undoChanged") {
-          els.domUndoBtn.disabled = payload.count === 0;
-        }
-      });
     }
 
     async newConversation() {
@@ -2807,12 +2457,8 @@
     _collectPageContext() {
       const oneShot = this._oneShotSelectionContext;
       this._oneShotSelectionContext = null;
-      const domCtx =
-        this.includeDomContext && this.domInspector
-          ? this.domInspector.getSelectedContext()
-          : null;
 
-      if (!this.includeContext && !domCtx && !oneShot) return null;
+      if (!this.includeContext && !oneShot) return null;
 
       const selection =
         oneShot?.selection ||
@@ -2827,7 +2473,7 @@
         try {
           const clone = document.body.cloneNode(true);
           clone
-            .querySelectorAll("#antigravity-slideout-host, #antigravity-dom-inspector-host, script, style, noscript")
+            .querySelectorAll("#antigravity-slideout-host, script, style, noscript")
             .forEach((n) => n.remove());
           const snippet = (clone.innerText || clone.textContent || "")
             .replace(/\s+\n/g, "\n")
@@ -2838,10 +2484,6 @@
         } catch {
           // ignore
         }
-      }
-
-      if (domCtx) {
-        out.domElement = domCtx;
       }
 
       return out;

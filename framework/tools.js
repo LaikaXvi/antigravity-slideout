@@ -177,9 +177,145 @@
     return { ok: true, navigatingTo: parsed.toString() };
   }
 
+  const LIVE_STYLE_ID = "ag-live-prototype-css";
+  const DOM_UNDO_STACK = [];
+  const MAX_DOM_UNDO = 40;
+
+  function cssEscapeIdent(str) {
+    if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+      return CSS.escape(str);
+    }
+    return String(str).replace(/([^\w-])/g, "\\$1");
+  }
+
+  function getUniqueSelector(el) {
+    if (!el || el.nodeType !== 1) return "";
+    if (el.id) {
+      const idSel = `#${cssEscapeIdent(el.id)}`;
+      try {
+        if (document.querySelectorAll(idSel).length === 1) return idSel;
+      } catch {
+        // fallback
+      }
+    }
+    const parts = [];
+    let cur = el;
+    while (cur && cur.nodeType === 1 && cur !== document.documentElement) {
+      let part = cur.tagName.toLowerCase();
+      if (cur.id) {
+        part = `#${cssEscapeIdent(cur.id)}`;
+        parts.unshift(part);
+        break;
+      }
+      const classes = Array.from(cur.classList || [])
+        .filter((c) => c && !c.startsWith("ag-"))
+        .slice(0, 2);
+      if (classes.length) {
+        part += classes.map((c) => `.${cssEscapeIdent(c)}`).join("");
+      }
+      const parent = cur.parentElement;
+      if (parent) {
+        const sameTag = Array.from(parent.children).filter((s) => s.tagName === cur.tagName);
+        if (sameTag.length > 1) {
+          part += `:nth-of-type(${sameTag.indexOf(cur) + 1})`;
+        }
+      }
+      parts.unshift(part);
+      cur = parent;
+      if (parts.length >= 6) break;
+    }
+    return parts.join(" > ");
+  }
+
+  function getKeyComputedStyles(el) {
+    const cs = getComputedStyle(el);
+    const props = [
+      "display", "position", "width", "height", "margin", "padding",
+      "color", "backgroundColor", "fontFamily", "fontSize", "fontWeight",
+      "borderRadius", "border", "zIndex", "flexDirection", "justifyContent", "alignItems", "gap",
+    ];
+    const out = {};
+    for (const p of props) {
+      const val = cs[p];
+      if (val && val !== "none" && val !== "normal" && val !== "auto" && val !== "0px") {
+        out[p] = val;
+      }
+    }
+    return out;
+  }
+
+  function describeElement(el, maxHtmlChars = 4000, includeStyles = true, includeChildren = false) {
+    const rect = el.getBoundingClientRect();
+    const attrs = {};
+    for (const a of Array.from(el.attributes || [])) {
+      attrs[a.name] = a.value;
+    }
+    const outerHtml = el.outerHTML || "";
+    const out = {
+      tag: el.tagName.toLowerCase(),
+      id: el.id || undefined,
+      selector: getUniqueSelector(el),
+      rect: {
+        x: Math.round(rect.left),
+        y: Math.round(rect.top),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+      },
+      attributes: attrs,
+      textPreview: (el.innerText || el.textContent || "").trim().slice(0, 500) || undefined,
+      childCount: el.children ? el.children.length : 0,
+      outerHTML: outerHtml.slice(0, maxHtmlChars),
+      outerHTMLTruncated: outerHtml.length > maxHtmlChars,
+    };
+    if (includeStyles) out.computedStyles = getKeyComputedStyles(el);
+    if (includeChildren) {
+      out.children = Array.from(el.children || [])
+        .filter((c) => !isInsideSlideOut(c))
+        .slice(0, 40)
+        .map((c) => ({
+          tag: c.tagName.toLowerCase(),
+          id: c.id || undefined,
+          classes: Array.from(c.classList || []).slice(0, 4),
+          selector: getUniqueSelector(c),
+          text: (c.innerText || c.textContent || "").trim().slice(0, 80) || undefined,
+        }));
+    }
+    return out;
+  }
+
+  function pushDomUndo(entry) {
+    DOM_UNDO_STACK.push(entry);
+    if (DOM_UNDO_STACK.length > MAX_DOM_UNDO) DOM_UNDO_STACK.shift();
+  }
+
+  function queryDom(args = {}) {
+    const sel = String(args.selector || "").trim();
+    if (!sel) return { ok: false, error: "selector is required." };
+    const limit = Math.min(50, Math.max(1, Number(args.limit) || 20));
+    let nodes;
+    try {
+      nodes = Array.from(document.querySelectorAll(sel)).filter((el) => !isInsideSlideOut(el));
+    } catch (err) {
+      return { ok: false, error: `Invalid selector: ${err.message}` };
+    }
+    return {
+      ok: true,
+      totalMatches: nodes.length,
+      matches: nodes.slice(0, limit).map((el) => {
+        const r = el.getBoundingClientRect();
+        return {
+          tag: el.tagName.toLowerCase(),
+          id: el.id || undefined,
+          classes: Array.from(el.classList || []).slice(0, 5),
+          selector: getUniqueSelector(el),
+          rect: { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) },
+          text: (el.innerText || el.textContent || "").trim().slice(0, 120) || undefined,
+        };
+      }),
+    };
+  }
+
   function inspectDom(args = {}) {
-    const inspector = global.AntigravityDomInspector?.instance;
-    const descFn = global.AntigravityDomInspector?.describeElement;
     let el = null;
     if (args.selector) {
       try {
@@ -187,93 +323,115 @@
       } catch (err) {
         return { ok: false, error: `Invalid selector: ${err.message}` };
       }
-    } else if (inspector?.selectedEl?.isConnected) {
-      el = inspector.selectedEl;
     } else {
       el = document.body;
     }
     if (!el || isInsideSlideOut(el)) {
       return { ok: false, error: "Element not found on page." };
     }
-    const maxHtml = Math.min(12000, Math.max(500, Number(args.max_html_chars) || 4000));
-    if (descFn) {
-      const info = descFn(el, maxHtml);
-      if (args.include_styles === false) delete info.computedStyles;
-      return { ok: true, element: info };
-    }
+    const maxHtml = Math.min(16000, Math.max(500, Number(args.max_html_chars) || 4000));
     return {
       ok: true,
-      element: {
-        tag: el.tagName.toLowerCase(),
-        outerHTML: (el.outerHTML || "").slice(0, maxHtml),
-      },
+      element: describeElement(el, maxHtml, args.include_styles !== false, Boolean(args.include_children)),
     };
   }
 
   function editDom(args = {}) {
-    const inspector = global.AntigravityDomInspector?.instance;
+    if (!args.selector) return { ok: false, error: "selector is required." };
     let el = null;
-    if (args.selector) {
-      try {
-        el = document.querySelector(args.selector);
-      } catch (err) {
-        return { ok: false, error: `Invalid selector: ${err.message}` };
-      }
-    } else if (inspector?.selectedEl?.isConnected) {
-      el = inspector.selectedEl;
+    try {
+      el = document.querySelector(args.selector);
+    } catch (err) {
+      return { ok: false, error: `Invalid selector: ${err.message}` };
     }
     if (!el || isInsideSlideOut(el)) {
       return { ok: false, error: "Target element not found on page." };
     }
     const mode = String(args.mode || "replace_inner").toLowerCase();
     try {
-      let info = null;
       if (mode === "replace_inner") {
-        info = inspector
-          ? inspector.applyInnerHtml(el, args.html ?? "")
-          : ((el.innerHTML = String(args.html ?? "")), null);
+        pushDomUndo({ type: "innerHTML", el, prevHtml: el.innerHTML });
+        el.innerHTML = String(args.html ?? "");
       } else if (mode === "replace_outer") {
-        info = inspector
-          ? inspector.applyOuterHtml(el, args.html ?? "")
-          : ((el.outerHTML = String(args.html ?? "")), null);
+        const parent = el.parentElement;
+        if (!parent) return { ok: false, error: "Cannot replace outerHTML without a parent element." };
+        const prevOuter = el.outerHTML;
+        const tpl = document.createElement("template");
+        tpl.innerHTML = String(args.html ?? "").trim();
+        const replacement = tpl.content.firstElementChild;
+        if (!replacement) return { ok: false, error: "Replacement HTML must contain a root element." };
+        parent.replaceChild(replacement, el);
+        pushDomUndo({ type: "outerHTML", parent, prevOuter, currentEl: replacement });
+        el = replacement;
       } else if (mode === "set_style") {
-        info = inspector
-          ? inspector.applyInlineStyle(el, args.style ?? "")
-          : (el.setAttribute("style", String(args.style ?? "")), null);
+        pushDomUndo({ type: "attribute", el, name: "style", prevValue: el.getAttribute("style") });
+        const s = String(args.style ?? "").trim();
+        if (s) el.setAttribute("style", s);
+        else el.removeAttribute("style");
       } else if (mode === "set_attribute") {
-        info = inspector
-          ? inspector.setAttribute(el, args.attr_name, args.attr_value)
-          : (el.setAttribute(String(args.attr_name || ""), String(args.attr_value ?? "")), null);
+        const name = String(args.attr_name || "").trim();
+        if (!name) return { ok: false, error: "attr_name is required." };
+        pushDomUndo({ type: "attribute", el, name, prevValue: el.getAttribute(name) });
+        if (args.attr_value === null || args.attr_value === undefined) el.removeAttribute(name);
+        else el.setAttribute(name, String(args.attr_value));
       } else if (mode === "insert_adjacent") {
-        info = inspector
-          ? inspector.insertAdjacentHtml(el, args.position || "beforeend", args.html ?? "")
-          : (el.insertAdjacentHTML(args.position || "beforeend", String(args.html ?? "")), null);
+        const allowed = new Set(["beforebegin", "afterbegin", "beforeend", "afterend"]);
+        const pos = allowed.has(args.position) ? args.position : "beforeend";
+        const targetParent = pos === "beforebegin" || pos === "afterend" ? el.parentElement : el;
+        if (!targetParent) return { ok: false, error: "Target has no parent for insertion." };
+        pushDomUndo({ type: "innerHTML", el: targetParent, prevHtml: targetParent.innerHTML });
+        el.insertAdjacentHTML(pos, String(args.html ?? ""));
       } else if (mode === "remove") {
-        info = inspector ? inspector.removeElement(el) : (el.remove(), null);
+        const parent = el.parentElement;
+        if (!parent) return { ok: false, error: "Cannot remove root element." };
+        pushDomUndo({ type: "innerHTML", el: parent, prevHtml: parent.innerHTML });
+        el.remove();
+        return { ok: true, mode, undoDepth: DOM_UNDO_STACK.length };
       } else {
         return { ok: false, error: `Unsupported edit_dom mode: ${mode}` };
       }
-      return { ok: true, mode, element: info };
+      return {
+        ok: true,
+        mode,
+        undoDepth: DOM_UNDO_STACK.length,
+        element: describeElement(el, 2000, false, false),
+      };
     } catch (err) {
       return { ok: false, error: err.message || String(err) };
     }
   }
 
+  function undoDom() {
+    const entry = DOM_UNDO_STACK.pop();
+    if (!entry) return { ok: false, error: "Nothing to undo." };
+    if (entry.type === "innerHTML" && entry.el?.isConnected) {
+      entry.el.innerHTML = entry.prevHtml;
+    } else if (entry.type === "outerHTML" && entry.parent?.isConnected && entry.currentEl?.isConnected) {
+      const tpl = document.createElement("template");
+      tpl.innerHTML = entry.prevOuter;
+      const restored = tpl.content.firstElementChild;
+      if (restored) entry.parent.replaceChild(restored, entry.currentEl);
+    } else if (entry.type === "attribute" && entry.el?.isConnected) {
+      if (entry.prevValue === null) entry.el.removeAttribute(entry.name);
+      else entry.el.setAttribute(entry.name, entry.prevValue);
+    }
+    return { ok: true, remainingUndo: DOM_UNDO_STACK.length };
+  }
+
   function injectCss(args = {}) {
-    const api = global.AntigravityDomInspector;
+    let tag = document.getElementById(LIVE_STYLE_ID);
+    if (args.clear) {
+      if (tag) tag.remove();
+      return { ok: true, cleared: true, cssLength: 0 };
+    }
     const css = String(args.css ?? "");
     const append = Boolean(args.append);
-    if (api?.setLiveCss) {
-      const full = api.setLiveCss(css, append);
-      return { ok: true, cssLength: full.length };
-    }
-    let tag = document.getElementById("ag-live-prototype-css");
     if (!tag) {
       tag = document.createElement("style");
-      tag.id = "ag-live-prototype-css";
+      tag.id = LIVE_STYLE_ID;
       (document.head || document.documentElement).appendChild(tag);
     }
-    tag.textContent = append && tag.textContent ? `${tag.textContent}\n\n${css}` : css;
+    tag.textContent = append && tag.textContent.trim() ? `${tag.textContent.trim()}\n\n${css}` : css;
     return { ok: true, cssLength: tag.textContent.length };
   }
 
@@ -337,44 +495,62 @@
       },
     },
     {
-      name: "inspect_dom",
-      description: "Inspect a DOM element on the current page (or the user's currently selected inspector element) and return its CSS selector, outerHTML, attributes, bounding rect, and computed styles.",
+      name: "query_dom",
+      description: "Query matching DOM elements on the current page by CSS selector and return their unique selectors, tags, classes, bounding boxes, and text previews.",
       parameters: {
         type: "OBJECT",
         properties: {
-          selector: { type: "STRING", description: "Optional CSS selector. Omit to inspect the currently selected DOM Inspector element (or document.body)." },
-          include_styles: { type: "BOOLEAN", description: "Include computed CSS styles summary (default true)." },
-          max_html_chars: { type: "INTEGER", description: "Max outerHTML characters to return (default 4000)." },
+          selector: { type: "STRING", description: "CSS selector to query (e.g. 'main section', 'h1, h2', '.card')." },
+          limit: { type: "INTEGER", description: "Max matches to return (default 20, max 50)." },
+        },
+        required: ["selector"],
+      },
+    },
+    {
+      name: "inspect_dom",
+      description: "Inspect a DOM element on the current page and return its unique CSS selector, outerHTML, attributes, bounding rect, computed styles, and optional child list.",
+      parameters: {
+        type: "OBJECT",
+        properties: {
+          selector: { type: "STRING", description: "CSS selector of the element to inspect (defaults to document.body)." },
+          include_styles: { type: "BOOLEAN", description: "Include key computed CSS styles (default true)." },
+          include_children: { type: "BOOLEAN", description: "Include direct child element summaries (default false)." },
+          max_html_chars: { type: "INTEGER", description: "Max outerHTML characters to return (default 4000, max 16000)." },
         },
       },
     },
     {
       name: "edit_dom",
-      description: "Live-edit a DOM element on the current webpage for HTML prototyping (recorded in the inspector Undo stack).",
+      description: "Live-edit a DOM element on the current webpage for live HTML prototyping (automatically pushes to the undo_dom stack).",
       parameters: {
         type: "OBJECT",
         properties: {
-          selector: { type: "STRING", description: "CSS selector of the target element (omit to edit the currently selected DOM Inspector element)." },
+          selector: { type: "STRING", description: "CSS selector of the target element." },
           mode: { type: "STRING", description: "One of: replace_inner, replace_outer, set_style, set_attribute, insert_adjacent, remove." },
           html: { type: "STRING", description: "HTML string for replace_inner, replace_outer, or insert_adjacent." },
           style: { type: "STRING", description: "Inline CSS string for set_style." },
           attr_name: { type: "STRING", description: "Attribute name for set_attribute." },
-          attr_value: { type: "STRING", description: "Attribute value for set_attribute." },
+          attr_value: { type: "STRING", description: "Attribute value for set_attribute (omit/null to remove)." },
           position: { type: "STRING", description: "Position for insert_adjacent: beforebegin, afterbegin, beforeend, afterend." },
         },
-        required: ["mode"],
+        required: ["selector", "mode"],
       },
     },
     {
+      name: "undo_dom",
+      description: "Revert the most recent edit_dom mutation on the current webpage.",
+      parameters: { type: "OBJECT", properties: {} },
+    },
+    {
       name: "inject_css",
-      description: "Inject or append live CSS rules into the current webpage (<style id='ag-live-prototype-css'>) for rapid prototyping.",
+      description: "Inject, append, or clear live prototype CSS rules on the current webpage (<style id='ag-live-prototype-css'>).",
       parameters: {
         type: "OBJECT",
         properties: {
           css: { type: "STRING", description: "CSS rules to apply live on the page." },
           append: { type: "BOOLEAN", description: "If true, append to existing prototype CSS instead of replacing." },
+          clear: { type: "BOOLEAN", description: "If true, remove the live prototype stylesheet." },
         },
-        required: ["css"],
       },
     },
   ];
@@ -452,10 +628,14 @@
         return scrollPage(args);
       case "navigate":
         return navigatePage(args);
+      case "query_dom":
+        return queryDom(args);
       case "inspect_dom":
         return inspectDom(args);
       case "edit_dom":
         return editDom(args);
+      case "undo_dom":
+        return undoDom();
       case "inject_css":
         return injectCss(args);
       default:

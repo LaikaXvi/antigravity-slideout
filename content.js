@@ -77,19 +77,6 @@
       return true;
     }
 
-    if (msg?.type === "AG_START_INSPECTOR") {
-      ensureSidebar()
-        .then((sb) => {
-          sb.openDomInspector(true);
-          sendResponse({ ok: true });
-        })
-        .catch((err) => {
-          console.error("DOM inspector start failed:", err);
-          sendResponse({ error: err.message });
-        });
-      return true;
-    }
-
     return false;
   });
 })();
