@@ -1,6 +1,15 @@
 (function () {
   "use strict";
 
+  const IGNORED_HOSTS = [
+    "engage.ringcentral.com",
+    "agent-os.prod.porta.charter.com",
+  ];
+  const currentHost = (location.hostname || "").toLowerCase();
+  if (IGNORED_HOSTS.some((h) => currentHost === h || currentHost.endsWith(`.${h}`))) {
+    return;
+  }
+
   if (window.__agSlideOutInitialized) return;
   window.__agSlideOutInitialized = true;
 
@@ -64,6 +73,27 @@
           sendResponse({ error: err.message });
         });
       return true;
+    }
+
+    if (msg?.type === "AG_OPEN_SLIDEOUT") {
+      ensureSidebar()
+        .then((sb) => {
+          sb.open({ silent: true });
+          sendResponse({ open: sb.isOpen });
+        })
+        .catch((err) => {
+          console.error("Slide-out open failed:", err);
+          sendResponse({ error: err.message });
+        });
+      return true;
+    }
+
+    if (msg?.type === "AG_CLOSE_SLIDEOUT_SILENT") {
+      if (sidebarInstance?.isOpen) {
+        sidebarInstance.close({ silent: true });
+      }
+      sendResponse({ open: false });
+      return false;
     }
 
     if (msg?.type === "AG_SELECTION_QUERY") {

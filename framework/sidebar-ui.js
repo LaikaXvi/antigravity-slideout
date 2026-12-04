@@ -867,6 +867,20 @@
 
       els.closeBtn.addEventListener("click", () => this.close());
       els.newBtn.addEventListener("click", () => this.newConversation());
+
+      // Click into page/window background outside the slide-out closes it
+      document.addEventListener(
+        "pointerdown",
+        (e) => {
+          if (!this.isOpen) return;
+          if (typeof e.button === "number" && e.button !== 0) return;
+          const path = typeof e.composedPath === "function" ? e.composedPath() : [];
+          if (path.includes(this.hostEl)) return;
+          if (e.target && this.hostEl && this.hostEl.contains(e.target)) return;
+          this.close();
+        },
+        true
+      );
       els.menuBtn.addEventListener("click", () => this.toggleDrawer());
       els.drawerBackdrop.addEventListener("click", () => this.closeDrawer());
       els.drawerNewBtn.addEventListener("click", () => this.newConversation());
@@ -2309,11 +2323,17 @@
       }
     }
 
-    open() {
+    _notifySlideoutState(isOpen) {
+      if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) return;
+      chrome.runtime.sendMessage({ type: "AG_SLIDEOUT_STATE", open: Boolean(isOpen) }).catch?.(() => {});
+    }
+
+    open(opts = {}) {
       if (!this.rootEl) return;
       this.isOpen = true;
       this.rootEl.classList.add("ag-open");
       this._syncBrowserRelay();
+      if (!opts?.silent) this._notifySlideoutState(true);
       this._scrollToBottom();
       if (!this.abortController) {
         this.storage
@@ -2349,11 +2369,12 @@
       }, 180);
     }
 
-    close() {
+    close(opts = {}) {
       if (!this.rootEl) return;
       this.closeDrawer();
       this.isOpen = false;
       this.rootEl.classList.remove("ag-open");
+      if (!opts?.silent) this._notifySlideoutState(false);
     }
 
     toggle() {

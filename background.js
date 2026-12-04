@@ -2,6 +2,43 @@ const VERSION_URL =
   "https://github.com/LaikaXvi/antigravity-slideout/releases/download/latest/version.json";
 const UPDATE_ALARM = "ag-check-updates";
 const MENU_SEARCH_SELECTION = "ag-search-selection";
+const IGNORED_HOSTS = [
+  "engage.ringcentral.com",
+  "agent-os.prod.porta.charter.com",
+];
+
+function isIgnoredUrl(rawUrl) {
+  if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return true;
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return IGNORED_HOSTS.some((h) => host === h || host.endsWith(`.${h}`));
+  } catch {
+    return true;
+  }
+}
+
+let slideoutOpenGlobally = false;
+let lastSlideoutTabId = null;
+
+async function setSlideoutGlobalState(isOpen, tabId = null) {
+  slideoutOpenGlobally = Boolean(isOpen);
+  if (isOpen && tabId) lastSlideoutTabId = tabId;
+  try {
+    await chrome.storage.local.set({ agSlideoutOpen: slideoutOpenGlobally });
+  } catch {
+    // ignore
+  }
+}
+
+async function loadSlideoutGlobalState() {
+  try {
+    const data = await chrome.storage.local.get("agSlideoutOpen");
+    slideoutOpenGlobally = Boolean(data?.agSlideoutOpen);
+  } catch {
+    // ignore
+  }
+}
+loadSlideoutGlobalState();
 
 const CONTENT_SCRIPT_FILES = [
   "framework/local-config.js",
@@ -80,7 +117,15 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 });
 
 async function sendToTabWithInject(tabId, message) {
-  if (!tabId) return;
+  if (!tabId) return null;
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    if (!tab || isIgnoredUrl(tab.url)) {
+      return { ok: false, ignored: true, error: "Tab is on an ignored or unsupported URL." };
+    }
+  } catch {
+    return { ok: false, error: "Tab not found." };
+  }
   try {
     return await chrome.tabs.sendMessage(tabId, message);
   } catch {
@@ -210,25 +255,40 @@ async function ntfyPublish(topic, body) {
 }
 
 async function getTargetTabId() {
-  if (relayState.tabId) return relayState.tabId;
   try {
     const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    if (active?.id) return active.id;
+    if (active?.id) {
+      if (isIgnoredUrl(active.url)) {
+        return { ignored: true, tabId: null };
+      }
+      return { ignored: false, tabId: active.id };
+    }
   } catch {
     // fallback
   }
-  return null;
+  if (relayState.tabId) {
+    try {
+      const t = await chrome.tabs.get(relayState.tabId);
+      if (t && !isIgnoredUrl(t.url)) return { ignored: false, tabId: t.id };
+      return { ignored: true, tabId: null };
+    } catch {
+      // fall through
+    }
+  }
+  return { ignored: false, tabId: null };
 }
 
 async function executeRelayCommand(cryptoKey, resTopic, cmd) {
   const reqId = cmd.id;
   let result;
   try {
-    const tabId = await getTargetTabId();
-    if (!tabId) {
+    const target = await getTargetTabId();
+    if (target.ignored) {
+      result = { ok: false, error: "Blocked: active tab is on an ignored domain." };
+    } else if (!target.tabId) {
       result = { ok: false, error: "No active http(s) browser tab found." };
     } else {
-      result = await sendToTabWithInject(tabId, {
+      result = await sendToTabWithInject(target.tabId, {
         type: "AG_EXEC_BROWSER_TOOL",
         name: cmd.name,
         args: cmd.args || {},
@@ -322,8 +382,30 @@ function startRelay(token, tabId) {
   runRelayLoop(cleaned).catch((err) => console.warn("Relay loop stopped:", err));
 }
 
-chrome.tabs.onActivated.addListener((activeInfo) => {
-  if (activeInfo?.tabId) relayState.tabId = activeInfo.tabId;
+chrome.tabs.onActivated.addListener(async (activeInfo) => {
+  const tabId = activeInfo?.tabId;
+  if (!tabId) return;
+  let tab;
+  try {
+    tab = await chrome.tabs.get(tabId);
+  } catch {
+    return;
+  }
+  if (!tab || isIgnoredUrl(tab.url)) {
+    return;
+  }
+  relayState.tabId = tabId;
+
+  await loadSlideoutGlobalState();
+  if (!slideoutOpenGlobally) return;
+
+  if (lastSlideoutTabId && lastSlideoutTabId !== tabId) {
+    chrome.tabs
+      .sendMessage(lastSlideoutTabId, { type: "AG_CLOSE_SLIDEOUT_SILENT" })
+      .catch(() => {});
+  }
+  lastSlideoutTabId = tabId;
+  sendToTabWithInject(tabId, { type: "AG_OPEN_SLIDEOUT" }).catch(() => {});
 });
 
 function stopRelay() {
@@ -353,6 +435,12 @@ async function autoStartRelayFromStorage() {
 autoStartRelayFromStorage();
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.type === "AG_SLIDEOUT_STATE") {
+    setSlideoutGlobalState(Boolean(msg.open), sender?.tab?.id || null);
+    sendResponse({ ok: true });
+    return false;
+  }
+
   if (msg?.type === "AG_RELAY_START") {
     startRelay(msg.token, sender?.tab?.id || null);
     sendResponse({ ok: true });
