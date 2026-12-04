@@ -488,7 +488,7 @@
             <div class="ag-field">
               <label for="agQuickPairInput">Quick Pair (6-char code, short link, agpair://, or QR)</label>
               <div class="ag-quick-pair-row">
-                <input id="agQuickPairInput" type="text" placeholder="6-char code (aB3k7X), is.gd/…, or agpair://" />
+                <input id="agQuickPairInput" type="text" placeholder="6-char code (k7m4p9), spoo.me/…, or agpair://" />
                 <button type="button" class="ag-btn ag-btn-primary" id="agQuickPairBtn">Pair</button>
               </div>
               <div class="ag-quick-pair-row">
@@ -512,7 +512,7 @@
             <div class="ag-short-box" id="agShareShortBox" hidden>
               <span class="ag-short-code" id="agShareShortCode" title="Click to copy 6-char code"></span>
               <span class="ag-short-url" id="agShareShortUrl" title="Click to copy short link"></span>
-              <span class="ag-share-qr-hint">Case-sensitive · click code or link to copy (15 min)</span>
+              <span class="ag-share-qr-hint">Click code or link to copy · valid 15 min</span>
             </div>
             <div class="ag-share-qr-wrap" id="agShareQrWrap" hidden>
               <canvas id="agShareQrCanvas" class="ag-share-qr"></canvas>
@@ -1095,9 +1095,22 @@
       }
     }
 
+    _generateCleanCode6() {
+      const alphabet = "abcdefghjkmnpqrstuvwxyz23456789";
+      const bytes = new Uint8Array(6);
+      if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+        crypto.getRandomValues(bytes);
+      } else {
+        for (let i = 0; i < 6; i++) bytes[i] = Math.floor(Math.random() * 256);
+      }
+      let out = "";
+      for (let i = 0; i < 6; i++) out += alphabet[bytes[i] % alphabet.length];
+      return out;
+    }
+
     _extractShortSlug(shortUrl) {
       const s = String(shortUrl || "").trim();
-      const m = s.match(/^https?:\/\/(?:www\.)?(is\.gd|da\.gd)\/([A-Za-z0-9_-]{1,12})\/?$/i);
+      const m = s.match(/^https?:\/\/(?:www\.)?(spoo\.me|dpaste\.org|is\.gd|da\.gd)\/([A-Za-z0-9_-]{1,12})\/?$/i);
       if (!m) return null;
       const provider = m[1].toLowerCase();
       const code = m[2];
@@ -1125,6 +1138,54 @@
     }
 
     async _expandShortCode(provider, slug) {
+      const lower = String(slug || "").toLowerCase();
+
+      if (!provider || provider === "spoo.me") {
+        const candidates = slug !== lower ? [slug, lower] : [slug];
+        for (const cand of candidates) {
+          const res = await this._proxyFetch(`https://spoo.me/stats/${encodeURIComponent(cand)}`, {
+            method: "POST",
+            headers: { Accept: "application/json" },
+          });
+          if (res.ok && res.text) {
+            try {
+              const data = JSON.parse(res.text);
+              if (data.url && /^https?:\/\//i.test(data.url)) return data.url;
+            } catch {}
+          }
+        }
+      }
+
+      if (!provider || provider === "ntfy.sh") {
+        const res = await this._proxyFetch(
+          `https://ntfy.sh/agpair-${encodeURIComponent(lower)}/json?poll=1&since=30m`,
+          { method: "GET", headers: { Accept: "application/x-ndjson" } }
+        );
+        if (res.ok && res.text) {
+          let latest = null;
+          for (const line of res.text.split("\n")) {
+            const t = line.trim();
+            if (!t.startsWith("{")) continue;
+            try {
+              const obj = JSON.parse(t);
+              if (obj.event === "message") {
+                const msg = String(obj.message || "").trim();
+                if (/^(https?:\/\/|agpair:\/\/)/i.test(msg)) latest = msg;
+              }
+            } catch {}
+          }
+          if (latest) return latest;
+        }
+      }
+
+      if (!provider || provider === "dpaste.org") {
+        const res = await this._proxyFetch(`https://dpaste.org/${encodeURIComponent(slug)}/raw`, {
+          method: "GET",
+        });
+        const expanded = String(res.text || "").trim().split("\n")[0]?.trim() || "";
+        if (res.ok && /^(https?:\/\/|agpair:\/\/)/i.test(expanded)) return expanded;
+      }
+
       if (!provider || provider === "is.gd") {
         const res = await this._proxyFetch(
           `https://is.gd/forward.php?format=json&shorturl=${encodeURIComponent(slug)}`,
@@ -1137,6 +1198,7 @@
           } catch {}
         }
       }
+
       if (!provider || provider === "da.gd") {
         const res = await this._proxyFetch(`https://da.gd/coshorten/${encodeURIComponent(slug)}`, {
           method: "GET",
@@ -1144,6 +1206,7 @@
         const expanded = String(res.text || "").trim();
         if (res.ok && /^https?:\/\//i.test(expanded)) return expanded;
       }
+
       return null;
     }
 
@@ -1157,13 +1220,21 @@
         return await this._redeemPairTicketUrl(ticketMatch[0]);
       }
 
-      // 2. Short URL (is.gd/<code> or da.gd/<code>) or bare 4-6 char code
+      // 2. Short URL (spoo.me/<code>, dpaste.org/<code>, is.gd/<code>, da.gd/<code>) or bare 4-6 char code
       let provider = null;
       let slug = null;
+      const spooMatch = s.match(/(?:https?:\/\/)?(?:www\.)?spoo\.me\/([A-Za-z0-9_-]{1,12})/i);
+      const dpasteMatch = s.match(/(?:https?:\/\/)?(?:www\.)?dpaste\.org\/([A-Za-z0-9_-]{1,12})/i);
       const isGdMatch = s.match(/(?:https?:\/\/)?(?:www\.)?is\.gd\/([A-Za-z0-9_-]{1,12})/i);
       const daGdMatch = s.match(/(?:https?:\/\/)?(?:www\.)?da\.gd\/([A-Za-z0-9_-]{1,12})/i);
       const bareMatch = s.match(/^([A-Za-z0-9]{4,6})$/);
-      if (isGdMatch) {
+      if (spooMatch) {
+        provider = "spoo.me";
+        slug = spooMatch[1];
+      } else if (dpasteMatch) {
+        provider = "dpaste.org";
+        slug = dpasteMatch[1];
+      } else if (isGdMatch) {
         provider = "is.gd";
         slug = isGdMatch[1];
       } else if (daGdMatch) {
@@ -1177,7 +1248,7 @@
 
       const expanded = await this._expandShortCode(provider, slug);
       if (!expanded) {
-        throw new Error(`Short code "${slug}" not found (check letter case)`);
+        throw new Error(`Short code "${slug}" not found or expired`);
       }
       const offline = this._parsePairPayload(expanded);
       if (offline) return offline;
@@ -1190,11 +1261,11 @@
     async _copyActiveShortText(kind) {
       const info = this._activeShortPair;
       if (!info) return;
-      const text = kind === "url" ? info.fullUrl : info.code;
+      const text = kind === "url" && info.fullUrl ? info.fullUrl : info.code;
       try {
         await navigator.clipboard.writeText(text);
         this.els.settingsStatus.textContent =
-          kind === "url" ? `Copied ${info.shortUrl}` : `Copied code ${info.code}`;
+          kind === "url" && info.fullUrl ? `Copied ${info.shortUrl}` : `Copied code ${info.code}`;
         this.els.settingsStatus.classList.remove("ag-error");
       } catch {
         this.els.settingsStatus.textContent = "Select code above to copy";
@@ -1228,7 +1299,7 @@
       this.els.settingsStatus.classList.remove("ag-error");
 
       try {
-        // 1. Mint a 15-min single-purpose ticket on the node (keeps permanent token out of shortener)
+        // 1. Mint a 15-min single-purpose ticket on the node (keeps permanent token out of relay)
         let targetUrl = payload.url;
         const headers = { "Content-Type": "application/json", Accept: "application/json" };
         if (payload.token) headers.Authorization = `Bearer ${payload.token}`;
@@ -1246,50 +1317,71 @@
           } catch {}
         }
 
-        // 2. Shorten with is.gd (<=6-char slug), falling back to da.gd (4-5 char slug)
-        let result = null;
-        let lastErr = "";
-
-        const isGdRes = await this._proxyFetch(
-          `https://is.gd/create.php?format=json&url=${encodeURIComponent(targetUrl)}`,
-          { method: "GET", headers: { Accept: "application/json" } }
+        const preferredCode = this._generateCleanCode6();
+        const isPrivate = /^https?:\/\/(127\.0\.0\.1|localhost|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(
+          targetUrl
         );
-        if (isGdRes.ok && isGdRes.text) {
-          try {
-            const data = JSON.parse(isGdRes.text);
-            const parsed = this._extractShortSlug(data.shorturl);
-            if (parsed && parsed.code.length <= 6) {
-              result = parsed;
-            } else if (data.errormessage) {
-              lastErr = data.errormessage;
+        let result = null;
+
+        // 2. Primary: spoo.me (works with *.trycloudflare.com & custom domains, <=6-char clickable link)
+        if (!isPrivate) {
+          for (const alias of [preferredCode, ""]) {
+            const form = alias
+              ? `url=${encodeURIComponent(targetUrl)}&alias=${encodeURIComponent(alias)}`
+              : `url=${encodeURIComponent(targetUrl)}`;
+            const spooRes = await this._proxyFetch("https://spoo.me/", {
+              method: "POST",
+              headers: {
+                Accept: "application/json",
+                "Content-Type": "application/x-www-form-urlencoded",
+              },
+              body: form,
+            });
+            if (spooRes.ok && spooRes.text) {
+              try {
+                const data = JSON.parse(spooRes.text);
+                const parsed = this._extractShortSlug(data.short_url);
+                if (parsed && parsed.code.length <= 6) {
+                  result = parsed;
+                  break;
+                }
+              } catch {}
             }
-          } catch {}
-        } else if (isGdRes.error) {
-          lastErr = isGdRes.error;
+          }
         }
 
+        // 3. Universal fallback: ntfy.sh (works for Quick Tunnels, Named Tunnels, AND LAN Wi-Fi IPs)
         if (!result) {
-          const daGdRes = await this._proxyFetch(
-            `https://da.gd/s?url=${encodeURIComponent(targetUrl)}`,
-            { method: "GET" }
-          );
-          if (daGdRes.ok && daGdRes.text) {
-            const parsed = this._extractShortSlug(daGdRes.text.trim());
-            if (parsed && parsed.code.length <= 6) {
-              result = parsed;
-            }
-          } else if (daGdRes.error && !lastErr) {
-            lastErr = daGdRes.error;
+          const ntfyRes = await this._proxyFetch(`https://ntfy.sh/agpair-${preferredCode}`, {
+            method: "POST",
+            headers: { "Content-Type": "text/plain; charset=utf-8", "X-Cache": "yes" },
+            body: targetUrl,
+          });
+          if (ntfyRes.ok) {
+            result = {
+              provider: "ntfy.sh",
+              code: preferredCode,
+              shortUrl: isPrivate ? `Same Wi-Fi code · ${preferredCode}` : `Type code ${preferredCode} (15 min)`,
+              fullUrl: "",
+            };
+          }
+        }
+
+        // 4. Secondary fallback: dpaste.org (5-char code, auto-expires)
+        if (!result) {
+          const dpasteRes = await this._proxyFetch("https://dpaste.org/api/", {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: `content=${encodeURIComponent(targetUrl)}&expires=900&format=url`,
+          });
+          if (dpasteRes.ok && dpasteRes.text) {
+            const parsed = this._extractShortSlug(dpasteRes.text.trim().split("\n")[0]);
+            if (parsed && parsed.code.length <= 6) result = parsed;
           }
         }
 
         if (!result) {
-          const isLocal = /^https?:\/\/(127\.0\.0\.1|localhost|10\.|192\.168\.)/i.test(targetUrl);
-          throw new Error(
-            isLocal
-              ? "Public HTTPS tunnel required for 6-char short links"
-              : lastErr || "Shortener unavailable — try again or use QR"
-          );
+          throw new Error("Pairing relay unreachable — check internet or use QR");
         }
 
         const entry = { ...result, endpoint: payload.endpoint, createdAt: Date.now() };
