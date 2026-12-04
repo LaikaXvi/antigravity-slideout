@@ -438,20 +438,22 @@
           </div>
         </header>
 
-        <div class="ag-drawer-backdrop" id="agDrawerBackdrop"></div>
-        <nav class="ag-drawer" id="agDrawer" aria-label="Conversations">
-          <div class="ag-drawer-top">
-            <button type="button" class="ag-drawer-new-btn" id="agDrawerNewBtn">
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <line x1="12" y1="5" x2="12" y2="19"></line>
-                <line x1="5" y1="12" x2="19" y2="12"></line>
-              </svg>
-              <span>New chat</span>
-            </button>
-          </div>
-          <div class="ag-drawer-section-label">Conversations</div>
-          <div class="ag-chat-list" id="agChatList"></div>
-        </nav>
+        <div class="ag-drawer-layer" id="agDrawerLayer" aria-hidden="true">
+          <div class="ag-drawer-backdrop" id="agDrawerBackdrop"></div>
+          <nav class="ag-drawer" id="agDrawer" aria-label="Conversations">
+            <div class="ag-drawer-top">
+              <button type="button" class="ag-drawer-new-btn" id="agDrawerNewBtn">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="12" y1="5" x2="12" y2="19"></line>
+                  <line x1="5" y1="12" x2="19" y2="12"></line>
+                </svg>
+                <span>New chat</span>
+              </button>
+            </div>
+            <div class="ag-drawer-section-label">Conversations</div>
+            <div class="ag-chat-list" id="agChatList"></div>
+          </nav>
+        </div>
 
         <section class="ag-settings" id="agSettingsPanel" hidden>
           <div class="ag-quick-pair">
@@ -588,6 +590,7 @@
       this.els = {
         resizeHandle: $(".ag-resize-handle"),
         menuBtn: $("#agMenuBtn"),
+        drawerLayer: $("#agDrawerLayer"),
         drawerBackdrop: $("#agDrawerBackdrop"),
         drawer: $("#agDrawer"),
         drawerNewBtn: $("#agDrawerNewBtn"),
@@ -1081,20 +1084,20 @@
     }
 
     openDrawer() {
-      if (!this.els?.drawer) return;
+      if (!this.els?.drawerLayer) return;
       this.drawerOpen = true;
       this._renderChatList();
-      this.els.drawer.classList.add("ag-drawer-open");
-      this.els.drawerBackdrop.classList.add("ag-drawer-open");
+      this.els.drawerLayer.classList.add("ag-drawer-open");
+      this.els.drawerLayer.setAttribute("aria-hidden", "false");
       this.els.menuBtn.classList.add("ag-active");
       this.els.menuBtn.setAttribute("aria-expanded", "true");
     }
 
     closeDrawer() {
-      if (!this.els?.drawer) return;
+      if (!this.els?.drawerLayer) return;
       this.drawerOpen = false;
-      this.els.drawer.classList.remove("ag-drawer-open");
-      this.els.drawerBackdrop.classList.remove("ag-drawer-open");
+      this.els.drawerLayer.classList.remove("ag-drawer-open");
+      this.els.drawerLayer.setAttribute("aria-hidden", "true");
       this.els.menuBtn.classList.remove("ag-active");
       this.els.menuBtn.setAttribute("aria-expanded", "false");
     }
@@ -1102,6 +1105,21 @@
     toggleDrawer() {
       if (this.drawerOpen) this.closeDrawer();
       else this.openDrawer();
+    }
+
+    _abortActiveStream() {
+      this._resolveConfirm(false);
+      if (this.abortController) {
+        const controller = this.abortController;
+        this.abortController = null;
+        this._setStreaming(false);
+        const last = this.messages[this.messages.length - 1];
+        if (last && last.role === "assistant") {
+          last.status = "";
+          if (last.content === "…") last.content = "(Stopped)";
+        }
+        controller.abort();
+      }
     }
 
     _saveCurrentChatToHistory() {
@@ -1112,7 +1130,7 @@
       const snapshot = {
         id: this.activeChatId,
         title: deriveChatTitle(this.messages),
-        messages: this.messages.slice(-50),
+        messages: this.messages.slice(-50).map((m) => ({ ...m })),
         conversationId: this.conversationId || null,
         updatedAt: Date.now(),
       };
@@ -1215,8 +1233,7 @@
     }
 
     async newConversation() {
-      this._resolveConfirm(false);
-      if (this.abortController) this.abortController.abort();
+      this._abortActiveStream();
       if (this.messages.length) {
         this._saveCurrentChatToHistory();
       }
@@ -1246,8 +1263,7 @@
       const target = this.conversations.find((c) => c.id === chatId);
       if (!target) return;
 
-      this._resolveConfirm(false);
-      if (this.abortController) this.abortController.abort();
+      this._abortActiveStream();
       if (this.messages.length) {
         this._saveCurrentChatToHistory();
       }
@@ -1284,8 +1300,7 @@
       if (!chatId) return;
       this.conversations = this.conversations.filter((c) => c.id !== chatId);
       if (this.activeChatId === chatId) {
-        this._resolveConfirm(false);
-        if (this.abortController) this.abortController.abort();
+        this._abortActiveStream();
         this.activeChatId = null;
         this.messages = [];
         this.conversationId = null;
@@ -1420,9 +1435,12 @@
       this.messages.push({ role: "user", content: text });
       const assistantMsg = { role: "assistant", content: "…", tools: [], status: "Thinking…" };
       this.messages.push(assistantMsg);
+      this._saveCurrentChatToHistory();
       this._renderMessages();
+      this._renderChatList();
 
-      this.abortController = new AbortController();
+      const controller = new AbortController();
+      this.abortController = controller;
       this._setStreaming(true);
 
       try {
@@ -1432,15 +1450,17 @@
           messages: this.messages.slice(0, -1),
           context,
           config: this.config,
-          signal: this.abortController.signal,
+          signal: controller.signal,
           conversationId: this.conversationId,
           onConversationId: (cid) => {
+            if (this.abortController !== controller) return;
             if (cid && cid !== this.conversationId) {
               this.conversationId = cid;
               this.storage.set({ agConversationId: cid }).catch(() => {});
             }
           },
           onToken: (chunk) => {
+            if (this.abortController !== controller) return;
             if (!started) {
               assistantMsg.content = "";
               started = true;
@@ -1449,10 +1469,12 @@
             this._renderMessages();
           },
           onStatus: (statusText) => {
+            if (this.abortController !== controller) return;
             assistantMsg.status = statusText;
             this._renderMessages();
           },
           onToolEvent: (ev) => {
+            if (this.abortController !== controller) return;
             const idx = assistantMsg.tools.findIndex(
               (t) => t.name === ev.name && t.status === "running"
             );
@@ -1465,25 +1487,29 @@
           },
           confirmTool: (call) => this._confirmTool(call),
         });
-        if (!started && typeof reply === "string") {
+        if (this.abortController === controller && !started && typeof reply === "string") {
           assistantMsg.content = reply;
         }
       } catch (err) {
-        if (err.name === "AbortError") {
-          assistantMsg.content = assistantMsg.content === "…" ? "(Stopped)" : assistantMsg.content;
-        } else {
-          assistantMsg.content = `Error: ${err.message || String(err)}`;
-          assistantMsg.isError = true;
+        if (this.abortController === controller) {
+          if (err.name === "AbortError") {
+            assistantMsg.content = assistantMsg.content === "…" ? "(Stopped)" : assistantMsg.content;
+          } else {
+            assistantMsg.content = `Error: ${err.message || String(err)}`;
+            assistantMsg.isError = true;
+          }
         }
       } finally {
-        assistantMsg.status = "";
-        this._resolveConfirm(false);
-        this.abortController = null;
-        this._setStreaming(false);
-        this._renderMessages();
-        this._saveCurrentChatToHistory();
-        this._renderChatList();
-        await this._persistChatState();
+        if (this.abortController === controller) {
+          assistantMsg.status = "";
+          this._resolveConfirm(false);
+          this.abortController = null;
+          this._setStreaming(false);
+          this._renderMessages();
+          this._saveCurrentChatToHistory();
+          this._renderChatList();
+          await this._persistChatState();
+        }
       }
     }
   }
