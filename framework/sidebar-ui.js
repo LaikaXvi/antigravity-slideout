@@ -456,13 +456,17 @@
         </div>
 
         <section class="ag-settings" id="agSettingsPanel" hidden>
-          <div class="ag-quick-pair">
+          <div class="ag-quick-pair" id="agQuickPairBox">
             <div class="ag-field">
-              <label for="agQuickPairInput">Quick Pair (agpair://, /pair# URL, or QR)</label>
+              <label for="agQuickPairInput">Quick Pair (agpair://, /pair#, webcam, or upload QR)</label>
               <div class="ag-quick-pair-row">
-                <input id="agQuickPairInput" type="text" placeholder="Paste agpair://… or URL + Token" />
+                <input id="agQuickPairInput" type="text" placeholder="Paste code, or drop / upload QR PNG" />
                 <button type="button" class="ag-btn ag-btn-primary" id="agQuickPairBtn">Pair</button>
-                <button type="button" class="ag-btn" id="agScanQrBtn" title="Scan Node QR code with webcam">QR</button>
+              </div>
+              <div class="ag-quick-pair-row">
+                <button type="button" class="ag-btn" id="agUploadQrBtn" title="Upload a downloaded Node QR image">Upload QR</button>
+                <button type="button" class="ag-btn" id="agScanQrBtn" title="Scan Node QR code with webcam">Scan Webcam</button>
+                <input id="agQrFileInput" type="file" accept="image/*" hidden />
               </div>
             </div>
             <video id="agQrVideo" class="ag-qr-video" autoplay playsinline muted hidden></video>
@@ -478,7 +482,8 @@
             </div>
             <div class="ag-share-qr-wrap" id="agShareQrWrap" hidden>
               <canvas id="agShareQrCanvas" class="ag-share-qr"></canvas>
-              <span class="ag-share-qr-hint">Scan with another Android Node or Slide-Out sidebar</span>
+              <button type="button" class="ag-btn" id="agShareQrDownloadBtn">Download QR PNG</button>
+              <span class="ag-share-qr-hint">Scan with another Android Node or upload in another Slide-Out</span>
             </div>
           </div>
           <div class="ag-field">
@@ -614,8 +619,11 @@
         settingsBtn: $("#agSettingsBtn"),
         closeBtn: $("#agCloseBtn"),
         settingsPanel: $("#agSettingsPanel"),
+        quickPairBox: $("#agQuickPairBox"),
         quickPairInput: $("#agQuickPairInput"),
         quickPairBtn: $("#agQuickPairBtn"),
+        uploadQrBtn: $("#agUploadQrBtn"),
+        qrFileInput: $("#agQrFileInput"),
         scanQrBtn: $("#agScanQrBtn"),
         qrVideo: $("#agQrVideo"),
         shareNodeBox: $("#agShareNodeBox"),
@@ -624,6 +632,7 @@
         shareQrBtn: $("#agShareQrBtn"),
         shareQrWrap: $("#agShareQrWrap"),
         shareQrCanvas: $("#agShareQrCanvas"),
+        shareQrDownloadBtn: $("#agShareQrDownloadBtn"),
         adapterSelect: $("#agAdapterSelect"),
         endpointField: $("#agEndpointField"),
         endpointInput: $("#agEndpointInput"),
@@ -725,15 +734,52 @@
       els.localToolsCheck.addEventListener("change", () => this._updateFieldVisibility());
 
       els.quickPairBtn.addEventListener("click", () => this._applyQuickPair(els.quickPairInput.value));
-      els.quickPairInput.addEventListener("paste", () => {
+      els.quickPairInput.addEventListener("paste", (e) => {
+        const items = e.clipboardData?.items;
+        if (items) {
+          for (const item of items) {
+            if (item.type && item.type.startsWith("image/")) {
+              const file = item.getAsFile();
+              if (file) {
+                e.preventDefault();
+                this._pairFromQrImage(file);
+                return;
+              }
+            }
+          }
+        }
         setTimeout(() => {
           if (els.quickPairInput.value.trim()) this._applyQuickPair(els.quickPairInput.value);
         }, 20);
       });
+      els.uploadQrBtn.addEventListener("click", () => els.qrFileInput.click());
+      els.qrFileInput.addEventListener("change", () => {
+        const file = els.qrFileInput.files && els.qrFileInput.files[0];
+        els.qrFileInput.value = "";
+        if (file) this._pairFromQrImage(file);
+      });
+      if (els.quickPairBox) {
+        els.quickPairBox.addEventListener("dragover", (e) => {
+          e.preventDefault();
+          els.quickPairBox.classList.add("ag-drag-over");
+        });
+        els.quickPairBox.addEventListener("dragleave", () => {
+          els.quickPairBox.classList.remove("ag-drag-over");
+        });
+        els.quickPairBox.addEventListener("drop", (e) => {
+          e.preventDefault();
+          els.quickPairBox.classList.remove("ag-drag-over");
+          const file = e.dataTransfer?.files && e.dataTransfer.files[0];
+          if (file && file.type.startsWith("image/")) {
+            this._pairFromQrImage(file);
+          }
+        });
+      }
       els.scanQrBtn.addEventListener("click", () => this._toggleQrScanner());
       els.shareCodeBtn.addEventListener("click", () => this._copyActiveNodeShare("code"));
       els.shareUrlBtn.addEventListener("click", () => this._copyActiveNodeShare("url"));
       els.shareQrBtn.addEventListener("click", () => this._toggleShareQr());
+      els.shareQrDownloadBtn.addEventListener("click", () => this._downloadActiveNodeQr());
 
       els.saveSettingsBtn.addEventListener("click", async () => {
         this.config.adapter = els.adapterSelect.value;
@@ -947,6 +993,120 @@
       }
     }
 
+    _downloadActiveNodeQr() {
+      const payload = this._buildActivePairPayload();
+      if (!payload) {
+        this.els.settingsStatus.textContent = "Set an active HTTP node endpoint first";
+        this.els.settingsStatus.classList.add("ag-error");
+        return;
+      }
+      if (!global.AntigravityQR || typeof global.AntigravityQR.renderToCanvas !== "function") {
+        this.els.settingsStatus.textContent = "QR generator unavailable";
+        this.els.settingsStatus.classList.add("ag-error");
+        return;
+      }
+      try {
+        const exportCanvas = document.createElement("canvas");
+        global.AntigravityQR.renderToCanvas(exportCanvas, payload.url, 640, 4);
+        const link = document.createElement("a");
+        link.download = "antigravity-node-qr.png";
+        link.href = exportCanvas.toDataURL("image/png");
+        link.click();
+        this.els.settingsStatus.textContent = "Downloaded antigravity-node-qr.png";
+        this.els.settingsStatus.classList.remove("ag-error");
+      } catch (err) {
+        this.els.settingsStatus.textContent = `QR download failed: ${err.message}`;
+        this.els.settingsStatus.classList.add("ag-error");
+      }
+    }
+
+    async _decodeQrImageBlob(file) {
+      const loadImg = () =>
+        new Promise((resolve, reject) => {
+          if (typeof createImageBitmap === "function") {
+            createImageBitmap(file)
+              .then((bmp) => resolve({ source: bmp, width: bmp.width, height: bmp.height, close: () => bmp.close?.() }))
+              .catch(() => fallbackImg());
+          } else {
+            fallbackImg();
+          }
+          function fallbackImg() {
+            const url = URL.createObjectURL(file);
+            const img = new Image();
+            img.onload = () => {
+              URL.revokeObjectURL(url);
+              resolve({ source: img, width: img.naturalWidth || img.width, height: img.naturalHeight || img.height });
+            };
+            img.onerror = () => {
+              URL.revokeObjectURL(url);
+              reject(new Error("Could not read image file"));
+            };
+            img.src = url;
+          }
+        });
+
+      const loaded = await loadImg();
+      try {
+        // 1. Native BarcodeDetector (when available)
+        if (typeof window.BarcodeDetector !== "undefined") {
+          try {
+            const detector = new window.BarcodeDetector({ formats: ["qr_code"] });
+            const codes = await detector.detect(loaded.source);
+            for (const c of codes) {
+              if (c.rawValue) return c.rawValue;
+            }
+          } catch {}
+        }
+
+        // 2. Pure-JS jsQR fallback (works everywhere, including Windows Chrome/Edge)
+        // Try multiple scales with white quiet-zone padding so both crisp 640px PNGs and 4K screenshots decode cleanly.
+        if (typeof window.jsQR === "function") {
+          const canvas = document.createElement("canvas");
+          const ctx = canvas.getContext("2d", { willReadFrequently: true });
+          const maxDim = Math.max(loaded.width, loaded.height);
+          const scales = maxDim > 1100 ? [1000 / maxDim, 1, 640 / maxDim] : [1, Math.min(2, 640 / Math.max(1, maxDim))];
+
+          for (const sc of scales) {
+            const drawW = Math.max(1, Math.round(loaded.width * sc));
+            const drawH = Math.max(1, Math.round(loaded.height * sc));
+            const pad = 24;
+            canvas.width = drawW + pad * 2;
+            canvas.height = drawH + pad * 2;
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(loaded.source, pad, pad, drawW, drawH);
+            const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const hit = window.jsQR(imgData.data, imgData.width, imgData.height, {
+              inversionAttempts: "attemptBoth",
+            });
+            if (hit && hit.data) return hit.data;
+          }
+        }
+        return null;
+      } finally {
+        loaded.close?.();
+      }
+    }
+
+    async _pairFromQrImage(file) {
+      if (!file) return false;
+      this.els.settingsStatus.textContent = "Reading QR image…";
+      this.els.settingsStatus.classList.remove("ag-error");
+      try {
+        const decoded = await this._decodeQrImageBlob(file);
+        if (!decoded) {
+          this.els.settingsStatus.textContent = "No QR code found in image";
+          this.els.settingsStatus.classList.add("ag-error");
+          return false;
+        }
+        return await this._applyQuickPair(decoded);
+      } catch (err) {
+        this.els.settingsStatus.textContent = `QR read error: ${err.message}`;
+        this.els.settingsStatus.classList.add("ag-error");
+        return false;
+      }
+    }
+
     async _applyQuickPair(raw) {
       const parsed = this._parsePairPayload(raw);
       if (!parsed) {
@@ -981,7 +1141,7 @@
         this.els.qrVideo.srcObject = null;
         this.els.qrVideo.hidden = true;
       }
-      if (this.els?.scanQrBtn) this.els.scanQrBtn.textContent = "QR";
+      if (this.els?.scanQrBtn) this.els.scanQrBtn.textContent = "Scan Webcam";
     }
 
     async _toggleQrScanner() {

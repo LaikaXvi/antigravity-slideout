@@ -327,11 +327,28 @@
   gap: 6px;
   padding-bottom: 10px;
   border-bottom: 1px solid var(--ag-border);
+  border-radius: 8px;
+  transition: background 0.12s ease, outline-color 0.12s ease;
+}
+
+.ag-quick-pair.ag-drag-over {
+  background: var(--ag-surface-2);
+  outline: 1.5px dashed var(--ag-accent);
+  outline-offset: 4px;
 }
 
 .ag-quick-pair-row {
   display: flex;
   gap: 6px;
+}
+
+.ag-quick-pair-row > .ag-btn {
+  flex: 1 1 auto;
+  text-align: center;
+}
+
+.ag-quick-pair-row > input + .ag-btn {
+  flex: 0 0 auto;
 }
 
 .ag-qr-video {
