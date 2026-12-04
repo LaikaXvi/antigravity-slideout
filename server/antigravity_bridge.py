@@ -48,16 +48,26 @@ def find_agy_binary(explicit: str | None = None) -> str:
 
 def format_tool_action(name: str, args: dict) -> str:
     args = args or {}
+    custom = str(args.get("toolAction") or "").strip()
+    if custom:
+        return custom if custom.endswith(("…", "...")) else f"{custom}…"
     n = (name or "").lower()
-    raw_path = args.get("Path") or args.get("TargetFile") or args.get("path") or args.get("DirectoryPath") or ""
+    raw_path = (
+        args.get("AbsolutePath")
+        or args.get("Path")
+        or args.get("TargetFile")
+        or args.get("path")
+        or args.get("DirectoryPath")
+        or ""
+    )
     base = Path(str(raw_path)).name if raw_path else ""
 
     if n in ("view_file", "read_file", "read_resource"):
-        return f"Reading {base}" if base else "Reading file…"
+        return f"Reading {base}…" if base else "Reading file…"
     if n in ("write_to_file", "write_file"):
-        return f"Writing {base}" if base else "Writing file…"
+        return f"Writing {base}…" if base else "Writing file…"
     if n in ("replace_file_content", "multi_replace_file_content", "edit_file", "sed_file"):
-        return f"Editing {base}" if base else "Editing file…"
+        return f"Editing {base}…" if base else "Editing file…"
     if n == "run_command":
         summary = args.get("toolSummary") or args.get("CommandLine") or args.get("command") or ""
         short = str(summary).strip().splitlines()[0][:42] if summary else ""
@@ -307,21 +317,36 @@ class PersistentAgyBridge:
         except Exception:
             return self.proc is not None and self.proc.returncode is None
 
+    @staticmethod
+    def _find_neon_medium_model(known: list[dict] | None) -> str | None:
+        if not known:
+            return None
+        for m in known:
+            combined = f"{m.get('id', '')} {m.get('label', '')}".lower()
+            if "neon" in combined and "medium" in combined:
+                return m.get("id")
+        for m in known:
+            combined = f"{m.get('id', '')} {m.get('label', '')}".lower()
+            if "neon" in combined:
+                return m.get("id")
+        return None
+
     async def ensure_process(
         self,
         requested_model: str | None = None,
         requested_conversation_id: str | None = None,
     ) -> asyncio.subprocess.Process:
+        known = self.cached_models
+        if known is None:
+            try:
+                known = await self.list_models(force=False)
+            except Exception:
+                known = []
         target = requested_model if (requested_model and requested_model != "default") else None
-        if target:
-            known = self.cached_models
-            if known is None:
-                try:
-                    known = await self.list_models(force=False)
-                except Exception:
-                    known = []
-            if known and not any(m.get("id") == target for m in known):
-                target = None
+        if target and known and not any(m.get("id") == target for m in known):
+            target = None
+        if target is None:
+            target = self._find_neon_medium_model(known)
         want_cid = (requested_conversation_id or "").strip() or None
         if (
             self.proc is not None

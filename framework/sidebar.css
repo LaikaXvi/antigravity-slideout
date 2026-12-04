@@ -712,34 +712,45 @@
   .ag-tok-com { color: #64748b; }
 }
 
-/* Shimmering fading-gradient live status line (Antigravity style) */
-.ag-live-status {
+/* Antigravity-parity working dialog: plaintext actions collapsed into shimmering status text */
+.ag-work {
+  margin: 0 0 8px 0;
+}
+
+.ag-work > summary {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  margin-top: 6px;
-  padding: 2px 2px;
+  gap: 5px;
+  max-width: 100%;
+  padding: 2px 0;
   font-size: 12.5px;
   font-weight: 500;
+  line-height: 1.4;
+  color: var(--ag-muted);
+  list-style: none;
   user-select: none;
+  cursor: pointer;
 }
 
-.ag-live-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--ag-accent);
-  animation: agDotPulse 1.4s ease-in-out infinite;
-  flex: 0 0 6px;
+.ag-work > summary::-webkit-details-marker {
+  display: none;
 }
 
+.ag-work-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ag-muted);
+}
+
+.ag-work-shimmer,
 .ag-live-text {
   background: linear-gradient(
     90deg,
     var(--ag-muted) 0%,
-    var(--ag-muted) 32%,
+    var(--ag-muted) 30%,
     var(--ag-text) 50%,
-    var(--ag-muted) 68%,
+    var(--ag-muted) 70%,
     var(--ag-muted) 100%
   );
   background-size: 240% 100%;
@@ -749,14 +760,96 @@
   animation: agShimmer 1.8s linear infinite;
 }
 
+.ag-work-chev {
+  flex: 0 0 auto;
+  opacity: 0.55;
+  color: var(--ag-muted);
+  transition: transform 0.16s ease;
+}
+
+.ag-work[open] > summary .ag-work-chev {
+  transform: rotate(90deg);
+}
+
+.ag-work-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 4px 0 4px 4px;
+  padding-left: 10px;
+  border-left: 1.5px solid var(--ag-border);
+}
+
+.ag-work-step {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ag-muted);
+}
+
+.ag-work-step > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  list-style: none;
+  user-select: none;
+  cursor: pointer;
+}
+
+.ag-work-step > summary::-webkit-details-marker {
+  display: none;
+}
+
+.ag-work-step-plain {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.ag-work-mark {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  opacity: 0.72;
+}
+
+.ag-work-mark.ag-err {
+  color: var(--ag-danger);
+  opacity: 1;
+}
+
+.ag-work-label {
+  color: var(--ag-muted);
+  word-break: break-word;
+}
+
+.ag-work-detail {
+  margin: 4px 0 4px 14px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--ag-surface);
+  border: 1px solid var(--ag-border);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: var(--ag-muted);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 110px;
+  overflow: auto;
+}
+
+.ag-work-status-only {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 0;
+  margin-bottom: 4px;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  user-select: none;
+}
+
 @keyframes agShimmer {
   0% { background-position: 120% 0; }
   100% { background-position: -120% 0; }
-}
-
-@keyframes agDotPulse {
-  0%, 100% { opacity: 0.35; transform: scale(0.85); }
-  50% { opacity: 1; transform: scale(1.1); }
 }
 
 .ag-msg-actions {

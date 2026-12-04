@@ -7,12 +7,80 @@
   "use strict";
 
   const UPDATE_REPO = "LaikaXvi/antigravity-slideout";
+  const DEFAULT_BRIDGE_MODEL_LABEL = "Gemini Neon (medium)";
   const MODEL_PRESETS = [
     { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash" },
     { id: "gemini-2.5-pro", label: "Gemini 2.5 Pro" },
     { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite" },
     { id: "gemini-2.0-flash", label: "Gemini 2.0 Flash" },
   ];
+
+  function findNeonMediumId(models) {
+    if (!Array.isArray(models) || !models.length) return null;
+    const exact = models.find((m) => {
+      const s = `${m.id || ""} ${m.label || ""}`.toLowerCase();
+      return s.includes("neon") && s.includes("medium");
+    });
+    if (exact) return exact.id;
+    const fallback = models.find((m) => `${m.id || ""} ${m.label || ""}`.toLowerCase().includes("neon"));
+    return fallback ? fallback.id : null;
+  }
+
+  function toPastAction(label) {
+    const s = String(label || "").trim().replace(/(?:\.\.\.|…)+$/, "").trim();
+    if (!s) return "Completed action";
+    return s
+      .replace(/^Reading\b/i, "Read")
+      .replace(/^Writing\b/i, "Wrote")
+      .replace(/^Editing\b/i, "Edited")
+      .replace(/^Running\b/i, "Ran")
+      .replace(/^Searching\b/i, "Searched")
+      .replace(/^Listing\b/i, "Listed")
+      .replace(/^Clicking\b/i, "Clicked")
+      .replace(/^Typing\b/i, "Typed")
+      .replace(/^Scrolling\b/i, "Scrolled")
+      .replace(/^Navigating\b/i, "Navigated")
+      .replace(/^Operating\b/i, "Operated")
+      .replace(/^Working on\b/i, "Completed");
+  }
+
+  function formatPlaintextStep(t) {
+    const raw = String(t.label || t.name || "Working").trim();
+    if (t.status === "running") {
+      return raw.endsWith("…") || raw.endsWith("...") ? raw : `${raw}…`;
+    }
+    return toPastAction(raw);
+  }
+
+  function summarizeWorkGroup(tools) {
+    const running = tools.find((t) => t.status === "running");
+    if (running) {
+      return { title: formatPlaintextStep(running), isRunning: true };
+    }
+    if (tools.length === 1) {
+      return { title: formatPlaintextStep(tools[0]), isRunning: false };
+    }
+    let cmds = 0, reads = 0, edits = 0, searches = 0, other = 0;
+    for (const t of tools) {
+      const n = String(t.name || t.label || "").toLowerCase();
+      if (n.includes("command")) cmds++;
+      else if (n.includes("read") || n.includes("view")) reads++;
+      else if (n.includes("edit") || n.includes("write") || n.includes("replace")) edits++;
+      else if (n.includes("search") || n.includes("find") || n.includes("list")) searches++;
+      else other++;
+    }
+    const parts = [];
+    if (reads) parts.push(`read ${reads} ${reads === 1 ? "file" : "files"}`);
+    if (edits) parts.push(`edited ${edits} ${edits === 1 ? "file" : "files"}`);
+    if (cmds) parts.push(`ran ${cmds} ${cmds === 1 ? "command" : "commands"}`);
+    if (searches) parts.push(`${searches} ${searches === 1 ? "search" : "searches"}`);
+    if (other) parts.push(`${other} ${other === 1 ? "action" : "actions"}`);
+    const joined = parts.length ? parts.join(", ") : `completed ${tools.length} steps`;
+    return {
+      title: joined.charAt(0).toUpperCase() + joined.slice(1),
+      isRunning: false,
+    };
+  }
 
   function escapeHtml(str) {
     return String(str)
@@ -523,7 +591,7 @@
           <div class="ag-field">
             <label for="agAdapterSelect">Backend</label>
             <select id="agAdapterSelect">
-              <option value="http">Antigravity Bridge (AI Ultra / SDK) / Custom HTTP</option>
+              <option value="http">Antigravity Node / Custom HTTP</option>
               <option value="gemini">Google Gemini API</option>
               <option value="demo">Demo</option>
             </select>
@@ -995,6 +1063,20 @@
           this.send();
         }
       });
+
+      els.messages.addEventListener(
+        "toggle",
+        (e) => {
+          const det = e.target;
+          if (det && det.classList && det.classList.contains("ag-work")) {
+            const idx = Number(det.dataset.workIdx);
+            if (!Number.isNaN(idx) && this.messages[idx]) {
+              this.messages[idx]._workOpen = Boolean(det.open);
+            }
+          }
+        },
+        true
+      );
 
       els.resizeHandle.addEventListener("mousedown", (e) => {
         e.preventDefault();
@@ -1603,7 +1685,7 @@
       if (!this.config.model || wasGeminiPreset) {
         this.config.model = "default";
       }
-      this.availableModels = [{ id: "default", label: "Default (AI Ultra)" }];
+      this.availableModels = [{ id: "default", label: DEFAULT_BRIDGE_MODEL_LABEL }];
       this._activeShortPair = null;
       if (this.els?.shareShortBox) this.els.shareShortBox.hidden = true;
       await this.storage.set({ agConfig: this.config, agModels: this.availableModels });
@@ -1614,7 +1696,7 @@
       this._refreshModels().then(() => {
         this.els.settingsStatus.textContent = "Paired & ready";
       }).catch(() => {
-        this.els.settingsStatus.textContent = "Paired (using node default model)";
+        this.els.settingsStatus.textContent = `Paired (${DEFAULT_BRIDGE_MODEL_LABEL})`;
       });
       return true;
     }
@@ -1705,13 +1787,16 @@
       }
       if (!live.length) return;
       if (this.config.adapter === "http") {
-        const hasDefault = live.some((m) => m.id === "default");
-        const nextList = hasDefault ? live : [{ id: "default", label: "Default (AI Ultra)" }, ...live];
+        const neonId = findNeonMediumId(live);
+        const hasDefault = Boolean(neonId) || live.some((m) => m.id === "default");
+        const nextList = hasDefault ? live : [{ id: "default", label: DEFAULT_BRIDGE_MODEL_LABEL }, ...live];
         this.availableModels = nextList;
         const cur = this.config.model || "default";
-        if (cur !== "default" && !nextList.some((m) => m.id === cur)) {
-          this.config.model = "default";
-          if (this.els?.modelInput) this.els.modelInput.value = "default";
+        const curValid = cur !== "default" && nextList.some((m) => m.id === cur);
+        const preferred = curValid ? cur : (neonId || "default");
+        if (preferred !== this.config.model) {
+          this.config.model = preferred;
+          if (this.els?.modelInput) this.els.modelInput.value = preferred;
           await this.storage.set({ agConfig: this.config, agModels: nextList });
         } else {
           await this.storage.set({ agModels: nextList });
@@ -1727,10 +1812,10 @@
       const sel = this.els.bottomModelSelect;
       const isHttp = this.config.adapter === "http";
       const current = this.config.model || (isHttp ? "default" : "gemini-2.5-flash");
-      const fallbackList = isHttp ? [{ id: "default", label: "Default (AI Ultra)" }] : MODEL_PRESETS;
+      const fallbackList = isHttp ? [{ id: "default", label: DEFAULT_BRIDGE_MODEL_LABEL }] : MODEL_PRESETS;
       const list = [...(this.availableModels?.length ? this.availableModels : fallbackList)];
       if (!list.some((m) => m.id === current)) {
-        list.unshift({ id: current, label: current === "default" ? "Default (AI Ultra)" : current });
+        list.unshift({ id: current, label: current === "default" ? DEFAULT_BRIDGE_MODEL_LABEL : current });
       }
       sel.innerHTML = list
         .map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label)}</option>`)
@@ -2262,40 +2347,10 @@
           const textHtml = msg.content ? `<div>${escapeHtml(msg.content)}</div>` : "";
           bubble.innerHTML = attHtml + textHtml;
         } else {
-          let toolsHtml = "";
-          if (Array.isArray(msg.tools) && msg.tools.length) {
-            toolsHtml =
-              `<div class="ag-tool-list">` +
-              msg.tools
-                .map((t) => {
-                  const detail =
-                    JSON.stringify(t.args || {}, null, 2) +
-                    (t.result
-                      ? `\n\n--- output ---\n${
-                          typeof t.result === "string"
-                            ? t.result
-                            : JSON.stringify(t.result, null, 2)
-                        }`
-                      : "");
-                  return (
-                    `<details class="ag-tool-card">` +
-                    `<summary><span class="ag-tool-name">${escapeHtml(t.label || t.name)}</span>` +
-                    `<span class="ag-tool-state ag-${escapeHtml(t.status)}">${escapeHtml(t.status)}</span></summary>` +
-                    `<div class="ag-tool-args">${escapeHtml(detail)}</div>` +
-                    `</details>`
-                  );
-                })
-                .join("") +
-              `</div>`;
-          }
+          const workHtml = this._renderWorkBlock(msg, idx);
           const isPending = msg.content === "…";
           const bodyHtml = isPending ? "" : renderMarkdown(msg.content);
-          const statusHtml = msg.status
-            ? `<div class="ag-live-status" aria-live="polite"><span class="ag-live-dot" aria-hidden="true"></span><span class="ag-live-text">${escapeHtml(
-                msg.status
-              )}</span></div>`
-            : "";
-          bubble.innerHTML = toolsHtml + bodyHtml + statusHtml;
+          bubble.innerHTML = workHtml + bodyHtml;
         }
         row.appendChild(bubble);
 
@@ -2308,6 +2363,65 @@
         box.appendChild(row);
       }
       this._scrollToBottom();
+    }
+
+    _renderWorkBlock(msg, msgIdx) {
+      const tools = Array.isArray(msg.tools) ? msg.tools : [];
+      const hasTools = tools.length > 0;
+      const summary = hasTools ? summarizeWorkGroup(tools) : null;
+      const isWorking = Boolean(msg.status) || Boolean(summary?.isRunning);
+      if (!isWorking && !hasTools) return "";
+
+      const headingText = isWorking
+        ? summary?.isRunning
+          ? summary.title
+          : msg.status || "Working…"
+        : summary.title;
+
+      if (!hasTools) {
+        return `<div class="ag-work-status-only" aria-live="polite"><span class="ag-work-shimmer">${escapeHtml(
+          headingText
+        )}</span></div>`;
+      }
+
+      const stepsHtml = tools
+        .map((t) => {
+          const label = formatPlaintextStep(t);
+          const isRunning = t.status === "running";
+          const isErr = t.status === "error" || t.status === "denied";
+          const mark = isRunning ? "•" : isErr ? "✕" : "✓";
+          const labelCls = isRunning ? "ag-work-label ag-work-shimmer" : "ag-work-label";
+          const hasArgs = t.args && Object.keys(t.args).length > 0;
+          const outVal = t.result !== undefined ? t.result : t.output;
+          const hasOut = Boolean(outVal);
+          if (!hasArgs && !hasOut) {
+            return (
+              `<div class="ag-work-step"><div class="ag-work-step-plain">` +
+              `<span class="ag-work-mark${isErr ? " ag-err" : ""}">${mark}</span>` +
+              `<span class="${labelCls}">${escapeHtml(label)}</span>` +
+              `</div></div>`
+            );
+          }
+          const parts = [];
+          if (hasArgs) parts.push(JSON.stringify(t.args, null, 2));
+          if (hasOut) parts.push(typeof outVal === "string" ? outVal : JSON.stringify(outVal, null, 2));
+          return (
+            `<details class="ag-work-step"><summary>` +
+            `<span class="ag-work-mark${isErr ? " ag-err" : ""}">${mark}</span>` +
+            `<span class="${labelCls}">${escapeHtml(label)}</span>` +
+            `</summary><div class="ag-work-detail">${escapeHtml(parts.join("\n\n"))}</div></details>`
+          );
+        })
+        .join("");
+
+      const openAttr = msg._workOpen ? " open" : "";
+      const textCls = isWorking ? "ag-work-text ag-work-shimmer" : "ag-work-text";
+      return (
+        `<details class="ag-work" data-work-idx="${msgIdx}"${openAttr}>` +
+        `<summary><span class="${textCls}">${escapeHtml(headingText)}</span>` +
+        `<svg class="ag-work-chev" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>` +
+        `</summary><div class="ag-work-steps">${stepsHtml}</div></details>`
+      );
     }
 
     _setStreaming(active) {
