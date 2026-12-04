@@ -782,13 +782,17 @@
         this._stopQrScanner();
         return;
       }
-      if (typeof window.BarcodeDetector === "undefined") {
-        this.els.settingsStatus.textContent = "BarcodeDetector unavailable — paste agpair:// code.";
+      const hasNative = typeof window.BarcodeDetector !== "undefined";
+      const hasJsQr = typeof window.jsQR === "function";
+      if (!hasNative && !hasJsQr) {
+        this.els.settingsStatus.textContent = "QR decoder unavailable — paste agpair:// code.";
         this.els.settingsStatus.classList.add("ag-error");
         return;
       }
       try {
-        const detector = new window.BarcodeDetector({ formats: ["qr_code"] });
+        const detector = hasNative ? new window.BarcodeDetector({ formats: ["qr_code"] }) : null;
+        const canvas = document.createElement("canvas");
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
         const stream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: "environment" },
         });
@@ -801,15 +805,32 @@
 
         this._qrTimer = setInterval(async () => {
           try {
-            const codes = await detector.detect(this.els.qrVideo);
-            for (const c of codes) {
-              if (c.rawValue && (await this._applyQuickPair(c.rawValue))) {
+            const vid = this.els.qrVideo;
+            if (!vid || vid.readyState < 2 || !vid.videoWidth) return;
+
+            if (detector) {
+              const codes = await detector.detect(vid);
+              for (const c of codes) {
+                if (c.rawValue && (await this._applyQuickPair(c.rawValue))) {
+                  this._stopQrScanner();
+                  return;
+                }
+              }
+            }
+            if (hasJsQr && ctx) {
+              canvas.width = vid.videoWidth;
+              canvas.height = vid.videoHeight;
+              ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+              const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+              const hit = window.jsQR(img.data, img.width, img.height, {
+                inversionAttempts: "dontInvert",
+              });
+              if (hit?.data && (await this._applyQuickPair(hit.data))) {
                 this._stopQrScanner();
-                break;
               }
             }
           } catch {}
-        }, 350);
+        }, 250);
       } catch (err) {
         this.els.settingsStatus.textContent = `Camera error: ${err.message}`;
         this.els.settingsStatus.classList.add("ag-error");

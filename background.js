@@ -65,6 +65,7 @@ async function toggleInTab(tabId) {
       target: { tabId },
       files: [
         "framework/local-config.js",
+        "framework/jsqr.js",
         "framework/tools.js",
         "framework/adapters.js",
         "framework/sidebar-ui.js",
