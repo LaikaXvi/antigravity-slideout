@@ -145,6 +145,49 @@
     }
   }
 
+  function formatMessageAge(ts) {
+    if (!ts) return "";
+    const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+    if (diffSec < 10) return "Just now";
+    if (diffSec < 60) return `${diffSec}s ago`;
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `${diffMin}m ago`;
+    const diffHr = Math.floor(diffMin / 60);
+    if (diffHr < 24) return `${diffHr}h ago`;
+    const diffDay = Math.floor(diffHr / 24);
+    if (diffDay < 7) return `${diffDay}d ago`;
+    try {
+      return new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    } catch {
+      return "";
+    }
+  }
+
+  function formatAbsoluteTime(ts) {
+    if (!ts) return "";
+    try {
+      return new Date(ts).toLocaleString();
+    } catch {
+      return "";
+    }
+  }
+
+  function formatElapsed(ms) {
+    const safe = Math.max(0, Number(ms) || 0);
+    const totalSec = Math.floor(safe / 1000);
+    if (totalSec < 60) return `${totalSec}s`;
+    const min = Math.floor(totalSec / 60);
+    const sec = totalSec % 60;
+    return `${min}m ${sec}s`;
+  }
+
+  function formatStepElapsed(ms) {
+    const safe = Math.max(0, Number(ms) || 0);
+    if (safe < 100) return "<0.1s";
+    if (safe < 10000) return `${(safe / 1000).toFixed(1)}s`;
+    return formatElapsed(safe);
+  }
+
   function highlightCode(rawCode, lang) {
     const escaped = escapeHtml(rawCode);
     const l = String(lang || "").toLowerCase();
@@ -485,6 +528,7 @@
       parent.appendChild(this.hostEl);
       this._renderMessages();
       this._renderChatList();
+      this._startLiveClock();
 
       if (
         (this.config.adapter === "gemini" && this.config.apiKey) ||
@@ -2354,15 +2398,56 @@
         }
         row.appendChild(bubble);
 
-        if (msg.role === "assistant" && msg.content && msg.content !== "…" && !msg.status && !msg.isError) {
-          const actions = document.createElement("div");
-          actions.className = "ag-msg-actions";
-          actions.innerHTML = `<button type="button" class="ag-msg-action-btn ag-msg-copy-btn" data-msg-index="${idx}">Copy</button>`;
-          row.appendChild(actions);
+        const showCopy =
+          msg.role === "assistant" && msg.content && msg.content !== "…" && !msg.status && !msg.isError;
+        const msgTs = msg.completedAt || msg.createdAt || 0;
+        if (msgTs || showCopy) {
+          const meta = document.createElement("div");
+          meta.className = "ag-msg-meta";
+          let metaHtml = "";
+          if (msgTs) {
+            metaHtml += `<span class="ag-msg-time" data-msg-ts="${msgTs}" title="${escapeHtml(
+              formatAbsoluteTime(msgTs)
+            )}">${escapeHtml(formatMessageAge(msgTs))}</span>`;
+          }
+          if (showCopy) {
+            metaHtml += `<span class="ag-msg-actions"><button type="button" class="ag-msg-action-btn ag-msg-copy-btn" data-msg-index="${idx}">Copy</button></span>`;
+          }
+          meta.innerHTML = metaHtml;
+          row.appendChild(meta);
         }
         box.appendChild(row);
       }
       this._scrollToBottom();
+    }
+
+    _startLiveClock() {
+      if (this._liveClockTimer) return;
+      this._clockTickCount = 0;
+      this._liveClockTimer = setInterval(() => this._tickLiveTimers(), 1000);
+    }
+
+    _tickLiveTimers() {
+      const container = this.els?.messages;
+      if (!container) return;
+      this._clockTickCount = (this._clockTickCount || 0) + 1;
+      const now = Date.now();
+      const workEls = container.querySelectorAll("[data-work-start]");
+      for (const el of workEls) {
+        const start = Number(el.dataset.workStart);
+        if (start > 0) {
+          el.textContent = formatElapsed(now - start);
+        }
+      }
+      if (this._clockTickCount % 15 === 0) {
+        const tsEls = container.querySelectorAll("[data-msg-ts]");
+        for (const el of tsEls) {
+          const ts = Number(el.dataset.msgTs);
+          if (ts > 0) {
+            el.textContent = formatMessageAge(ts);
+          }
+        }
+      }
     }
 
     _renderWorkBlock(msg, msgIdx) {
@@ -2370,7 +2455,21 @@
       const hasTools = tools.length > 0;
       const summary = hasTools ? summarizeWorkGroup(tools) : null;
       const isWorking = Boolean(msg.status) || Boolean(summary?.isRunning);
-      if (!isWorking && !hasTools) return "";
+      const durMs =
+        typeof msg.durationMs === "number"
+          ? msg.durationMs
+          : msg.startedAt
+          ? Math.max(0, Date.now() - msg.startedAt)
+          : 0;
+
+      if (!isWorking && !hasTools) {
+        if (durMs >= 1000 && !msg.isError && msg.content && msg.content !== "…") {
+          return `<div class="ag-work-status-only"><span class="ag-work-text">Thought for ${escapeHtml(
+            formatElapsed(durMs)
+          )}</span></div>`;
+        }
+        return "";
+      }
 
       const headingText = isWorking
         ? summary?.isRunning
@@ -2378,10 +2477,18 @@
           : msg.status || "Working…"
         : summary.title;
 
+      const durSpan = isWorking && msg.startedAt
+        ? `<span class="ag-work-dur" data-work-start="${msg.startedAt}">${escapeHtml(
+            formatElapsed(Date.now() - msg.startedAt)
+          )}</span>`
+        : !isWorking && durMs >= 500
+        ? `<span class="ag-work-dur">${escapeHtml(formatElapsed(durMs))}</span>`
+        : "";
+
       if (!hasTools) {
         return `<div class="ag-work-status-only" aria-live="polite"><span class="ag-work-shimmer">${escapeHtml(
           headingText
-        )}</span></div>`;
+        )}</span>${durSpan}</div>`;
       }
 
       const stepsHtml = tools
@@ -2391,6 +2498,13 @@
           const isErr = t.status === "error" || t.status === "denied";
           const mark = isRunning ? "•" : isErr ? "✕" : "✓";
           const labelCls = isRunning ? "ag-work-label ag-work-shimmer" : "ag-work-label";
+          const stepDur = isRunning && t.startedAt
+            ? `<span class="ag-work-step-dur" data-work-start="${t.startedAt}">${escapeHtml(
+                formatElapsed(Date.now() - t.startedAt)
+              )}</span>`
+            : typeof t.durationMs === "number"
+            ? `<span class="ag-work-step-dur">${escapeHtml(formatStepElapsed(t.durationMs))}</span>`
+            : "";
           const hasArgs = t.args && Object.keys(t.args).length > 0;
           const outVal = t.result !== undefined ? t.result : t.output;
           const hasOut = Boolean(outVal);
@@ -2399,6 +2513,7 @@
               `<div class="ag-work-step"><div class="ag-work-step-plain">` +
               `<span class="ag-work-mark${isErr ? " ag-err" : ""}">${mark}</span>` +
               `<span class="${labelCls}">${escapeHtml(label)}</span>` +
+              stepDur +
               `</div></div>`
             );
           }
@@ -2409,6 +2524,7 @@
             `<details class="ag-work-step"><summary>` +
             `<span class="ag-work-mark${isErr ? " ag-err" : ""}">${mark}</span>` +
             `<span class="${labelCls}">${escapeHtml(label)}</span>` +
+            stepDur +
             `</summary><div class="ag-work-detail">${escapeHtml(parts.join("\n\n"))}</div></details>`
           );
         })
@@ -2418,7 +2534,7 @@
       const textCls = isWorking ? "ag-work-text ag-work-shimmer" : "ag-work-text";
       return (
         `<details class="ag-work" data-work-idx="${msgIdx}"${openAttr}>` +
-        `<summary><span class="${textCls}">${escapeHtml(headingText)}</span>` +
+        `<summary><span class="${textCls}">${escapeHtml(headingText)}</span>${durSpan}` +
         `<svg class="ag-work-chev" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>` +
         `</summary><div class="ag-work-steps">${stepsHtml}</div></details>`
       );
@@ -2456,12 +2572,21 @@
           ? `Attached ${outboundAttachments[0].name}`
           : `Attached ${outboundAttachments.length} files`);
 
+      const nowMs = Date.now();
       this.messages.push({
         role: "user",
         content: text,
+        createdAt: nowMs,
         attachments: displayAttachments.length ? displayAttachments : undefined,
       });
-      const assistantMsg = { role: "assistant", content: "…", tools: [], status: "Thinking…" };
+      const assistantMsg = {
+        role: "assistant",
+        content: "…",
+        tools: [],
+        status: "Thinking…",
+        createdAt: nowMs,
+        startedAt: nowMs,
+      };
       this.messages.push(assistantMsg);
       this._saveCurrentChatToHistory();
       this._renderMessages();
@@ -2508,13 +2633,23 @@
           },
           onToolEvent: (ev) => {
             if (this.abortController !== controller) return;
+            const tNow = Date.now();
             const idx = assistantMsg.tools.findIndex(
               (t) => t.name === ev.name && t.status === "running"
             );
             if (idx !== -1 && ev.status !== "running") {
-              assistantMsg.tools[idx] = ev;
+              const prevStart = assistantMsg.tools[idx].startedAt || tNow;
+              assistantMsg.tools[idx] = {
+                ...ev,
+                startedAt: prevStart,
+                durationMs: Math.max(0, tNow - prevStart),
+              };
             } else {
-              assistantMsg.tools.push(ev);
+              assistantMsg.tools.push({
+                ...ev,
+                startedAt: ev.startedAt || tNow,
+                durationMs: ev.status === "running" ? undefined : (ev.durationMs ?? 0),
+              });
             }
             this._renderMessages();
           },
@@ -2534,7 +2669,18 @@
         }
       } finally {
         if (this.abortController === controller) {
+          const endMs = Date.now();
           assistantMsg.status = "";
+          assistantMsg.completedAt = endMs;
+          assistantMsg.durationMs = Math.max(0, endMs - (assistantMsg.startedAt || endMs));
+          for (const t of assistantMsg.tools) {
+            if (t.status === "running") {
+              t.status = "done";
+              if (t.startedAt && typeof t.durationMs !== "number") {
+                t.durationMs = Math.max(0, endMs - t.startedAt);
+              }
+            }
+          }
           this._resolveConfirm(false);
           this.abortController = null;
           this._setStreaming(false);
