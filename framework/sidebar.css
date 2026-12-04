@@ -1609,3 +1609,38 @@
   background: rgba(217, 48, 37, 0.12);
   color: var(--ag-danger);
 }
+
+/* Shared Node Conversations section in drawer */
+.ag-chat-section {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 8px 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ag-muted);
+}
+.ag-chat-section:first-child {
+  padding-top: 2px;
+}
+.ag-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  margin-right: 5px;
+  border-radius: 999px;
+  background: rgba(129, 201, 149, 0.16);
+  color: #81c995;
+  font-size: 10px;
+  font-weight: 700;
+  vertical-align: middle;
+}
+.ag-live-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #81c995;
+}

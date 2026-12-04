@@ -871,10 +871,21 @@
       els.drawerNewBtn.addEventListener("click", () => this.newConversation());
 
       els.chatList.addEventListener("click", (e) => {
+        const delNode = e.target.closest("[data-del-node-cid]");
+        if (delNode) {
+          e.stopPropagation();
+          this.deleteNodeChat(delNode.dataset.delNodeCid);
+          return;
+        }
         const delBtn = e.target.closest(".ag-chat-item-del");
         if (delBtn) {
           e.stopPropagation();
           this.deleteChat(delBtn.dataset.chatId);
+          return;
+        }
+        const nodeItem = e.target.closest("[data-node-cid]");
+        if (nodeItem) {
+          this.selectNodeChat(nodeItem.dataset.nodeCid);
           return;
         }
         const item = e.target.closest(".ag-chat-item");
@@ -885,8 +896,15 @@
 
       els.chatList.addEventListener("keydown", (e) => {
         if (e.key !== "Enter" && e.key !== " ") return;
+        if (e.target.closest(".ag-chat-item-del")) return;
+        const nodeItem = e.target.closest("[data-node-cid]");
+        if (nodeItem) {
+          e.preventDefault();
+          this.selectNodeChat(nodeItem.dataset.nodeCid);
+          return;
+        }
         const item = e.target.closest(".ag-chat-item");
-        if (item && item.dataset.chatId && !e.target.closest(".ag-chat-item-del")) {
+        if (item && item.dataset.chatId) {
           e.preventDefault();
           this.selectChat(item.dataset.chatId);
         }
@@ -2006,6 +2024,7 @@
       this.els.drawerLayer.setAttribute("aria-hidden", "false");
       this.els.menuBtn.classList.add("ag-active");
       this.els.menuBtn.setAttribute("aria-expanded", "true");
+      this._syncNodeConversations();
     }
 
     closeDrawer() {
@@ -2064,36 +2083,170 @@
       });
     }
 
+    _nodeBaseUrl() {
+      const ep = String(this.config?.endpointUrl || "").trim();
+      if (this.config?.adapter !== "http" || !ep) return "";
+      return ep.replace(/\/chat\/?$/, "").replace(/\/+$/, "");
+    }
+
+    async _syncNodeConversations() {
+      const base = this._nodeBaseUrl();
+      if (!base) {
+        this.nodeConversations = [];
+        this.nodeActiveConversationId = null;
+        return;
+      }
+      try {
+        const headers = {};
+        if (this.config.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
+        const res = await this._proxyFetch(`${base}/conversations`, { method: "GET", headers });
+        if (!res?.ok || !res.text) return;
+        const data = JSON.parse(res.text);
+        if (data?.ok && Array.isArray(data.conversations)) {
+          this.nodeConversations = data.conversations;
+          this.nodeActiveConversationId = data.activeConversationId || null;
+          this.nodeConvSourceName = data.nodeName || "Active Node";
+          this._renderChatList();
+        }
+      } catch {}
+    }
+
+    async selectNodeChat(cid) {
+      if (!cid) return;
+      const base = this._nodeBaseUrl();
+      if (!base) return;
+      this._abortActiveStream();
+      if (this.messages.length) {
+        this._saveCurrentChatToHistory();
+      }
+      try {
+        const headers = {};
+        if (this.config.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
+        const res = await this._proxyFetch(`${base}/conversations/${encodeURIComponent(cid)}`, {
+          method: "GET",
+          headers,
+        });
+        if (!res?.ok || !res.text) throw new Error(res?.error || "Failed to load conversation");
+        const data = JSON.parse(res.text);
+        const conv = data?.conversation;
+        if (!conv) return;
+        const resolvedCid = conv.conversationId || conv.id || cid;
+        const loadedMsgs = Array.isArray(conv.messages) ? conv.messages.map((m) => ({ ...m })) : [];
+        let localMatch = this.conversations.find((c) => c.conversationId === resolvedCid || c.id === resolvedCid);
+        if (!localMatch) {
+          localMatch = {
+            id: resolvedCid,
+            conversationId: resolvedCid,
+            title: conv.title || "Resumed conversation",
+            messages: loadedMsgs,
+            updatedAt: conv.updatedAt || Date.now(),
+          };
+          this.conversations.unshift(localMatch);
+        } else {
+          localMatch.title = conv.title || localMatch.title;
+          localMatch.messages = loadedMsgs.length >= (localMatch.messages?.length || 0) ? loadedMsgs : localMatch.messages;
+          localMatch.conversationId = resolvedCid;
+          localMatch.updatedAt = Math.max(localMatch.updatedAt || 0, conv.updatedAt || Date.now());
+        }
+        this.activeChatId = localMatch.id;
+        this.conversationId = resolvedCid;
+        this.messages = localMatch.messages.map((m) => ({ ...m }));
+        await this._persistChatState();
+        this.closeDrawer();
+        this._renderMessages();
+        this._renderChatList();
+      } catch {
+        const localMatch = this.conversations.find((c) => c.conversationId === cid || c.id === cid);
+        if (localMatch) this.selectChat(localMatch.id);
+      }
+    }
+
+    async deleteNodeChat(cid) {
+      if (!cid) return;
+      this.nodeConversations = (this.nodeConversations || []).filter((c) => (c.conversationId || c.id) !== cid);
+      const localMatch = this.conversations.find((c) => c.conversationId === cid || c.id === cid);
+      if (localMatch) await this.deleteChat(localMatch.id);
+      else this._renderChatList();
+      const base = this._nodeBaseUrl();
+      if (!base) return;
+      try {
+        const headers = {};
+        if (this.config.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
+        await this._proxyFetch(`${base}/conversations/${encodeURIComponent(cid)}`, { method: "DELETE", headers });
+      } catch {}
+    }
+
     _renderChatList() {
       const listEl = this.els?.chatList;
       if (!listEl) return;
-      if (!this.conversations.length) {
+      const nodeList = Array.isArray(this.nodeConversations) ? this.nodeConversations : [];
+      const nodeCids = new Set(nodeList.map((c) => c.conversationId || c.id));
+      const localOnly = this.conversations.filter((c) => !c.conversationId || !nodeCids.has(c.conversationId));
+
+      if (!nodeList.length && !localOnly.length) {
         listEl.innerHTML = `<div class="ag-chat-empty">No previous chats yet</div>`;
         return;
       }
-      listEl.innerHTML = this.conversations
-        .map((chat) => {
-          const isActive = chat.id === this.activeChatId;
-          const count = Array.isArray(chat.messages) ? chat.messages.length : 0;
-          const time = formatRelativeTime(chat.updatedAt);
-          const meta = [time, count ? `${count} msg${count === 1 ? "" : "s"}` : ""]
-            .filter(Boolean)
-            .join(" · ");
-          return (
-            `<div class="ag-chat-item${isActive ? " ag-active" : ""}" role="button" tabindex="0" data-chat-id="${escapeHtml(
-              chat.id
-            )}">` +
-            `<div class="ag-chat-item-main">` +
-            `<span class="ag-chat-item-title">${escapeHtml(chat.title || "Conversation")}</span>` +
-            (meta ? `<span class="ag-chat-item-meta">${escapeHtml(meta)}</span>` : "") +
-            `</div>` +
-            `<button type="button" class="ag-chat-item-del" data-chat-id="${escapeHtml(
-              chat.id
-            )}" title="Delete conversation" aria-label="Delete conversation">&times;</button>` +
-            `</div>`
-          );
-        })
-        .join("");
+
+      let html = "";
+      if (nodeList.length) {
+        const label = this.nodeConvSourceName ? `Active on ${this.nodeConvSourceName}` : "Active on Node";
+        html += `<div class="ag-chat-section"><span>${escapeHtml(label)}</span><span>${nodeList.length}</span></div>`;
+        html += nodeList
+          .map((chat) => {
+            const cid = chat.conversationId || chat.id;
+            const isActive = this.conversationId === cid || this.activeChatId === cid;
+            const isLive = Boolean(chat.isLive) || (this.nodeActiveConversationId && this.nodeActiveConversationId === cid);
+            const count = Number(chat.messageCount || 0);
+            const time = formatRelativeTime(chat.updatedAt);
+            const meta = [time, count ? `${count} msg${count === 1 ? "" : "s"}` : ""]
+              .filter(Boolean)
+              .join(" · ");
+            const liveBadge = isLive
+              ? `<span class="ag-live-pill"><span class="ag-live-dot"></span>Live</span>`
+              : "";
+            return (
+              `<div class="ag-chat-item${isActive ? " ag-active" : ""}" role="button" tabindex="0" data-node-cid="${escapeHtml(cid)}">` +
+              `<div class="ag-chat-item-main">` +
+              `<span class="ag-chat-item-title">${escapeHtml(chat.title || "Conversation")}</span>` +
+              `<span class="ag-chat-item-meta">${liveBadge}${escapeHtml(meta)}</span>` +
+              `</div>` +
+              `<button type="button" class="ag-chat-item-del" data-del-node-cid="${escapeHtml(cid)}" title="Delete conversation" aria-label="Delete conversation">&times;</button>` +
+              `</div>`
+            );
+          })
+          .join("");
+      }
+
+      if (localOnly.length) {
+        if (nodeList.length) {
+          html += `<div class="ag-chat-section"><span>Saved in Browser</span><span>${localOnly.length}</span></div>`;
+        }
+        html += localOnly
+          .map((chat) => {
+            const isActive = chat.id === this.activeChatId;
+            const count = Array.isArray(chat.messages) ? chat.messages.length : 0;
+            const time = formatRelativeTime(chat.updatedAt);
+            const meta = [time, count ? `${count} msg${count === 1 ? "" : "s"}` : ""]
+              .filter(Boolean)
+              .join(" · ");
+            return (
+              `<div class="ag-chat-item${isActive ? " ag-active" : ""}" role="button" tabindex="0" data-chat-id="${escapeHtml(
+                chat.id
+              )}">` +
+              `<div class="ag-chat-item-main">` +
+              `<span class="ag-chat-item-title">${escapeHtml(chat.title || "Conversation")}</span>` +
+              (meta ? `<span class="ag-chat-item-meta">${escapeHtml(meta)}</span>` : "") +
+              `</div>` +
+              `<button type="button" class="ag-chat-item-del" data-chat-id="${escapeHtml(
+                chat.id
+              )}" title="Delete conversation" aria-label="Delete conversation">&times;</button>` +
+              `</div>`
+            );
+          })
+          .join("");
+      }
+      listEl.innerHTML = html;
     }
 
     open() {
