@@ -415,6 +415,37 @@
   text-align: center;
 }
 
+.ag-short-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--ag-border);
+  background: var(--ag-bg);
+}
+
+.ag-short-box[hidden] {
+  display: none;
+}
+
+.ag-short-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--ag-accent);
+  user-select: all;
+}
+
+.ag-short-url {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: var(--ag-muted);
+  user-select: all;
+}
+
 /* Conversation canvas */
 .ag-messages {
   flex: 1 1 auto;

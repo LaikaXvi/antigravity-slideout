@@ -486,9 +486,9 @@
         <section class="ag-settings" id="agSettingsPanel" hidden>
           <div class="ag-quick-pair" id="agQuickPairBox">
             <div class="ag-field">
-              <label for="agQuickPairInput">Quick Pair (agpair://, /pair#, webcam, or upload QR)</label>
+              <label for="agQuickPairInput">Quick Pair (6-char code, short link, agpair://, or QR)</label>
               <div class="ag-quick-pair-row">
-                <input id="agQuickPairInput" type="text" placeholder="Paste code, or drop / upload QR PNG" />
+                <input id="agQuickPairInput" type="text" placeholder="6-char code (aB3k7X), is.gd/…, or agpair://" />
                 <button type="button" class="ag-btn ag-btn-primary" id="agQuickPairBtn">Pair</button>
               </div>
               <div class="ag-quick-pair-row">
@@ -503,10 +503,16 @@
             <div class="ag-field">
               <label>Share Active Node (to Android / Sidebar)</label>
               <div class="ag-share-row">
-                <button type="button" class="ag-btn ag-btn-primary" id="agShareCodeBtn">Copy agpair://</button>
+                <button type="button" class="ag-btn ag-btn-primary" id="agShareShortBtn">6-Char Code</button>
+                <button type="button" class="ag-btn" id="agShareCodeBtn">Copy agpair://</button>
                 <button type="button" class="ag-btn" id="agShareUrlBtn">Copy /pair#</button>
                 <button type="button" class="ag-btn" id="agShareQrBtn">Show QR</button>
               </div>
+            </div>
+            <div class="ag-short-box" id="agShareShortBox" hidden>
+              <span class="ag-short-code" id="agShareShortCode" title="Click to copy 6-char code"></span>
+              <span class="ag-short-url" id="agShareShortUrl" title="Click to copy short link"></span>
+              <span class="ag-share-qr-hint">Case-sensitive · click code or link to copy (15 min)</span>
             </div>
             <div class="ag-share-qr-wrap" id="agShareQrWrap" hidden>
               <canvas id="agShareQrCanvas" class="ag-share-qr"></canvas>
@@ -679,6 +685,10 @@
         scanQrBtn: $("#agScanQrBtn"),
         qrVideo: $("#agQrVideo"),
         shareNodeBox: $("#agShareNodeBox"),
+        shareShortBtn: $("#agShareShortBtn"),
+        shareShortBox: $("#agShareShortBox"),
+        shareShortCode: $("#agShareShortCode"),
+        shareShortUrl: $("#agShareShortUrl"),
         shareCodeBtn: $("#agShareCodeBtn"),
         shareUrlBtn: $("#agShareUrlBtn"),
         shareQrBtn: $("#agShareQrBtn"),
@@ -790,6 +800,12 @@
       els.localToolsCheck.addEventListener("change", () => this._updateFieldVisibility());
 
       els.quickPairBtn.addEventListener("click", () => this._applyQuickPair(els.quickPairInput.value));
+      els.quickPairInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          this._applyQuickPair(els.quickPairInput.value);
+        }
+      });
       els.quickPairInput.addEventListener("paste", (e) => {
         const items = e.clipboardData?.items;
         if (items) {
@@ -832,6 +848,9 @@
         });
       }
       els.scanQrBtn.addEventListener("click", () => this._toggleQrScanner());
+      els.shareShortBtn.addEventListener("click", () => this._generateActiveShortCode());
+      els.shareShortCode.addEventListener("click", () => this._copyActiveShortText("code"));
+      els.shareShortUrl.addEventListener("click", () => this._copyActiveShortText("url"));
       els.shareCodeBtn.addEventListener("click", () => this._copyActiveNodeShare("code"));
       els.shareUrlBtn.addEventListener("click", () => this._copyActiveNodeShare("url"));
       els.shareQrBtn.addEventListener("click", () => this._toggleShareQr());
@@ -1039,7 +1058,262 @@
       return {
         code: `agpair://${b64}`,
         url: `${base}/pair#${b64}`,
+        endpoint: url,
+        token,
+        base,
       };
+    }
+
+    async _proxyFetch(url, options = {}) {
+      const method = options.method || "GET";
+      const headers = options.headers || {};
+      const body = options.body;
+      if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+        try {
+          const res = await chrome.runtime.sendMessage({
+            type: "AG_PROXY_FETCH",
+            url,
+            method,
+            headers,
+            body,
+          });
+          if (res && typeof res.status === "number") return res;
+        } catch {}
+      }
+      try {
+        const res = await fetch(url, { method, headers, body });
+        const text = await res.text();
+        return {
+          ok: res.ok,
+          status: res.status,
+          contentType: res.headers.get("content-type") || "",
+          text,
+          error: res.ok ? null : `HTTP ${res.status}: ${text.slice(0, 200)}`,
+        };
+      } catch (err) {
+        return { ok: false, status: 0, text: "", error: err.message || String(err) };
+      }
+    }
+
+    _extractShortSlug(shortUrl) {
+      const s = String(shortUrl || "").trim();
+      const m = s.match(/^https?:\/\/(?:www\.)?(is\.gd|da\.gd)\/([A-Za-z0-9_-]{1,12})\/?$/i);
+      if (!m) return null;
+      const provider = m[1].toLowerCase();
+      const code = m[2];
+      return { provider, code, shortUrl: `${provider}/${code}`, fullUrl: `https://${provider}/${code}` };
+    }
+
+    async _redeemPairTicketUrl(ticketUrl) {
+      const clean = String(ticketUrl || "").trim().replace(/[).,;]+$/, "");
+      const sep = clean.includes("?") ? "&" : "?";
+      const res = await this._proxyFetch(`${clean}${sep}format=json`, {
+        method: "GET",
+        headers: { Accept: "application/json" },
+      });
+      if (res.status === 410) {
+        throw new Error("Pairing code expired or already used");
+      }
+      if (!res.ok) {
+        throw new Error(res.error || `Could not redeem ticket (HTTP ${res.status})`);
+      }
+      const data = JSON.parse(res.text || "{}");
+      const url = data.url || data.endpointUrl;
+      const token = data.token || data.apiKey || "";
+      if (url && /^https?:\/\//i.test(url)) return { url, token };
+      throw new Error("Invalid pairing ticket response");
+    }
+
+    async _expandShortCode(provider, slug) {
+      if (!provider || provider === "is.gd") {
+        const res = await this._proxyFetch(
+          `https://is.gd/forward.php?format=json&shorturl=${encodeURIComponent(slug)}`,
+          { method: "GET", headers: { Accept: "application/json" } }
+        );
+        if (res.ok && res.text) {
+          try {
+            const data = JSON.parse(res.text);
+            if (data.url && /^https?:\/\//i.test(data.url)) return data.url;
+          } catch {}
+        }
+      }
+      if (!provider || provider === "da.gd") {
+        const res = await this._proxyFetch(`https://da.gd/coshorten/${encodeURIComponent(slug)}`, {
+          method: "GET",
+        });
+        const expanded = String(res.text || "").trim();
+        if (res.ok && /^https?:\/\//i.test(expanded)) return expanded;
+      }
+      return null;
+    }
+
+    async _resolveShortPair(raw) {
+      const s = String(raw || "").trim();
+      if (!s) return null;
+
+      // 1. Direct /p/<ticketId> URL
+      const ticketMatch = s.match(/https?:\/\/[^\s"'<>]+\/p\/[A-Za-z0-9_-]{6,32}/i);
+      if (ticketMatch) {
+        return await this._redeemPairTicketUrl(ticketMatch[0]);
+      }
+
+      // 2. Short URL (is.gd/<code> or da.gd/<code>) or bare 4-6 char code
+      let provider = null;
+      let slug = null;
+      const isGdMatch = s.match(/(?:https?:\/\/)?(?:www\.)?is\.gd\/([A-Za-z0-9_-]{1,12})/i);
+      const daGdMatch = s.match(/(?:https?:\/\/)?(?:www\.)?da\.gd\/([A-Za-z0-9_-]{1,12})/i);
+      const bareMatch = s.match(/^([A-Za-z0-9]{4,6})$/);
+      if (isGdMatch) {
+        provider = "is.gd";
+        slug = isGdMatch[1];
+      } else if (daGdMatch) {
+        provider = "da.gd";
+        slug = daGdMatch[1];
+      } else if (bareMatch) {
+        slug = bareMatch[1];
+      } else {
+        return null;
+      }
+
+      const expanded = await this._expandShortCode(provider, slug);
+      if (!expanded) {
+        throw new Error(`Short code "${slug}" not found (check letter case)`);
+      }
+      const offline = this._parsePairPayload(expanded);
+      if (offline) return offline;
+      if (/\/p\/[A-Za-z0-9_-]{6,32}/i.test(expanded)) {
+        return await this._redeemPairTicketUrl(expanded);
+      }
+      throw new Error("Short link does not point to an Antigravity Node");
+    }
+
+    async _copyActiveShortText(kind) {
+      const info = this._activeShortPair;
+      if (!info) return;
+      const text = kind === "url" ? info.fullUrl : info.code;
+      try {
+        await navigator.clipboard.writeText(text);
+        this.els.settingsStatus.textContent =
+          kind === "url" ? `Copied ${info.shortUrl}` : `Copied code ${info.code}`;
+        this.els.settingsStatus.classList.remove("ag-error");
+      } catch {
+        this.els.settingsStatus.textContent = "Select code above to copy";
+        this.els.settingsStatus.classList.add("ag-error");
+      }
+    }
+
+    async _generateActiveShortCode() {
+      const payload = this._buildActivePairPayload();
+      if (!payload) {
+        this.els.settingsStatus.textContent = "Set an active HTTP node endpoint first";
+        this.els.settingsStatus.classList.add("ag-error");
+        return;
+      }
+
+      const cacheKey = `${payload.endpoint}|${payload.token}`;
+      const now = Date.now();
+      const cached = this._shortPairCache?.[cacheKey];
+      const boxVisible = this.els.shareShortBox && !this.els.shareShortBox.hidden;
+      if (cached && now - cached.createdAt < 10 * 60 * 1000 && (!boxVisible || now - cached.createdAt < 15000)) {
+        this._activeShortPair = cached;
+        this.els.shareShortCode.textContent = cached.code;
+        this.els.shareShortUrl.textContent = cached.shortUrl;
+        this.els.shareShortBox.hidden = false;
+        await this._copyActiveShortText("code");
+        return;
+      }
+
+      this.els.shareShortBtn.disabled = true;
+      this.els.settingsStatus.textContent = "Creating 6-char code…";
+      this.els.settingsStatus.classList.remove("ag-error");
+
+      try {
+        // 1. Mint a 15-min single-purpose ticket on the node (keeps permanent token out of shortener)
+        let targetUrl = payload.url;
+        const headers = { "Content-Type": "application/json", Accept: "application/json" };
+        if (payload.token) headers.Authorization = `Bearer ${payload.token}`;
+        const ticketRes = await this._proxyFetch(`${payload.base}/pair-ticket`, {
+          method: "POST",
+          headers,
+          body: "{}",
+        });
+        if (ticketRes.ok && ticketRes.text) {
+          try {
+            const tData = JSON.parse(ticketRes.text);
+            if (tData.ticketUrl && /^https?:\/\//i.test(tData.ticketUrl)) {
+              targetUrl = tData.ticketUrl;
+            }
+          } catch {}
+        }
+
+        // 2. Shorten with is.gd (<=6-char slug), falling back to da.gd (4-5 char slug)
+        let result = null;
+        let lastErr = "";
+
+        const isGdRes = await this._proxyFetch(
+          `https://is.gd/create.php?format=json&url=${encodeURIComponent(targetUrl)}`,
+          { method: "GET", headers: { Accept: "application/json" } }
+        );
+        if (isGdRes.ok && isGdRes.text) {
+          try {
+            const data = JSON.parse(isGdRes.text);
+            const parsed = this._extractShortSlug(data.shorturl);
+            if (parsed && parsed.code.length <= 6) {
+              result = parsed;
+            } else if (data.errormessage) {
+              lastErr = data.errormessage;
+            }
+          } catch {}
+        } else if (isGdRes.error) {
+          lastErr = isGdRes.error;
+        }
+
+        if (!result) {
+          const daGdRes = await this._proxyFetch(
+            `https://da.gd/s?url=${encodeURIComponent(targetUrl)}`,
+            { method: "GET" }
+          );
+          if (daGdRes.ok && daGdRes.text) {
+            const parsed = this._extractShortSlug(daGdRes.text.trim());
+            if (parsed && parsed.code.length <= 6) {
+              result = parsed;
+            }
+          } else if (daGdRes.error && !lastErr) {
+            lastErr = daGdRes.error;
+          }
+        }
+
+        if (!result) {
+          const isLocal = /^https?:\/\/(127\.0\.0\.1|localhost|10\.|192\.168\.)/i.test(targetUrl);
+          throw new Error(
+            isLocal
+              ? "Public HTTPS tunnel required for 6-char short links"
+              : lastErr || "Shortener unavailable — try again or use QR"
+          );
+        }
+
+        const entry = { ...result, endpoint: payload.endpoint, createdAt: Date.now() };
+        this._shortPairCache = this._shortPairCache || {};
+        this._shortPairCache[cacheKey] = entry;
+        this._activeShortPair = entry;
+
+        this.els.shareShortCode.textContent = entry.code;
+        this.els.shareShortUrl.textContent = entry.shortUrl;
+        this.els.shareShortBox.hidden = false;
+
+        try {
+          await navigator.clipboard.writeText(entry.code);
+          this.els.settingsStatus.textContent = `Code ${entry.code} copied (${entry.shortUrl})`;
+        } catch {
+          this.els.settingsStatus.textContent = `Code ready: ${entry.code} (${entry.shortUrl})`;
+        }
+        this.els.settingsStatus.classList.remove("ag-error");
+      } catch (err) {
+        this.els.settingsStatus.textContent = err.message || "Could not create short code";
+        this.els.settingsStatus.classList.add("ag-error");
+      } finally {
+        this.els.shareShortBtn.disabled = false;
+      }
     }
 
     async _copyActiveNodeShare(kind) {
@@ -1210,7 +1484,21 @@
     }
 
     async _applyQuickPair(raw) {
-      const parsed = this._parsePairPayload(raw);
+      let parsed = this._parsePairPayload(raw);
+      if (!parsed) {
+        const trimmed = String(raw || "").trim();
+        if (trimmed) {
+          this.els.settingsStatus.textContent = "Resolving short code…";
+          this.els.settingsStatus.classList.remove("ag-error");
+          try {
+            parsed = await this._resolveShortPair(trimmed);
+          } catch (err) {
+            this.els.settingsStatus.textContent = err.message || "Could not resolve short code";
+            this.els.settingsStatus.classList.add("ag-error");
+            return false;
+          }
+        }
+      }
       if (!parsed) {
         this.els.settingsStatus.textContent = "Invalid pairing code";
         this.els.settingsStatus.classList.add("ag-error");
@@ -1219,6 +1507,8 @@
       this.config.adapter = "http";
       this.config.endpointUrl = parsed.url;
       this.config.apiKey = parsed.token;
+      this._activeShortPair = null;
+      if (this.els?.shareShortBox) this.els.shareShortBox.hidden = true;
       await this.storage.set({ agConfig: this.config });
       this.els.quickPairInput.value = "";
       this._syncSettingsUI();
@@ -1421,13 +1711,21 @@
       this.els.toolServerUrlField.style.display = showLocal ? "flex" : "none";
       this.els.toolServerTokenField.style.display = showLocal ? "flex" : "none";
       if (this.els.shareNodeBox) {
-        const canShare = mode === "http" && Boolean((this.els.endpointInput.value || this.config.endpointUrl || "").trim());
+        const activeEndpoint = (this.els.endpointInput.value || this.config.endpointUrl || "").trim();
+        const canShare = mode === "http" && Boolean(activeEndpoint);
         this.els.shareNodeBox.hidden = !canShare;
-        if (!canShare) this._toggleShareQr(true);
-        else if (this.els.shareQrWrap && !this.els.shareQrWrap.hidden) {
-          const payload = this._buildActivePairPayload();
-          if (payload && global.AntigravityQR?.renderToCanvas) {
-            try { global.AntigravityQR.renderToCanvas(this.els.shareQrCanvas, payload.url, 220, 3); } catch {}
+        if (!canShare) {
+          this._toggleShareQr(true);
+          if (this.els.shareShortBox) this.els.shareShortBox.hidden = true;
+        } else {
+          if (this.els.shareShortBox && this._activeShortPair && this._activeShortPair.endpoint !== activeEndpoint) {
+            this.els.shareShortBox.hidden = true;
+          }
+          if (this.els.shareQrWrap && !this.els.shareQrWrap.hidden) {
+            const payload = this._buildActivePairPayload();
+            if (payload && global.AntigravityQR?.renderToCanvas) {
+              try { global.AntigravityQR.renderToCanvas(this.els.shareQrCanvas, payload.url, 220, 3); } catch {}
+            }
           }
         }
       }

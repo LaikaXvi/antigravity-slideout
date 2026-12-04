@@ -132,7 +132,22 @@ class PersistentAgyBridge:
         self.conversation_id: str | None = self._load_saved_conversation_id()
         self.session_is_fresh: bool = self.conversation_id is None
         self.cached_models: list[dict] | None = None
+        self.pair_tickets: dict[str, dict] = {}
         self.lock = asyncio.Lock()
+
+    def mint_pair_ticket(self, ttl_sec: int = 900, max_uses: int = 5) -> dict:
+        now = time.time()
+        expired = [
+            tid for tid, info in self.pair_tickets.items()
+            if info["expires_at"] < now or info["remaining"] <= 0
+        ]
+        for tid in expired:
+            self.pair_tickets.pop(tid, None)
+        alphabet = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        tid = "".join(secrets.choice(alphabet) for _ in range(10))
+        ticket = {"id": tid, "expires_at": now + ttl_sec, "remaining": max_uses}
+        self.pair_tickets[tid] = ticket
+        return ticket
 
     def _load_saved_conversation_id(self) -> str | None:
         try:
@@ -622,6 +637,97 @@ def build_app(state: PersistentAgyBridge) -> Starlette:
         yield
         await state.close_process(preserve_conversation=True)
 
+    def public_base_url(request: Request) -> str:
+        proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip()
+        host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
+        if host:
+            if not proto:
+                proto = "https" if host.endswith(".trycloudflare.com") else request.url.scheme
+            return f"{proto}://{host}".rstrip("/")
+        return str(request.base_url).rstrip("/")
+
+    async def create_pair_ticket(request: Request):
+        if not check_auth(request):
+            return JSONResponse({"ok": False, "error": "Unauthorized"}, status_code=401)
+        ticket = state.mint_pair_ticket(ttl_sec=900, max_uses=5)
+        base = public_base_url(request)
+        return JSONResponse(
+            {
+                "ok": True,
+                "ticketId": ticket["id"],
+                "ticketUrl": f"{base}/p/{ticket['id']}",
+                "endpoint": f"{base}/chat",
+                "expiresInSec": 900,
+            }
+        )
+
+    async def redeem_pair_ticket(request: Request):
+        tid = (request.path_params.get("ticket_id") or "").strip()
+        ticket = state.pair_tickets.get(tid)
+        now = time.time()
+        wants_json = (
+            "application/json" in request.headers.get("accept", "").lower()
+            or request.query_params.get("format") == "json"
+        )
+        if not ticket or ticket["expires_at"] < now or ticket["remaining"] <= 0:
+            if tid:
+                state.pair_tickets.pop(tid, None)
+            if wants_json:
+                return JSONResponse({"ok": False, "error": "Pairing code expired"}, status_code=410)
+            expired_html = (
+                "<!doctype html><html><body style='background:#0f1115;color:#e6e8ec;"
+                "font-family:system-ui;display:grid;place-items:center;min-height:100vh'>"
+                "<div style='max-width:400px;text-align:center'><h2>Pairing Code Expired</h2>"
+                "<p style='color:#8e96a4'>Generate a fresh 6-character code on your Antigravity Node.</p>"
+                "</div></body></html>"
+            )
+            return HTMLResponse(expired_html, status_code=410)
+
+        ticket["remaining"] -= 1
+        if ticket["remaining"] <= 0:
+            state.pair_tickets.pop(tid, None)
+
+        base = public_base_url(request)
+        endpoint = f"{base}/chat"
+        node_name = "Antigravity Desktop Bridge"
+        if wants_json:
+            return JSONResponse(
+                {
+                    "ok": True,
+                    "url": endpoint,
+                    "token": state.token,
+                    "name": node_name,
+                }
+            )
+
+        raw_payload = json.dumps({"url": endpoint, "token": state.token, "name": node_name}).encode("utf-8")
+        b64 = base64.urlsafe_b64encode(raw_payload).decode("ascii").rstrip("=")
+        pair_code = f"agpair://{b64}"
+        html = f"""<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pair Antigravity Node</title>
+<style>
+  body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f1115;color:#e6e8ec;font-family:system-ui,sans-serif;padding:20px}}
+  .card{{max-width:440px;width:100%;background:#161920;border:1px solid #252a35;border-radius:14px;padding:22px;display:flex;flex-direction:column;gap:12px}}
+  h1{{margin:0;font-size:18px}}p{{margin:0;color:#8e96a4;font-size:13px;line-height:1.5}}
+  .mono{{font-family:monospace;font-size:12px;background:#0a0c10;border:1px solid #252a35;border-radius:8px;padding:10px;word-break:break-all}}
+  button{{padding:10px 14px;border:none;border-radius:9px;background:#8ab4f8;color:#0f1115;font-weight:700;font-size:13.5px;cursor:pointer}}
+</style></head><body><div class="card">
+  <h1>Pair with Antigravity Node</h1>
+  <p>Copy the pairing code below and paste it into <b>Quick Pair</b> in Antigravity Slide-Out Settings or another Android Node client.</p>
+  <div class="mono" id="codeBox"></div>
+  <button id="copyBtn">Copy Pairing Code</button>
+</div><script>
+  const code = {json.dumps(pair_code)};
+  document.getElementById("codeBox").textContent = code;
+  document.getElementById("copyBtn").onclick = () => {{
+    navigator.clipboard.writeText(code).then(() => {{
+      document.getElementById("copyBtn").textContent = "Copied! Paste into Quick Pair";
+    }});
+  }};
+</script></body></html>"""
+        return HTMLResponse(html)
+
     async def pair_page(_request: Request):
         html = """<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -654,6 +760,8 @@ def build_app(state: PersistentAgyBridge) -> Starlette:
         routes=[
             Route("/health", health, methods=["GET"]),
             Route("/pair", pair_page, methods=["GET"]),
+            Route("/pair-ticket", create_pair_ticket, methods=["POST"]),
+            Route("/p/{ticket_id}", redeem_pair_ticket, methods=["GET"]),
             Route("/models", models, methods=["GET"]),
             Route("/reset", reset, methods=["POST"]),
             Route("/reload", reload_agent, methods=["POST"]),

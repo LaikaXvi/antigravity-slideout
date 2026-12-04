@@ -14,6 +14,9 @@
     "https://generativelanguage.googleapis.com/*",
     "https://api.github.com/*",
     "https://github.com/LaikaXvi/antigravity-slideout/*",
+    "https://is.gd/*",
+    "https://da.gd/*",
+    "https://*.trycloudflare.com/*",
     "http://localhost/*",
     "http://127.0.0.1/*"
   ],
