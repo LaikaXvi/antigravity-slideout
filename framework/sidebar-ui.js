@@ -425,6 +425,7 @@
       this.messages = [];
       this.conversationId = null;
       this.conversations = [];
+      this.customTitles = {};
       this.activeChatId = null;
       this.drawerOpen = false;
       const localDefaults = global.__AG_LOCAL_DEFAULTS || {};
@@ -462,6 +463,7 @@
         "agModels",
         "agConversationId",
         "agConversations",
+        "agCustomTitles",
         "agActiveChatId",
       ]);
       if (saved.agConfig) {
@@ -477,6 +479,9 @@
       }
       if (Array.isArray(saved.agConversations)) {
         this.conversations = saved.agConversations;
+      }
+      if (saved.agCustomTitles && typeof saved.agCustomTitles === "object") {
+        this.customTitles = { ...saved.agCustomTitles };
       }
       if (typeof saved.agActiveChatId === "string" && saved.agActiveChatId) {
         this.activeChatId = saved.agActiveChatId;
@@ -555,7 +560,7 @@
                 <circle cx="12" cy="15.5" r="1.4" fill="currentColor" stroke="none"></circle>
               </svg>
             </button>
-            <span class="ag-title" id="agConvTitle">New Conversation</span>
+            <span class="ag-title ag-title-editable" id="agConvTitle" title="Click to rename conversation">New Conversation</span>
           </div>
           <div class="ag-header-actions">
             <button type="button" class="ag-icon-btn" id="agNewBtn" title="New conversation" aria-label="New conversation">
@@ -895,7 +900,25 @@
       els.drawerBackdrop.addEventListener("click", () => this.closeDrawer());
       els.drawerNewBtn.addEventListener("click", () => this.newConversation());
 
+      els.convTitle.addEventListener("click", () => this._startInlineHeaderRename());
+
       els.chatList.addEventListener("click", (e) => {
+        if (e.target.closest(".ag-rename-input")) {
+          e.stopPropagation();
+          return;
+        }
+        const renameNode = e.target.closest("[data-rename-node-cid]");
+        if (renameNode) {
+          e.stopPropagation();
+          this._startInlineListRename(renameNode.closest(".ag-chat-item"), renameNode.dataset.renameNodeCid, true);
+          return;
+        }
+        const renameLocal = e.target.closest("[data-rename-chat-id]");
+        if (renameLocal) {
+          e.stopPropagation();
+          this._startInlineListRename(renameLocal.closest(".ag-chat-item"), renameLocal.dataset.renameChatId, false);
+          return;
+        }
         const delNode = e.target.closest("[data-del-node-cid]");
         if (delNode) {
           e.stopPropagation();
@@ -920,8 +943,9 @@
       });
 
       els.chatList.addEventListener("keydown", (e) => {
+        if (e.target.closest(".ag-rename-input")) return;
         if (e.key !== "Enter" && e.key !== " ") return;
-        if (e.target.closest(".ag-chat-item-del")) return;
+        if (e.target.closest(".ag-chat-item-del") || e.target.closest(".ag-chat-item-rename")) return;
         const nodeItem = e.target.closest("[data-node-cid]");
         if (nodeItem) {
           e.preventDefault();
@@ -2282,13 +2306,17 @@
               : (isLive
                   ? `<span class="ag-live-pill"><span class="ag-live-dot"></span>Live</span>`
                   : "");
+            const displayTitle = this._getDisplayTitle(cid, chat.title || "Conversation");
             return (
               `<div class="ag-chat-item${isActive ? " ag-active" : ""}" role="button" tabindex="0" data-node-cid="${escapeHtml(cid)}">` +
               `<div class="ag-chat-item-main">` +
-              `<span class="ag-chat-item-title">${escapeHtml(chat.title || "Conversation")}</span>` +
+              `<span class="ag-chat-item-title">${escapeHtml(displayTitle)}</span>` +
               `<span class="ag-chat-item-meta">${liveBadge}${escapeHtml(meta)}</span>` +
               `</div>` +
+              `<div class="ag-chat-item-actions">` +
+              `<button type="button" class="ag-chat-item-rename" data-rename-node-cid="${escapeHtml(cid)}" title="Rename conversation" aria-label="Rename conversation">&#9998;</button>` +
               `<button type="button" class="ag-chat-item-del" data-del-node-cid="${escapeHtml(cid)}" title="Delete conversation" aria-label="Delete conversation">&times;</button>` +
+              `</div>` +
               `</div>`
             );
           })
@@ -2307,17 +2335,21 @@
             const meta = [time, count ? `${count} msg${count === 1 ? "" : "s"}` : ""]
               .filter(Boolean)
               .join(" · ");
+            const displayTitle = this._getDisplayTitle(chat.id, chat.title || "Conversation");
             return (
               `<div class="ag-chat-item${isActive ? " ag-active" : ""}" role="button" tabindex="0" data-chat-id="${escapeHtml(
                 chat.id
               )}">` +
               `<div class="ag-chat-item-main">` +
-              `<span class="ag-chat-item-title">${escapeHtml(chat.title || "Conversation")}</span>` +
+              `<span class="ag-chat-item-title">${escapeHtml(displayTitle)}</span>` +
               (meta ? `<span class="ag-chat-item-meta">${escapeHtml(meta)}</span>` : "") +
               `</div>` +
+              `<div class="ag-chat-item-actions">` +
+              `<button type="button" class="ag-chat-item-rename" data-rename-chat-id="${escapeHtml(chat.id)}" title="Rename conversation" aria-label="Rename conversation">&#9998;</button>` +
               `<button type="button" class="ag-chat-item-del" data-chat-id="${escapeHtml(
                 chat.id
               )}" title="Delete conversation" aria-label="Delete conversation">&times;</button>` +
+              `</div>` +
               `</div>`
             );
           })
@@ -2347,8 +2379,11 @@
       this._scrollToBottom();
       if (!this.abortController) {
         this.storage
-          .get(["agMessages", "agConversationId", "agConversations", "agActiveChatId"])
+          .get(["agMessages", "agConversationId", "agConversations", "agCustomTitles", "agActiveChatId"])
           .then((saved) => {
+            if (saved.agCustomTitles && typeof saved.agCustomTitles === "object") {
+              this.customTitles = { ...saved.agCustomTitles };
+            }
             if (this.abortController) return;
             if (Array.isArray(saved.agConversations)) {
               this.conversations = saved.agConversations;
@@ -2623,7 +2658,123 @@
         .join("");
     }
 
+    _getDisplayTitle(key, fallback = "Conversation") {
+      if (key && this.customTitles && this.customTitles[key]) {
+        return this.customTitles[key];
+      }
+      return fallback;
+    }
+
+    async renameConversation(key, newTitle, isNode = false) {
+      if (!key) return;
+      const cleaned = String(newTitle || "").replace(/\s+/g, " ").trim().slice(0, 80);
+      if (!cleaned) {
+        delete this.customTitles[key];
+      } else {
+        this.customTitles[key] = cleaned;
+      }
+      if (!isNode) {
+        const local = this.conversations.find((c) => c.id === key);
+        if (local && cleaned) local.title = cleaned;
+      } else {
+        const localMatch = this.conversations.find((c) => c.conversationId === key || c.id === key);
+        if (localMatch && cleaned) localMatch.title = cleaned;
+      }
+      await this.storage.set({
+        agCustomTitles: this.customTitles,
+        agConversations: this.conversations,
+      });
+      this._updateHeaderTitle();
+      this._renderChatList();
+    }
+
+    _startInlineHeaderRename() {
+      const key = this.conversationId || this.activeChatId;
+      if (!key) return;
+      const titleEl = this.els.convTitle;
+      if (!titleEl || titleEl.querySelector("input")) return;
+      const current = titleEl.textContent || "";
+      const input = document.createElement("input");
+      input.type = "text";
+      input.className = "ag-rename-input ag-title-rename-input";
+      input.value = current === "New Conversation" ? "" : current;
+      input.placeholder = "Conversation name…";
+      titleEl.textContent = "";
+      titleEl.appendChild(input);
+      input.focus();
+      input.select();
+
+      let done = false;
+      const finish = (save) => {
+        if (done) return;
+        done = true;
+        if (save) {
+          this.renameConversation(key, input.value, Boolean(this.conversationId)).catch(() => {});
+        } else {
+          this._updateHeaderTitle();
+        }
+      };
+      input.addEventListener("keydown", (e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") {
+          e.preventDefault();
+          finish(true);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          finish(false);
+        }
+      });
+      input.addEventListener("blur", () => finish(true));
+    }
+
+    _startInlineListRename(itemEl, key, isNode) {
+      if (!itemEl || !key) return;
+      const titleEl = itemEl.querySelector(".ag-chat-item-title");
+      if (!titleEl || titleEl.querySelector("input")) return;
+      const current = titleEl.textContent || "";
+      const input = document.createElement("input");
+      input.type = "text";
+      input.className = "ag-rename-input";
+      input.value = current;
+      input.placeholder = "Conversation name…";
+      titleEl.textContent = "";
+      titleEl.appendChild(input);
+      input.focus();
+      input.select();
+
+      let done = false;
+      const finish = (save) => {
+        if (done) return;
+        done = true;
+        if (save) {
+          this.renameConversation(key, input.value, isNode).catch(() => {});
+        } else {
+          this._renderChatList();
+        }
+      };
+      input.addEventListener("click", (e) => e.stopPropagation());
+      input.addEventListener("keydown", (e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") {
+          e.preventDefault();
+          finish(true);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          finish(false);
+        }
+      });
+      input.addEventListener("blur", () => finish(true));
+    }
+
     _updateHeaderTitle() {
+      const custom =
+        (this.conversationId && this.customTitles?.[this.conversationId]) ||
+        (this.activeChatId && this.customTitles?.[this.activeChatId]) ||
+        "";
+      if (custom) {
+        this.els.convTitle.textContent = custom.length > 36 ? `${custom.slice(0, 36)}…` : custom;
+        return;
+      }
       const firstUser = this.messages.find((m) => m.role === "user");
       const raw = firstUser?.content || firstUser?.attachments?.[0]?.name || "";
       if (raw) {

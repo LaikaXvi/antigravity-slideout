@@ -1645,3 +1645,63 @@
   background: #81c995;
 }
 
+
+
+/* ── Inline Conversation Renaming ───────────────────────────────────── */
+.ag-title-editable {
+  cursor: pointer;
+  border-radius: 6px;
+  padding: 2px 5px;
+  margin-left: -5px;
+  transition: background 0.14s ease;
+}
+
+.ag-title-editable:hover {
+  background: var(--ag-surface-2);
+}
+
+.ag-chat-item-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
+.ag-chat-item-rename {
+  background: transparent;
+  border: none;
+  color: var(--ag-muted);
+  cursor: pointer;
+  padding: 2px 5px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1;
+  opacity: 0;
+  transition: opacity 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+
+.ag-chat-item:hover .ag-chat-item-rename,
+.ag-chat-item:focus-within .ag-chat-item-rename {
+  opacity: 1;
+}
+
+.ag-chat-item-rename:hover {
+  color: var(--ag-text);
+  background: var(--ag-surface-2);
+}
+
+.ag-rename-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--ag-accent);
+  background: var(--ag-surface);
+  color: var(--ag-text);
+  font: inherit;
+  outline: none;
+}
+
+.ag-title-rename-input {
+  max-width: 220px;
+}
