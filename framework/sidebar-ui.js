@@ -2111,10 +2111,80 @@
       } catch {}
     }
 
+    _stopLiveFollow() {
+      if (this._liveFollowTimer) {
+        clearInterval(this._liveFollowTimer);
+        this._liveFollowTimer = null;
+      }
+      this._liveFollowCid = null;
+    }
+
+    async _applyServerConversation(conv, cidFallback) {
+      const resolvedCid = conv.conversationId || conv.id || cidFallback;
+      const loadedMsgs = Array.isArray(conv.messages) ? conv.messages.map((m) => ({ ...m })) : [];
+      let localMatch = this.conversations.find((c) => c.conversationId === resolvedCid || c.id === resolvedCid);
+      if (!localMatch) {
+        localMatch = {
+          id: resolvedCid,
+          conversationId: resolvedCid,
+          title: conv.title || "Resumed conversation",
+          messages: loadedMsgs,
+          updatedAt: conv.updatedAt || Date.now(),
+        };
+        this.conversations.unshift(localMatch);
+      } else {
+        localMatch.title = conv.title || localMatch.title;
+        if (loadedMsgs.length) localMatch.messages = loadedMsgs;
+        localMatch.conversationId = resolvedCid;
+        localMatch.updatedAt = Math.max(localMatch.updatedAt || 0, conv.updatedAt || Date.now());
+      }
+      this.activeChatId = localMatch.id;
+      this.conversationId = resolvedCid;
+      this.messages = localMatch.messages.map((m) => ({ ...m }));
+      await this._persistChatState();
+      this._renderMessages();
+      this._renderChatList();
+      return resolvedCid;
+    }
+
+    _startLiveFollow(cid) {
+      this._stopLiveFollow();
+      this._liveFollowCid = cid;
+      this._liveFollowTimer = setInterval(async () => {
+        if (this.abortController || !this._liveFollowCid || (this.conversationId !== this._liveFollowCid && this.activeChatId !== this._liveFollowCid)) {
+          this._stopLiveFollow();
+          return;
+        }
+        const base = this._nodeBaseUrl();
+        if (!base) {
+          this._stopLiveFollow();
+          return;
+        }
+        try {
+          const headers = {};
+          if (this.config.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
+          const res = await this._proxyFetch(`${base}/conversations/${encodeURIComponent(this._liveFollowCid)}`, {
+            method: "GET",
+            headers,
+          });
+          if (!res?.ok || !res.text) return;
+          const data = JSON.parse(res.text);
+          const conv = data?.conversation;
+          if (!conv) return;
+          await this._applyServerConversation(conv, this._liveFollowCid);
+          if (!conv.inProgress) {
+            this._stopLiveFollow();
+            this._syncNodeConversations();
+          }
+        } catch {}
+      }, 1200);
+    }
+
     async selectNodeChat(cid) {
       if (!cid) return;
       const base = this._nodeBaseUrl();
       if (!base) return;
+      this._stopLiveFollow();
       this._abortActiveStream();
       if (this.messages.length) {
         this._saveCurrentChatToHistory();
@@ -2130,31 +2200,11 @@
         const data = JSON.parse(res.text);
         const conv = data?.conversation;
         if (!conv) return;
-        const resolvedCid = conv.conversationId || conv.id || cid;
-        const loadedMsgs = Array.isArray(conv.messages) ? conv.messages.map((m) => ({ ...m })) : [];
-        let localMatch = this.conversations.find((c) => c.conversationId === resolvedCid || c.id === resolvedCid);
-        if (!localMatch) {
-          localMatch = {
-            id: resolvedCid,
-            conversationId: resolvedCid,
-            title: conv.title || "Resumed conversation",
-            messages: loadedMsgs,
-            updatedAt: conv.updatedAt || Date.now(),
-          };
-          this.conversations.unshift(localMatch);
-        } else {
-          localMatch.title = conv.title || localMatch.title;
-          localMatch.messages = loadedMsgs.length >= (localMatch.messages?.length || 0) ? loadedMsgs : localMatch.messages;
-          localMatch.conversationId = resolvedCid;
-          localMatch.updatedAt = Math.max(localMatch.updatedAt || 0, conv.updatedAt || Date.now());
-        }
-        this.activeChatId = localMatch.id;
-        this.conversationId = resolvedCid;
-        this.messages = localMatch.messages.map((m) => ({ ...m }));
-        await this._persistChatState();
+        const resolvedCid = await this._applyServerConversation(conv, cid);
         this.closeDrawer();
-        this._renderMessages();
-        this._renderChatList();
+        if (conv.inProgress) {
+          this._startLiveFollow(resolvedCid);
+        }
       } catch {
         const localMatch = this.conversations.find((c) => c.conversationId === cid || c.id === cid);
         if (localMatch) this.selectChat(localMatch.id);
@@ -2202,9 +2252,11 @@
             const meta = [time, count ? `${count} msg${count === 1 ? "" : "s"}` : ""]
               .filter(Boolean)
               .join(" · ");
-            const liveBadge = isLive
-              ? `<span class="ag-live-pill"><span class="ag-live-dot"></span>Live</span>`
-              : "";
+            const liveBadge = chat.inProgress
+              ? `<span class="ag-live-pill"><span class="ag-live-dot"></span>Working…</span>`
+              : (isLive
+                  ? `<span class="ag-live-pill"><span class="ag-live-dot"></span>Live</span>`
+                  : "");
             return (
               `<div class="ag-chat-item${isActive ? " ag-active" : ""}" role="button" tabindex="0" data-node-cid="${escapeHtml(cid)}">` +
               `<div class="ag-chat-item-main">` +
