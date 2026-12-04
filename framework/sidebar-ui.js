@@ -22,6 +22,34 @@
       .replace(/"/g, "&quot;");
   }
 
+  function makeChatId() {
+    return `chat_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  }
+
+  function deriveChatTitle(messages) {
+    const firstUser = (messages || []).find((m) => m.role === "user" && m.content);
+    if (!firstUser) return "New Conversation";
+    const clean = firstUser.content.replace(/\s+/g, " ").trim();
+    return clean.length > 48 ? `${clean.slice(0, 48)}…` : clean || "New Conversation";
+  }
+
+  function formatRelativeTime(ts) {
+    if (!ts) return "";
+    const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+    if (diffSec < 60) return "Just now";
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `${diffMin}m ago`;
+    const diffHr = Math.floor(diffMin / 60);
+    if (diffHr < 24) return `${diffHr}h ago`;
+    const diffDay = Math.floor(diffHr / 24);
+    if (diffDay < 7) return `${diffDay}d ago`;
+    try {
+      return new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    } catch {
+      return "";
+    }
+  }
+
   function highlightCode(rawCode, lang) {
     const escaped = escapeHtml(rawCode);
     const l = String(lang || "").toLowerCase();
@@ -258,6 +286,9 @@
       this.cssUrl = options.cssUrl || "";
       this.messages = [];
       this.conversationId = null;
+      this.conversations = [];
+      this.activeChatId = null;
+      this.drawerOpen = false;
       const localDefaults = global.__AG_LOCAL_DEFAULTS || {};
       this.availableModels = [...MODEL_PRESETS];
       this.config = {
@@ -285,7 +316,14 @@
     async mount(parent = document.documentElement) {
       if (this.hostEl) return;
 
-      const saved = await this.storage.get(["agConfig", "agMessages", "agModels", "agConversationId"]);
+      const saved = await this.storage.get([
+        "agConfig",
+        "agMessages",
+        "agModels",
+        "agConversationId",
+        "agConversations",
+        "agActiveChatId",
+      ]);
       if (saved.agConfig) {
         const merged = { ...this.config, ...saved.agConfig };
         if (!merged.apiKey && this.config.apiKey) merged.apiKey = this.config.apiKey;
@@ -297,11 +335,28 @@
       if (Array.isArray(saved.agModels) && saved.agModels.length) {
         this.availableModels = saved.agModels;
       }
+      if (Array.isArray(saved.agConversations)) {
+        this.conversations = saved.agConversations;
+      }
+      if (typeof saved.agActiveChatId === "string" && saved.agActiveChatId) {
+        this.activeChatId = saved.agActiveChatId;
+      }
       if (Array.isArray(saved.agMessages)) {
         this.messages = saved.agMessages;
       }
       if (typeof saved.agConversationId === "string" && saved.agConversationId) {
         this.conversationId = saved.agConversationId;
+      }
+      // Migrate legacy single-chat storage into the conversations list
+      if (!this.conversations.length && this.messages.length) {
+        this._saveCurrentChatToHistory();
+        await this._persistChatState();
+      } else if (this.activeChatId && !this.messages.length) {
+        const active = this.conversations.find((c) => c.id === this.activeChatId);
+        if (active && Array.isArray(active.messages) && active.messages.length) {
+          this.messages = active.messages.map((m) => ({ ...m }));
+          this.conversationId = active.conversationId || null;
+        }
       }
 
       this.hostEl = document.createElement("div");
@@ -333,6 +388,7 @@
 
       parent.appendChild(this.hostEl);
       this._renderMessages();
+      this._renderChatList();
 
       if (
         (this.config.adapter === "gemini" && this.config.apiKey) ||
@@ -352,12 +408,12 @@
         <div class="ag-resize-handle" title="Drag to resize"></div>
         <header class="ag-header">
           <div class="ag-brand">
-            <span class="ag-logo" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <button type="button" class="ag-logo-btn" id="agMenuBtn" title="Conversations" aria-label="Toggle conversations menu" aria-expanded="false">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <polyline points="5 17 12 5 19 17"></polyline>
                 <circle cx="12" cy="15.5" r="1.4" fill="currentColor" stroke="none"></circle>
               </svg>
-            </span>
+            </button>
             <span class="ag-title" id="agConvTitle">New Conversation</span>
           </div>
           <div class="ag-header-actions">
@@ -381,6 +437,21 @@
             </button>
           </div>
         </header>
+
+        <div class="ag-drawer-backdrop" id="agDrawerBackdrop"></div>
+        <nav class="ag-drawer" id="agDrawer" aria-label="Conversations">
+          <div class="ag-drawer-top">
+            <button type="button" class="ag-drawer-new-btn" id="agDrawerNewBtn">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="12" y1="5" x2="12" y2="19"></line>
+                <line x1="5" y1="12" x2="19" y2="12"></line>
+              </svg>
+              <span>New chat</span>
+            </button>
+          </div>
+          <div class="ag-drawer-section-label">Conversations</div>
+          <div class="ag-chat-list" id="agChatList"></div>
+        </nav>
 
         <section class="ag-settings" id="agSettingsPanel" hidden>
           <div class="ag-quick-pair">
@@ -516,6 +587,11 @@
       const $ = (sel) => this.rootEl.querySelector(sel);
       this.els = {
         resizeHandle: $(".ag-resize-handle"),
+        menuBtn: $("#agMenuBtn"),
+        drawerBackdrop: $("#agDrawerBackdrop"),
+        drawer: $("#agDrawer"),
+        drawerNewBtn: $("#agDrawerNewBtn"),
+        chatList: $("#agChatList"),
         convTitle: $("#agConvTitle"),
         newBtn: $("#agNewBtn"),
         settingsBtn: $("#agSettingsBtn"),
@@ -579,7 +655,38 @@
       }
 
       els.closeBtn.addEventListener("click", () => this.close());
-      els.newBtn.addEventListener("click", () => this.clearChat());
+      els.newBtn.addEventListener("click", () => this.newConversation());
+      els.menuBtn.addEventListener("click", () => this.toggleDrawer());
+      els.drawerBackdrop.addEventListener("click", () => this.closeDrawer());
+      els.drawerNewBtn.addEventListener("click", () => this.newConversation());
+
+      els.chatList.addEventListener("click", (e) => {
+        const delBtn = e.target.closest(".ag-chat-item-del");
+        if (delBtn) {
+          e.stopPropagation();
+          this.deleteChat(delBtn.dataset.chatId);
+          return;
+        }
+        const item = e.target.closest(".ag-chat-item");
+        if (item && item.dataset.chatId) {
+          this.selectChat(item.dataset.chatId);
+        }
+      });
+
+      els.chatList.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        const item = e.target.closest(".ag-chat-item");
+        if (item && item.dataset.chatId && !e.target.closest(".ag-chat-item-del")) {
+          e.preventDefault();
+          this.selectChat(item.dataset.chatId);
+        }
+      });
+
+      this.rootEl.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && this.drawerOpen) {
+          this.closeDrawer();
+        }
+      });
 
       const toggleSettings = () => {
         const opening = els.settingsPanel.hidden;
@@ -973,6 +1080,89 @@
       }
     }
 
+    openDrawer() {
+      if (!this.els?.drawer) return;
+      this.drawerOpen = true;
+      this._renderChatList();
+      this.els.drawer.classList.add("ag-drawer-open");
+      this.els.drawerBackdrop.classList.add("ag-drawer-open");
+      this.els.menuBtn.classList.add("ag-active");
+      this.els.menuBtn.setAttribute("aria-expanded", "true");
+    }
+
+    closeDrawer() {
+      if (!this.els?.drawer) return;
+      this.drawerOpen = false;
+      this.els.drawer.classList.remove("ag-drawer-open");
+      this.els.drawerBackdrop.classList.remove("ag-drawer-open");
+      this.els.menuBtn.classList.remove("ag-active");
+      this.els.menuBtn.setAttribute("aria-expanded", "false");
+    }
+
+    toggleDrawer() {
+      if (this.drawerOpen) this.closeDrawer();
+      else this.openDrawer();
+    }
+
+    _saveCurrentChatToHistory() {
+      if (!this.messages.length) return;
+      if (!this.activeChatId) {
+        this.activeChatId = makeChatId();
+      }
+      const snapshot = {
+        id: this.activeChatId,
+        title: deriveChatTitle(this.messages),
+        messages: this.messages.slice(-50),
+        conversationId: this.conversationId || null,
+        updatedAt: Date.now(),
+      };
+      this.conversations = [
+        snapshot,
+        ...this.conversations.filter((c) => c.id !== this.activeChatId),
+      ].slice(0, 50);
+    }
+
+    async _persistChatState() {
+      await this.storage.set({
+        agConversations: this.conversations,
+        agActiveChatId: this.activeChatId,
+        agMessages: this.messages.slice(-50),
+        agConversationId: this.conversationId,
+      });
+    }
+
+    _renderChatList() {
+      const listEl = this.els?.chatList;
+      if (!listEl) return;
+      if (!this.conversations.length) {
+        listEl.innerHTML = `<div class="ag-chat-empty">No previous chats yet</div>`;
+        return;
+      }
+      listEl.innerHTML = this.conversations
+        .map((chat) => {
+          const isActive = chat.id === this.activeChatId;
+          const count = Array.isArray(chat.messages) ? chat.messages.length : 0;
+          const time = formatRelativeTime(chat.updatedAt);
+          const meta = [time, count ? `${count} msg${count === 1 ? "" : "s"}` : ""]
+            .filter(Boolean)
+            .join(" · ");
+          return (
+            `<div class="ag-chat-item${isActive ? " ag-active" : ""}" role="button" tabindex="0" data-chat-id="${escapeHtml(
+              chat.id
+            )}">` +
+            `<div class="ag-chat-item-main">` +
+            `<span class="ag-chat-item-title">${escapeHtml(chat.title || "Conversation")}</span>` +
+            (meta ? `<span class="ag-chat-item-meta">${escapeHtml(meta)}</span>` : "") +
+            `</div>` +
+            `<button type="button" class="ag-chat-item-del" data-chat-id="${escapeHtml(
+              chat.id
+            )}" title="Delete conversation" aria-label="Delete conversation">&times;</button>` +
+            `</div>`
+          );
+        })
+        .join("");
+    }
+
     open() {
       if (!this.rootEl) return;
       this.isOpen = true;
@@ -980,12 +1170,19 @@
       this._scrollToBottom();
       if (!this.abortController) {
         this.storage
-          .get(["agMessages", "agConversationId"])
+          .get(["agMessages", "agConversationId", "agConversations", "agActiveChatId"])
           .then((saved) => {
             if (this.abortController) return;
+            if (Array.isArray(saved.agConversations)) {
+              this.conversations = saved.agConversations;
+            }
+            if (typeof saved.agActiveChatId === "string" || saved.agActiveChatId === null) {
+              this.activeChatId = saved.agActiveChatId || null;
+            }
             if (typeof saved.agConversationId === "string" || saved.agConversationId === null) {
               this.conversationId = saved.agConversationId || null;
             }
+            this._renderChatList();
             if (Array.isArray(saved.agMessages)) {
               const prevJson = JSON.stringify(this.messages);
               const nextJson = JSON.stringify(saved.agMessages);
@@ -1007,6 +1204,7 @@
 
     close() {
       if (!this.rootEl) return;
+      this.closeDrawer();
       this.isOpen = false;
       this.rootEl.classList.remove("ag-open");
     }
@@ -1016,16 +1214,88 @@
       else this.open();
     }
 
-    async clearChat() {
+    async newConversation() {
       this._resolveConfirm(false);
       if (this.abortController) this.abortController.abort();
+      if (this.messages.length) {
+        this._saveCurrentChatToHistory();
+      }
+      this.activeChatId = null;
       this.messages = [];
       this.conversationId = null;
-      await this.storage.set({ agMessages: [], agConversationId: null });
+      await this._persistChatState();
       if (this.config.adapter === "http" && this.adapters?.resetBridgeSession && this.config.endpointUrl) {
         this.adapters.resetBridgeSession(this.config.endpointUrl, this.config.apiKey).catch(() => {});
       }
+      this.closeDrawer();
       this._renderMessages();
+      this._renderChatList();
+      this.els.input.focus();
+    }
+
+    async clearChat() {
+      return this.newConversation();
+    }
+
+    async selectChat(chatId) {
+      if (!chatId) return;
+      if (chatId === this.activeChatId) {
+        this.closeDrawer();
+        return;
+      }
+      const target = this.conversations.find((c) => c.id === chatId);
+      if (!target) return;
+
+      this._resolveConfirm(false);
+      if (this.abortController) this.abortController.abort();
+      if (this.messages.length) {
+        this._saveCurrentChatToHistory();
+      }
+
+      this.activeChatId = target.id;
+      this.messages = Array.isArray(target.messages) ? target.messages.map((m) => ({ ...m })) : [];
+      this.conversationId = target.conversationId || null;
+      await this._persistChatState();
+      this.closeDrawer();
+      this._renderMessages();
+      this._renderChatList();
+
+      // If connected to a bridge that doesn't natively resume by conversationId (e.g. Android Node),
+      // reset the backend session so the next turn restores this chat's history cleanly without cross-talk.
+      if (this.config.adapter === "http" && this.adapters?.resetBridgeSession && this.config.endpointUrl) {
+        const healthUrl = this.config.endpointUrl.replace(/\/chat\/?$/, "/health");
+        if (healthUrl !== this.config.endpointUrl) {
+          fetch(healthUrl, {
+            method: "GET",
+            headers: this.config.apiKey ? { Authorization: `Bearer ${this.config.apiKey}` } : {},
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((h) => {
+              if (h && !h.supportsHistoryResume && h.conversationId !== this.conversationId) {
+                this.adapters.resetBridgeSession(this.config.endpointUrl, this.config.apiKey).catch(() => {});
+              }
+            })
+            .catch(() => {});
+        }
+      }
+    }
+
+    async deleteChat(chatId) {
+      if (!chatId) return;
+      this.conversations = this.conversations.filter((c) => c.id !== chatId);
+      if (this.activeChatId === chatId) {
+        this._resolveConfirm(false);
+        if (this.abortController) this.abortController.abort();
+        this.activeChatId = null;
+        this.messages = [];
+        this.conversationId = null;
+        if (this.config.adapter === "http" && this.adapters?.resetBridgeSession && this.config.endpointUrl) {
+          this.adapters.resetBridgeSession(this.config.endpointUrl, this.config.apiKey).catch(() => {});
+        }
+        this._renderMessages();
+      }
+      await this._persistChatState();
+      this._renderChatList();
     }
 
     _collectPageContext() {
@@ -1211,10 +1481,9 @@
         this.abortController = null;
         this._setStreaming(false);
         this._renderMessages();
-        await this.storage.set({
-          agMessages: this.messages.slice(-50),
-          agConversationId: this.conversationId,
-        });
+        this._saveCurrentChatToHistory();
+        this._renderChatList();
+        await this._persistChatState();
       }
     }
   }
