@@ -34,13 +34,10 @@ jobs:
           node -e '
             const fs = require("fs");
             const m = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
-            const parts = m.version.split(".");
-            const major = parts[0] || "1";
-            const minor = parts[1] || "3";
             const isTag = (process.env.GITHUB_REF || "").startsWith("refs/tags/v");
             const version = isTag
               ? process.env.GITHUB_REF_NAME.replace(/^v/, "")
-              : `${major}.${minor}.${process.env.GITHUB_RUN_NUMBER}`;
+              : String(m.version || "1.0.0").trim();
             m.version = version;
             fs.writeFileSync("manifest.json", JSON.stringify(m, null, 2) + "\n");
             fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\n`);
