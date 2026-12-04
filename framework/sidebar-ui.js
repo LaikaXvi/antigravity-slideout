@@ -467,6 +467,20 @@
             </div>
             <video id="agQrVideo" class="ag-qr-video" autoplay playsinline muted hidden></video>
           </div>
+          <div class="ag-share-node" id="agShareNodeBox" hidden>
+            <div class="ag-field">
+              <label>Share Active Node (to Android / Sidebar)</label>
+              <div class="ag-share-row">
+                <button type="button" class="ag-btn ag-btn-primary" id="agShareCodeBtn">Copy agpair://</button>
+                <button type="button" class="ag-btn" id="agShareUrlBtn">Copy /pair#</button>
+                <button type="button" class="ag-btn" id="agShareQrBtn">Show QR</button>
+              </div>
+            </div>
+            <div class="ag-share-qr-wrap" id="agShareQrWrap" hidden>
+              <canvas id="agShareQrCanvas" class="ag-share-qr"></canvas>
+              <span class="ag-share-qr-hint">Scan with another Android Node or Slide-Out sidebar</span>
+            </div>
+          </div>
           <div class="ag-field">
             <label for="agAdapterSelect">Backend</label>
             <select id="agAdapterSelect">
@@ -604,6 +618,12 @@
         quickPairBtn: $("#agQuickPairBtn"),
         scanQrBtn: $("#agScanQrBtn"),
         qrVideo: $("#agQrVideo"),
+        shareNodeBox: $("#agShareNodeBox"),
+        shareCodeBtn: $("#agShareCodeBtn"),
+        shareUrlBtn: $("#agShareUrlBtn"),
+        shareQrBtn: $("#agShareQrBtn"),
+        shareQrWrap: $("#agShareQrWrap"),
+        shareQrCanvas: $("#agShareQrCanvas"),
         adapterSelect: $("#agAdapterSelect"),
         endpointField: $("#agEndpointField"),
         endpointInput: $("#agEndpointInput"),
@@ -711,6 +731,9 @@
         }, 20);
       });
       els.scanQrBtn.addEventListener("click", () => this._toggleQrScanner());
+      els.shareCodeBtn.addEventListener("click", () => this._copyActiveNodeShare("code"));
+      els.shareUrlBtn.addEventListener("click", () => this._copyActiveNodeShare("url"));
+      els.shareQrBtn.addEventListener("click", () => this._toggleShareQr());
 
       els.saveSettingsBtn.addEventListener("click", async () => {
         this.config.adapter = els.adapterSelect.value;
@@ -828,31 +851,100 @@
     _parsePairPayload(raw) {
       const s = String(raw || "").trim();
       if (!s) return null;
-      let b64 = null;
-      if (s.startsWith("agpair://")) b64 = s.slice(9).trim();
-      else if (s.includes("/pair#")) b64 = s.split("/pair#")[1].trim();
+      const agMatch = s.match(/agpair:\/\/([A-Za-z0-9_\-+/=]+)/);
+      const urlMatchFrag = s.match(/\/pair#([A-Za-z0-9_\-+/=]+)/);
+      const b64 = (agMatch && agMatch[1]) || (urlMatchFrag && urlMatchFrag[1]) || null;
       if (b64) {
         try {
           const norm = b64.replace(/-/g, "+").replace(/_/g, "/");
           const pad = norm + "=".repeat((4 - (norm.length % 4)) % 4);
           const obj = JSON.parse(atob(pad));
           const url = obj.url || obj.endpointUrl;
-          const token = obj.token || obj.apiKey;
-          if (url && token) return { url, token };
+          const token = obj.token || obj.apiKey || "";
+          if (url && /^https?:\/\//i.test(url)) return { url, token };
         } catch {}
       }
       if (s.startsWith("{")) {
         try {
           const obj = JSON.parse(s);
           const url = obj.url || obj.endpointUrl;
-          const token = obj.token || obj.apiKey;
-          if (url && token) return { url, token };
+          const token = obj.token || obj.apiKey || "";
+          if (url && /^https?:\/\//i.test(url)) return { url, token };
         } catch {}
       }
       const uMatch = s.match(/https?:\/\/\S+/);
       const tMatch = s.match(/Token:\s*(\S+)/i);
       if (uMatch && tMatch) return { url: uMatch[0], token: tMatch[1] };
       return null;
+    }
+
+    _buildActivePairPayload() {
+      const url = (this.els?.endpointInput?.value || this.config.endpointUrl || "").trim();
+      const token = (this.els?.apiKeyInput?.value || this.config.apiKey || "").trim();
+      if (!url || !/^https?:\/\//i.test(url)) return null;
+      const json = JSON.stringify({ url, token, name: "Antigravity Node" });
+      const b64 = btoa(unescape(encodeURIComponent(json)))
+        .replace(/\+/g, "-")
+        .replace(/\//g, "_")
+        .replace(/=+$/, "");
+      const base = url.replace(/\/chat\/?$/, "").replace(/\/+$/, "");
+      return {
+        code: `agpair://${b64}`,
+        url: `${base}/pair#${b64}`,
+      };
+    }
+
+    async _copyActiveNodeShare(kind) {
+      const payload = this._buildActivePairPayload();
+      if (!payload) {
+        this.els.settingsStatus.textContent = "Set an active HTTP node endpoint first";
+        this.els.settingsStatus.classList.add("ag-error");
+        return;
+      }
+      const text = kind === "url" ? payload.url : payload.code;
+      try {
+        await navigator.clipboard.writeText(text);
+        this.els.settingsStatus.textContent =
+          kind === "url" ? "Copied /pair# link" : "Copied agpair:// code";
+        this.els.settingsStatus.classList.remove("ag-error");
+      } catch {
+        this.els.settingsStatus.textContent = "Clipboard blocked — use Show QR";
+        this.els.settingsStatus.classList.add("ag-error");
+      }
+    }
+
+    _toggleShareQr(forceHide = false) {
+      const wrap = this.els?.shareQrWrap;
+      const btn = this.els?.shareQrBtn;
+      const canvas = this.els?.shareQrCanvas;
+      if (!wrap || !btn || !canvas) return;
+
+      if (forceHide || !wrap.hidden) {
+        wrap.hidden = true;
+        btn.textContent = "Show QR";
+        return;
+      }
+      const payload = this._buildActivePairPayload();
+      if (!payload) {
+        this.els.settingsStatus.textContent = "Set an active HTTP node endpoint first";
+        this.els.settingsStatus.classList.add("ag-error");
+        return;
+      }
+      if (!global.AntigravityQR || typeof global.AntigravityQR.renderToCanvas !== "function") {
+        this.els.settingsStatus.textContent = "QR generator unavailable — copy agpair:// instead";
+        this.els.settingsStatus.classList.add("ag-error");
+        return;
+      }
+      try {
+        global.AntigravityQR.renderToCanvas(canvas, payload.url, 220, 3);
+        wrap.hidden = false;
+        btn.textContent = "Hide QR";
+        this.els.settingsStatus.textContent = "Active node QR ready to scan";
+        this.els.settingsStatus.classList.remove("ag-error");
+      } catch (err) {
+        this.els.settingsStatus.textContent = `QR error: ${err.message}`;
+        this.els.settingsStatus.classList.add("ag-error");
+      }
     }
 
     async _applyQuickPair(raw) {
@@ -1066,6 +1158,17 @@
       this.els.toolsSection.style.display = isGemini ? "flex" : "none";
       this.els.toolServerUrlField.style.display = showLocal ? "flex" : "none";
       this.els.toolServerTokenField.style.display = showLocal ? "flex" : "none";
+      if (this.els.shareNodeBox) {
+        const canShare = mode === "http" && Boolean((this.els.endpointInput.value || this.config.endpointUrl || "").trim());
+        this.els.shareNodeBox.hidden = !canShare;
+        if (!canShare) this._toggleShareQr(true);
+        else if (this.els.shareQrWrap && !this.els.shareQrWrap.hidden) {
+          const payload = this._buildActivePairPayload();
+          if (payload && global.AntigravityQR?.renderToCanvas) {
+            try { global.AntigravityQR.renderToCanvas(this.els.shareQrCanvas, payload.url, 220, 3); } catch {}
+          }
+        }
+      }
     }
 
     _scrollToBottom() {

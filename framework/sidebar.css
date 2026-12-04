@@ -346,6 +346,58 @@
   display: none;
 }
 
+.ag-share-node {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--ag-border);
+}
+
+.ag-share-node[hidden] {
+  display: none;
+}
+
+.ag-share-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ag-share-row .ag-btn {
+  flex: 1 1 auto;
+  text-align: center;
+}
+
+.ag-share-qr-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--ag-border);
+  background: var(--ag-bg);
+}
+
+.ag-share-qr-wrap[hidden] {
+  display: none;
+}
+
+.ag-share-qr {
+  width: 196px;
+  height: 196px;
+  border-radius: 8px;
+  background: #ffffff;
+  image-rendering: pixelated;
+}
+
+.ag-share-qr-hint {
+  font-size: 11px;
+  color: var(--ag-muted);
+  text-align: center;
+}
+
 /* Conversation canvas */
 .ag-messages {
   flex: 1 1 auto;

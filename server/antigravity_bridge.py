@@ -24,7 +24,7 @@ import uvicorn
 from starlette.applications import Starlette
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
-from starlette.responses import JSONResponse, StreamingResponse
+from starlette.responses import HTMLResponse, JSONResponse, StreamingResponse
 from starlette.routing import Route
 
 
@@ -574,9 +574,38 @@ def build_app(state: PersistentAgyBridge) -> Starlette:
         yield
         await state.close_process(preserve_conversation=True)
 
+    async def pair_page(_request: Request):
+        html = """<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pair Antigravity Node</title>
+<style>
+  body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f1115;color:#e6e8ec;font-family:system-ui,sans-serif;padding:20px}
+  .card{max-width:440px;width:100%;background:#161920;border:1px solid #252a35;border-radius:14px;padding:22px;display:flex;flex-direction:column;gap:12px}
+  h1{margin:0;font-size:18px}p{margin:0;color:#8e96a4;font-size:13px;line-height:1.5}
+  .mono{font-family:monospace;font-size:12px;background:#0a0c10;border:1px solid #252a35;border-radius:8px;padding:10px;word-break:break-all}
+  button{padding:10px 14px;border:none;border-radius:9px;background:#8ab4f8;color:#0f1115;font-weight:700;font-size:13.5px;cursor:pointer}
+</style></head><body><div class="card">
+  <h1>Pair with Antigravity Node</h1>
+  <p>Copy the single pairing code below and paste it into <b>Quick Pair</b> in Antigravity Slide-Out Settings or another Android Node client.</p>
+  <div class="mono" id="codeBox">Reading pairing fragment…</div>
+  <button id="copyBtn">Copy Pairing Code</button>
+</div><script>
+  const frag = (location.hash || "").replace(/^#/, "");
+  const code = frag ? "agpair://" + frag : "";
+  document.getElementById("codeBox").textContent = code || "Missing #fragment in URL.";
+  document.getElementById("copyBtn").onclick = () => {
+    if (!code) return;
+    navigator.clipboard.writeText(code).then(() => {
+      document.getElementById("copyBtn").textContent = "Copied! Paste into Slide-Out Quick Pair";
+    });
+  };
+</script></body></html>"""
+        return HTMLResponse(html)
+
     app = Starlette(
         routes=[
             Route("/health", health, methods=["GET"]),
+            Route("/pair", pair_page, methods=["GET"]),
             Route("/models", models, methods=["GET"]),
             Route("/reset", reset, methods=["POST"]),
             Route("/reload", reload_agent, methods=["POST"]),

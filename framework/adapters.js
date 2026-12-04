@@ -364,18 +364,42 @@
 
       // Prefer direct streaming fetch (bridge sends Access-Control-Allow-Origin: *)
       // so tokens and tool cards render live in real time without waiting for EOF.
+      // Automatically retry once on transient network / 502-504 tunnel recycle before falling back.
       try {
-        const response = await fetch(config.endpointUrl, {
-          method: "POST",
-          headers,
-          body: payload,
-          signal,
-        });
-        const ct = response.headers.get("content-type") || "";
-        if (!response.ok) {
-          const errText = await response.text();
-          throw new Error(`HTTP ${response.status}: ${errText.slice(0, 240)}`);
+        let response = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          if (attempt > 0) {
+            onStatus?.("Reconnecting to node…");
+            await new Promise((r) => setTimeout(r, 1500));
+            if (signal?.aborted) {
+              const err = new Error("Aborted");
+              err.name = "AbortError";
+              throw err;
+            }
+          }
+          try {
+            const res = await fetch(config.endpointUrl, {
+              method: "POST",
+              headers,
+              body: payload,
+              signal,
+            });
+            if (!res.ok) {
+              const transient = res.status === 502 || res.status === 503 || res.status === 504;
+              if (transient && attempt === 0) continue;
+              const errText = await res.text();
+              throw new Error(`HTTP ${res.status}: ${errText.slice(0, 240)}`);
+            }
+            response = res;
+            break;
+          } catch (attemptErr) {
+            if (attemptErr.name === "AbortError") throw attemptErr;
+            const isNetErr = attemptErr instanceof TypeError || /network|fetch|reset|closed/i.test(attemptErr.message || "");
+            if (attempt === 0 && isNetErr) continue;
+            throw attemptErr;
+          }
         }
+        const ct = response.headers.get("content-type") || "";
 
         if (ct.includes("text/event-stream") && response.body) {
           const reader = response.body.getReader();
