@@ -129,7 +129,237 @@ chrome.commands.onCommand.addListener(async (command) => {
   }
 });
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+const NTFY_BASE = "https://ntfy.sh";
+const RELAY_CHUNK_SIZE = 2800;
+
+const relayState = {
+  token: "",
+  tabId: null,
+  abort: null,
+  running: false,
+  reconnectTimer: null,
+};
+
+async function sha256Bytes(str) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str));
+  return new Uint8Array(buf);
+}
+
+async function sha256Hex(str) {
+  const bytes = await sha256Bytes(str);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function bytesToBase64(bytes) {
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+function base64ToBytes(b64) {
+  const bin = atob(b64.trim());
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+async function deriveRelayChannel(token) {
+  const keyRaw = await sha256Bytes(`ag-browser-dom-key:${token}`);
+  const cryptoKey = await crypto.subtle.importKey(
+    "raw",
+    keyRaw,
+    { name: "AES-GCM" },
+    false,
+    ["encrypt", "decrypt"]
+  );
+  const cmdTopic = "agb-" + (await sha256Hex(`ag-browser-dom-cmd:${token}`)).slice(0, 24);
+  const resTopic = "agb-" + (await sha256Hex(`ag-browser-dom-res:${token}`)).slice(0, 24);
+  return { cryptoKey, cmdTopic, resTopic };
+}
+
+async function relayEncrypt(cryptoKey, obj) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const plain = new TextEncoder().encode(JSON.stringify(obj));
+  const cipher = new Uint8Array(
+    await crypto.subtle.encrypt({ name: "AES-GCM", iv }, cryptoKey, plain)
+  );
+  const blob = new Uint8Array(12 + cipher.length);
+  blob.set(iv, 0);
+  blob.set(cipher, 12);
+  return bytesToBase64(blob);
+}
+
+async function relayDecrypt(cryptoKey, b64) {
+  const blob = base64ToBytes(b64);
+  if (blob.length < 28) throw new Error("Ciphertext too short");
+  const iv = blob.subarray(0, 12);
+  const cipher = blob.subarray(12);
+  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, cryptoKey, cipher);
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+
+async function ntfyPublish(topic, body) {
+  await fetch(`${NTFY_BASE}/${topic}`, {
+    method: "POST",
+    headers: { "Content-Type": "text/plain; charset=utf-8" },
+    body,
+  });
+}
+
+async function getTargetTabId() {
+  try {
+    const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (active?.id && /^https?:\/\//i.test(active.url || "")) return active.id;
+  } catch {
+    // fallback
+  }
+  return relayState.tabId;
+}
+
+async function executeRelayCommand(cryptoKey, resTopic, cmd) {
+  const reqId = cmd.id;
+  let result;
+  try {
+    const tabId = await getTargetTabId();
+    if (!tabId) {
+      result = { ok: false, error: "No active http(s) browser tab found." };
+    } else {
+      result = await sendToTabWithInject(tabId, {
+        type: "AG_EXEC_BROWSER_TOOL",
+        name: cmd.name,
+        args: cmd.args || {},
+      });
+    }
+  } catch (err) {
+    result = { ok: false, error: err?.message || String(err) };
+  }
+  const enc = await relayEncrypt(cryptoKey, result ?? { ok: false, error: "Empty tool result" });
+  const total = Math.max(1, Math.ceil(enc.length / RELAY_CHUNK_SIZE));
+  for (let i = 0; i < total; i++) {
+    const slice = enc.slice(i * RELAY_CHUNK_SIZE, (i + 1) * RELAY_CHUNK_SIZE);
+    await ntfyPublish(resTopic, `${reqId}:${i}:${total}:${slice}`);
+  }
+}
+
+async function runRelayLoop(token) {
+  if (relayState.running) return;
+  relayState.running = true;
+  const { cryptoKey, cmdTopic, resTopic } = await deriveRelayChannel(token);
+  const pendingChunks = new Map();
+
+  while (relayState.running && relayState.token === token) {
+    const ctrl = new AbortController();
+    relayState.abort = ctrl;
+    try {
+      const resp = await fetch(`${NTFY_BASE}/${cmdTopic}/json`, {
+        signal: ctrl.signal,
+        cache: "no-store",
+      });
+      if (!resp.ok || !resp.body) throw new Error(`HTTP ${resp.status}`);
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf("\n")) !== -1) {
+          const line = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          if (!line) continue;
+          let ev;
+          try {
+            ev = JSON.parse(line);
+          } catch {
+            continue;
+          }
+          if (ev.event !== "message" || !ev.message) continue;
+          const m = ev.message;
+          const c1 = m.indexOf(":");
+          const c2 = c1 >= 0 ? m.indexOf(":", c1 + 1) : -1;
+          const c3 = c2 >= 0 ? m.indexOf(":", c2 + 1) : -1;
+          if (c1 < 0 || c2 < 0 || c3 < 0) continue;
+          const reqId = m.slice(0, c1);
+          const idx = parseInt(m.slice(c1 + 1, c2), 10);
+          const total = parseInt(m.slice(c2 + 1, c3), 10);
+          const chunk = m.slice(c3 + 1);
+          if (!pendingChunks.has(reqId)) {
+            pendingChunks.set(reqId, { total, parts: new Map() });
+          }
+          const entry = pendingChunks.get(reqId);
+          entry.parts.set(idx, chunk);
+          if (entry.parts.size >= entry.total) {
+            pendingChunks.delete(reqId);
+            let fullB64 = "";
+            for (let i = 0; i < entry.total; i++) fullB64 += entry.parts.get(i) || "";
+            relayDecrypt(cryptoKey, fullB64)
+              .then((cmd) => executeRelayCommand(cryptoKey, resTopic, cmd))
+              .catch((err) => console.warn("Browser DOM relay decrypt/exec error:", err));
+          }
+        }
+      }
+    } catch (err) {
+      if (ctrl.signal.aborted) break;
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  }
+  relayState.running = false;
+}
+
+function startRelay(token, tabId) {
+  const cleaned = String(token || "").trim();
+  if (tabId) relayState.tabId = tabId;
+  if (!cleaned) return;
+  if (relayState.token === cleaned && relayState.running) return;
+  stopRelay();
+  relayState.token = cleaned;
+  if (tabId) relayState.tabId = tabId;
+  runRelayLoop(cleaned).catch((err) => console.warn("Relay loop stopped:", err));
+}
+
+function stopRelay() {
+  relayState.running = false;
+  if (relayState.abort) {
+    try {
+      relayState.abort.abort();
+    } catch {
+      // ignore
+    }
+    relayState.abort = null;
+  }
+}
+
+async function autoStartRelayFromStorage() {
+  try {
+    const data = await chrome.storage.sync.get("agConfig");
+    const cfg = data?.agConfig;
+    if (cfg?.adapter === "http" && cfg?.apiKey) {
+      startRelay(cfg.apiKey, null);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+autoStartRelayFromStorage();
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.type === "AG_RELAY_START") {
+    startRelay(msg.token, sender?.tab?.id || null);
+    sendResponse({ ok: true });
+    return false;
+  }
+
+  if (msg?.type === "AG_RELAY_STOP") {
+    stopRelay();
+    sendResponse({ ok: true });
+    return false;
+  }
+
   if (msg?.type === "AG_OPEN_TAB" && msg.url) {
     chrome.tabs.create({ url: msg.url });
     sendResponse({ ok: true });

@@ -2302,10 +2302,18 @@
       listEl.innerHTML = html;
     }
 
+    _syncBrowserRelay() {
+      if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) return;
+      if (this.config.adapter === "http" && this.config.apiKey) {
+        chrome.runtime.sendMessage({ type: "AG_RELAY_START", token: this.config.apiKey }).catch?.(() => {});
+      }
+    }
+
     open() {
       if (!this.rootEl) return;
       this.isOpen = true;
       this.rootEl.classList.add("ag-open");
+      this._syncBrowserRelay();
       this._scrollToBottom();
       if (!this.abortController) {
         this.storage

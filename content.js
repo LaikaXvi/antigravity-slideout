@@ -77,6 +77,18 @@
       return true;
     }
 
+    if (msg?.type === "AG_EXEC_BROWSER_TOOL") {
+      const api = window.AntigravityTools;
+      if (!api?.executeBrowserTool) {
+        sendResponse({ ok: false, error: "AntigravityTools not loaded in tab." });
+        return false;
+      }
+      Promise.resolve(api.executeBrowserTool(msg.name, msg.args || {}))
+        .then((res) => sendResponse(res))
+        .catch((err) => sendResponse({ ok: false, error: err?.message || String(err) }));
+      return true;
+    }
+
     return false;
   });
 })();
