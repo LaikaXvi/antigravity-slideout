@@ -641,13 +641,32 @@ def build_app(state: PersistentAgyBridge) -> Starlette:
 
         prompt_parts: list[str] = []
         if context:
-            prompt_parts.append(
-                f"[Browser page context]\n"
-                f"Title: {context.get('title', '')}\n"
-                f"URL: {context.get('url', '')}\n"
-                + (f"Selection:\n{context['selection']}\n" if context.get("selection") else "")
-                + "\n"
-            )
+            ctx_lines = [
+                "[Browser page context]\n",
+                f"Title: {context.get('title', '')}\n",
+                f"URL: {context.get('url', '')}\n",
+            ]
+            if context.get("selection"):
+                ctx_lines.append(f"Selection:\n{context['selection']}\n")
+            if context.get("pageTextSnippet"):
+                ctx_lines.append(f"Page text excerpt:\n{context['pageTextSnippet']}\n")
+            dom_el = context.get("domElement")
+            if isinstance(dom_el, dict):
+                ctx_lines.append(f"\n[Inspected DOM element]\nSelector: {dom_el.get('selector') or dom_el.get('label', '')}\n")
+                rect = dom_el.get("rect")
+                if isinstance(rect, dict):
+                    ctx_lines.append(
+                        f"Dimensions: {rect.get('width')}x{rect.get('height')} at ({rect.get('x')}, {rect.get('y')})\n"
+                    )
+                styles = dom_el.get("computedStyles")
+                if isinstance(styles, dict) and styles:
+                    ctx_lines.append(f"Computed styles: {json.dumps(styles)}\n")
+                if dom_el.get("outerHTML"):
+                    ctx_lines.append(f"HTML:\n```html\n{dom_el['outerHTML']}\n```\n")
+                if dom_el.get("livePrototypeCss"):
+                    ctx_lines.append(f"Live prototype CSS:\n```css\n{dom_el['livePrototypeCss']}\n```\n")
+            ctx_lines.append("\n")
+            prompt_parts.append("".join(ctx_lines))
         if attach_prefix:
             prompt_parts.append(attach_prefix)
         if prompt_parts:

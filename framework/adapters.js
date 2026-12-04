@@ -143,10 +143,30 @@
         const parts = [];
         const isLastUser = idx === messages.length - 1 && m.role === "user";
         if (isLastUser && context) {
-          text =
-            `[Page context]\nTitle: ${context.title}\nURL: ${context.url}` +
-            (context.selection ? `\nSelected text:\n${context.selection}` : "") +
-            `\n\n[User message]\n${text}`;
+          let ctxBlock = `[Page context]\nTitle: ${context.title || ""}\nURL: ${context.url || ""}`;
+          if (context.selection) {
+            ctxBlock += `\nSelected text:\n${context.selection}`;
+          }
+          if (context.pageTextSnippet) {
+            ctxBlock += `\nPage text excerpt:\n${context.pageTextSnippet}`;
+          }
+          if (context.domElement) {
+            const d = context.domElement;
+            ctxBlock += `\n\n[Inspected DOM element]\nSelector: ${d.selector || d.label || ""}`;
+            if (d.rect) {
+              ctxBlock += `\nDimensions: ${d.rect.width}x${d.rect.height} at (${d.rect.x}, ${d.rect.y})`;
+            }
+            if (d.computedStyles && Object.keys(d.computedStyles).length) {
+              ctxBlock += `\nComputed styles: ${JSON.stringify(d.computedStyles)}`;
+            }
+            if (d.outerHTML) {
+              ctxBlock += `\nHTML:\n\`\`\`html\n${d.outerHTML}\n\`\`\``;
+            }
+            if (d.livePrototypeCss) {
+              ctxBlock += `\nLive prototype CSS:\n\`\`\`css\n${d.livePrototypeCss}\n\`\`\``;
+            }
+          }
+          text = `${ctxBlock}\n\n[User message]\n${text}`;
         }
         if (isLastUser && Array.isArray(attachments) && attachments.length) {
           for (const att of attachments) {

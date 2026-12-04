@@ -1,6 +1,19 @@
 const VERSION_URL =
   "https://github.com/LaikaXvi/antigravity-slideout/releases/download/latest/version.json";
 const UPDATE_ALARM = "ag-check-updates";
+const MENU_SEARCH_SELECTION = "ag-search-selection";
+const MENU_INSPECT_DOM = "ag-inspect-dom";
+
+const CONTENT_SCRIPT_FILES = [
+  "framework/local-config.js",
+  "framework/jsqr.js",
+  "framework/qrcode.js",
+  "framework/dom-inspector.js",
+  "framework/tools.js",
+  "framework/adapters.js",
+  "framework/sidebar-ui.js",
+  "content.js",
+];
 
 function compareVersions(a, b) {
   const pa = String(a || "0").split(".").map((n) => parseInt(n, 10) || 0);
@@ -45,9 +58,26 @@ async function checkForUpdates() {
   }
 }
 
+function registerContextMenus() {
+  if (!chrome.contextMenus) return;
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({
+      id: MENU_SEARCH_SELECTION,
+      title: 'Search with Antigravity: "%s"',
+      contexts: ["selection"],
+    });
+    chrome.contextMenus.create({
+      id: MENU_INSPECT_DOM,
+      title: "Inspect / Edit DOM with Antigravity",
+      contexts: ["all"],
+    });
+  });
+}
+
 function scheduleUpdateChecks() {
   chrome.alarms.create(UPDATE_ALARM, { periodInMinutes: 30 });
   checkForUpdates();
+  registerContextMenus();
 }
 
 chrome.runtime.onInstalled.addListener(scheduleUpdateChecks);
@@ -56,25 +86,43 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === UPDATE_ALARM) checkForUpdates();
 });
 
-async function toggleInTab(tabId) {
+async function sendToTabWithInject(tabId, message) {
   if (!tabId) return;
   try {
-    await chrome.tabs.sendMessage(tabId, { type: "AG_TOGGLE_SLIDEOUT" });
+    return await chrome.tabs.sendMessage(tabId, message);
   } catch {
     await chrome.scripting.executeScript({
       target: { tabId },
-      files: [
-        "framework/local-config.js",
-        "framework/jsqr.js",
-        "framework/qrcode.js",
-        "framework/tools.js",
-        "framework/adapters.js",
-        "framework/sidebar-ui.js",
-        "content.js",
-      ],
+      files: CONTENT_SCRIPT_FILES,
     });
-    await chrome.tabs.sendMessage(tabId, { type: "AG_TOGGLE_SLIDEOUT" });
+    return await chrome.tabs.sendMessage(tabId, message);
   }
+}
+
+async function toggleInTab(tabId) {
+  return sendToTabWithInject(tabId, { type: "AG_TOGGLE_SLIDEOUT" });
+}
+
+if (chrome.contextMenus?.onClicked) {
+  chrome.contextMenus.onClicked.addListener((info, tab) => {
+    if (!tab?.id) return;
+    if (info.menuItemId === MENU_SEARCH_SELECTION) {
+      const selected = String(info.selectionText || "").trim();
+      if (!selected) return;
+      sendToTabWithInject(tab.id, {
+        type: "AG_SELECTION_QUERY",
+        text: selected,
+        pageUrl: info.pageUrl || tab.url || "",
+        pageTitle: tab.title || "",
+      }).catch((err) =>
+        console.warn("Cannot send selection query on this page:", err.message)
+      );
+    } else if (info.menuItemId === MENU_INSPECT_DOM) {
+      sendToTabWithInject(tab.id, { type: "AG_START_INSPECTOR" }).catch((err) =>
+        console.warn("Cannot start DOM inspector on this page:", err.message)
+      );
+    }
+  });
 }
 
 chrome.action.onClicked.addListener((tab) => {

@@ -1,12 +1,13 @@
 {
   "manifest_version": 3,
   "name": "Antigravity Slide-Out",
-  "version": "1.3.4",
-  "description": "In-browser HTML/JS/CSS slide-out AI sidebar with browser tools, local file editing, and code execution.",
+  "version": "1.4.0",
+  "description": "In-browser HTML/JS/CSS slide-out AI sidebar with live DOM inspector/editor, context menu search, browser tools, and code execution.",
   "update_url": "https://github.com/LaikaXvi/antigravity-slideout/releases/download/latest/updates.xml",
   "permissions": [
     "activeTab",
     "alarms",
+    "contextMenus",
     "scripting",
     "storage"
   ],

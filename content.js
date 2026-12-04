@@ -53,16 +53,43 @@
   }
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-    if (msg?.type !== "AG_TOGGLE_SLIDEOUT") return false;
-    ensureSidebar()
-      .then((sb) => {
-        sb.toggle();
-        sendResponse({ open: sb.isOpen });
-      })
-      .catch((err) => {
-        console.error("Slide-out init failed:", err);
-        sendResponse({ error: err.message });
-      });
-    return true;
+    if (msg?.type === "AG_TOGGLE_SLIDEOUT") {
+      ensureSidebar()
+        .then((sb) => {
+          sb.toggle();
+          sendResponse({ open: sb.isOpen });
+        })
+        .catch((err) => {
+          console.error("Slide-out init failed:", err);
+          sendResponse({ error: err.message });
+        });
+      return true;
+    }
+
+    if (msg?.type === "AG_SELECTION_QUERY") {
+      ensureSidebar()
+        .then((sb) => sb.sendSelectionQuery(msg.text || ""))
+        .then(() => sendResponse({ ok: true }))
+        .catch((err) => {
+          console.error("Selection query failed:", err);
+          sendResponse({ error: err.message });
+        });
+      return true;
+    }
+
+    if (msg?.type === "AG_START_INSPECTOR") {
+      ensureSidebar()
+        .then((sb) => {
+          sb.openDomInspector(true);
+          sendResponse({ ok: true });
+        })
+        .catch((err) => {
+          console.error("DOM inspector start failed:", err);
+          sendResponse({ error: err.message });
+        });
+      return true;
+    }
+
+    return false;
   });
 })();
