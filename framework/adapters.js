@@ -112,7 +112,7 @@
 
   // 1. Google Gemini API adapter with multi-step tool calling
   register("gemini", {
-    async send({ messages, context, config, signal, onToolEvent, onStatus, confirmTool }) {
+    async send({ messages, context, attachments, config, signal, onToolEvent, onStatus, confirmTool }) {
       if (!config.apiKey) {
         throw new Error("Enter your Gemini API key in Settings (gear icon).");
       }
@@ -139,16 +139,45 @@
       }
 
       const contents = messages.map((m, idx) => {
-        let text = m.content;
-        if (idx === messages.length - 1 && m.role === "user" && context) {
+        let text = m.content || "";
+        const parts = [];
+        const isLastUser = idx === messages.length - 1 && m.role === "user";
+        if (isLastUser && context) {
           text =
             `[Page context]\nTitle: ${context.title}\nURL: ${context.url}` +
             (context.selection ? `\nSelected text:\n${context.selection}` : "") +
             `\n\n[User message]\n${text}`;
         }
+        if (isLastUser && Array.isArray(attachments) && attachments.length) {
+          for (const att of attachments) {
+            const mime = String(att.mimeType || "application/octet-stream").toLowerCase();
+            const isInlineMedia =
+              mime.startsWith("image/") ||
+              mime.startsWith("audio/") ||
+              mime.startsWith("video/") ||
+              mime === "application/pdf";
+            if (isInlineMedia && att.dataBase64) {
+              parts.push({ inlineData: { mimeType: att.mimeType || mime, data: att.dataBase64 } });
+            } else if (att.textContent) {
+              parts.push({
+                text: `[Attached file: ${att.name} (${att.mimeType || "text/plain"})]\n\`\`\`\n${att.textContent.slice(0, 32000)}\n\`\`\``,
+              });
+            } else if (att.dataBase64 && mime.startsWith("text/")) {
+              try {
+                const decoded = atob(att.dataBase64).slice(0, 32000);
+                parts.push({ text: `[Attached file: ${att.name} (${mime})]\n\`\`\`\n${decoded}\n\`\`\`` });
+              } catch {
+                parts.push({ text: `[Attached file: ${att.name} (${mime}, ${att.size || 0} bytes)]` });
+              }
+            } else {
+              parts.push({ text: `[Attached file: ${att.name} (${mime}, ${att.size || 0} bytes)]` });
+            }
+          }
+        }
+        parts.push({ text: text || "Please inspect the attached file(s)." });
         return {
           role: m.role === "assistant" ? "model" : "user",
-          parts: [{ text }],
+          parts,
         };
       });
 
@@ -298,6 +327,7 @@
     async send({
       messages,
       context,
+      attachments,
       config,
       signal,
       conversationId,
@@ -348,6 +378,16 @@
         conversationId: conversationId || undefined,
         messages: outboundMessages,
         context,
+        attachments:
+          Array.isArray(attachments) && attachments.length
+            ? attachments.map((a) => ({
+                name: a.name,
+                mimeType: a.mimeType,
+                size: a.size,
+                dataBase64: a.dataBase64 || "",
+                textContent: a.textContent || "",
+              }))
+            : undefined,
       });
 
       const finalizeCid = async () => {

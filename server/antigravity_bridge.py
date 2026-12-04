@@ -11,13 +11,16 @@ Usage:
 
 import argparse
 import asyncio
+import base64
 from contextlib import asynccontextmanager
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import uvicorn
@@ -493,6 +496,7 @@ def build_app(state: PersistentAgyBridge) -> Starlette:
 
         messages = body.get("messages") or []
         context = body.get("context")
+        attachments = body.get("attachments") or []
         model = body.get("model") or None
         conversation_id = body.get("conversationId") or None
         if not messages:
@@ -500,16 +504,60 @@ def build_app(state: PersistentAgyBridge) -> Starlette:
 
         prior_messages = messages[:-1] if len(messages) > 1 else None
         last_user = messages[-1].get("content", "")
+
+        attach_prefix = ""
+        if isinstance(attachments, list) and attachments:
+            uploads_dir = Path(state.workspace) / "uploads"
+            uploads_dir.mkdir(parents=True, exist_ok=True)
+            stamp = int(time.time() * 1000)
+            lines = ["[Attached files]"]
+            for idx, att in enumerate(attachments):
+                if not isinstance(att, dict):
+                    continue
+                raw_name = str(att.get("name") or f"file_{idx + 1}")
+                safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", raw_name)[:80]
+                mime = str(att.get("mimeType") or "application/octet-stream")
+                data_b64 = str(att.get("dataBase64") or "")
+                text_content = str(att.get("textContent") or "")
+                target = uploads_dir / f"{stamp}_{idx}_{safe_name}"
+                written_size = int(att.get("size") or 0)
+                try:
+                    if data_b64:
+                        raw_bytes = base64.b64decode(data_b64)
+                        target.write_bytes(raw_bytes)
+                        written_size = len(raw_bytes)
+                        if not text_content and mime.startswith("text/") and len(raw_bytes) <= 40000:
+                            text_content = raw_bytes.decode("utf-8", errors="replace")
+                    elif text_content:
+                        raw_bytes = text_content.encode("utf-8")
+                        target.write_bytes(raw_bytes)
+                        written_size = len(raw_bytes)
+                except Exception:
+                    pass
+                lines.append(f"- File: {raw_name} ({mime}, {written_size} bytes)")
+                lines.append(f"  Saved path: {target.resolve()} (workspace relative: uploads/{target.name})")
+                if text_content:
+                    snippet = text_content[:24000] + ("\n… [truncated; read full file from saved path]" if len(text_content) > 24000 else "")
+                    lines.append(f"  Content:\n```\n{snippet}\n```")
+                else:
+                    lines.append("  Note: Binary/media attachment saved on disk — inspect or process at the saved path with your tools.")
+            attach_prefix = "\n".join(lines) + "\n\n"
+
+        prompt_parts: list[str] = []
         if context:
-            prompt = (
+            prompt_parts.append(
                 f"[Browser page context]\n"
                 f"Title: {context.get('title', '')}\n"
                 f"URL: {context.get('url', '')}\n"
                 + (f"Selection:\n{context['selection']}\n" if context.get("selection") else "")
-                + f"\n[User message]\n{last_user}"
+                + "\n"
             )
-        else:
-            prompt = last_user
+        if attach_prefix:
+            prompt_parts.append(attach_prefix)
+        if prompt_parts:
+            prompt_parts.append("[User message]\n")
+        prompt_parts.append(last_user or "Please inspect the attached file(s).")
+        prompt = "".join(prompt_parts)
 
         wants_sse = "text/event-stream" in request.headers.get("accept", "")
 

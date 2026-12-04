@@ -27,10 +27,37 @@
   }
 
   function deriveChatTitle(messages) {
-    const firstUser = (messages || []).find((m) => m.role === "user" && m.content);
+    const firstUser = (messages || []).find((m) => m.role === "user" && (m.content || m.attachments?.length));
     if (!firstUser) return "New Conversation";
-    const clean = firstUser.content.replace(/\s+/g, " ").trim();
+    const raw = firstUser.content || firstUser.attachments?.[0]?.name || "New Conversation";
+    const clean = raw.replace(/\s+/g, " ").trim();
     return clean.length > 48 ? `${clean.slice(0, 48)}…` : clean || "New Conversation";
+  }
+
+  function formatFileSize(bytes) {
+    if (!bytes || bytes < 1024) return `${bytes || 0} B`;
+    if (bytes < 1024 * 1024) return `${Math.round(bytes / 102.4) / 10} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function attachKindLabel(mime, name) {
+    const m = String(mime || "").toLowerCase();
+    if (m.startsWith("image/")) return "IMG";
+    if (m.startsWith("audio/")) return "AUD";
+    if (m.startsWith("video/")) return "VID";
+    if (m === "application/pdf" || /\.pdf$/i.test(name || "")) return "PDF";
+    const ext = String(name || "").split(".").pop().toUpperCase().slice(0, 4);
+    return ext && ext.length <= 4 ? ext : "FILE";
+  }
+
+  function isTextLikeFile(mime, name) {
+    const m = String(mime || "").toLowerCase();
+    if (m.startsWith("text/") || m.includes("json") || m.includes("xml") || m.includes("javascript") || m.includes("yaml")) {
+      return true;
+    }
+    return /\.(txt|md|json|csv|py|js|ts|tsx|jsx|kt|java|c|cpp|h|go|rs|sh|bat|ps1|html|htm|css|xml|yaml|yml|toml|ini|cfg|log|sql|gradle|kts)$/i.test(
+      name || ""
+    );
   }
 
   function formatRelativeTime(ts) {
@@ -305,6 +332,7 @@
         toolServerToken: "",
       };
       this.includeContext = false;
+      this.pendingAttachments = [];
       this.abortController = null;
       this.pendingConfirm = null;
       this.isOpen = false;
@@ -558,7 +586,7 @@
         </div>
 
         <footer class="ag-composer-wrap">
-          <div class="ag-composer-card">
+          <div class="ag-composer-card" id="agComposerCard">
             <div class="ag-context-pill-row" id="agContextPillRow" hidden>
               <span class="ag-pill">
                 <span class="ag-pill-text" id="agContextPillText">Page context</span>
@@ -566,20 +594,44 @@
               </span>
             </div>
 
-            <textarea
-              id="agInput"
-              class="ag-textarea"
-              rows="1"
-              placeholder="Ask anything…"
-            ></textarea>
+            <div class="ag-attach-row" id="agAttachPillRow" hidden></div>
+
+            <div class="ag-input-row">
+              <button
+                type="button"
+                class="ag-plus-btn"
+                id="agFileAttachBtn"
+                title="Attach images, audio, PDFs, or other files"
+                aria-label="Attach files"
+              >
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="12" y1="5" x2="12" y2="19"></line>
+                  <line x1="5" y1="12" x2="19" y2="12"></line>
+                </svg>
+              </button>
+              <input
+                id="agChatFileInput"
+                type="file"
+                multiple
+                accept="image/*,audio/*,video/*,.pdf,.txt,.md,.json,.csv,.js,.ts,.py,.kt,.java,.html,.css,.xml,.yaml,.yml,.sh,.log,*/*"
+                hidden
+              />
+              <textarea
+                id="agInput"
+                class="ag-textarea"
+                rows="1"
+                placeholder="Ask anything…"
+              ></textarea>
+            </div>
 
             <div class="ag-composer-bar">
               <div class="ag-composer-left">
                 <button type="button" class="ag-bar-btn" id="agAttachBtn" title="Attach current page title, URL, and selection" aria-label="Attach page context">
-                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <line x1="12" y1="5" x2="12" y2="19"></line>
-                    <line x1="5" y1="12" x2="19" y2="12"></line>
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                    <polyline points="14 2 14 8 20 8"></polyline>
                   </svg>
+                  <span>Page</span>
                 </button>
 
                 <button type="button" class="ag-bar-btn" id="agToolsPillBtn" title="Configure tools">
@@ -659,9 +711,13 @@
         confirmArgs: $("#agConfirmArgs"),
         denyBtn: $("#agDenyBtn"),
         allowBtn: $("#agAllowBtn"),
+        composerCard: $("#agComposerCard"),
         contextPillRow: $("#agContextPillRow"),
         contextPillText: $("#agContextPillText"),
         removeContextBtn: $("#agRemoveContextBtn"),
+        attachPillRow: $("#agAttachPillRow"),
+        fileAttachBtn: $("#agFileAttachBtn"),
+        chatFileInput: $("#agChatFileInput"),
         attachBtn: $("#agAttachBtn"),
         toolsPillBtn: $("#agToolsPillBtn"),
         toolsPillLabel: $("#agToolsPillLabel"),
@@ -826,6 +882,52 @@
 
       els.attachBtn.addEventListener("click", () => setContextAttached(!this.includeContext));
       els.removeContextBtn.addEventListener("click", () => setContextAttached(false));
+
+      els.fileAttachBtn.addEventListener("click", () => els.chatFileInput.click());
+      els.chatFileInput.addEventListener("change", () => {
+        const files = els.chatFileInput.files ? Array.from(els.chatFileInput.files) : [];
+        els.chatFileInput.value = "";
+        if (files.length) this._addChatFiles(files);
+      });
+      els.attachPillRow.addEventListener("click", (e) => {
+        const rm = e.target.closest(".ag-attach-rm");
+        if (!rm) return;
+        const idx = Number(rm.dataset.attachIdx);
+        if (!Number.isNaN(idx)) {
+          this.pendingAttachments.splice(idx, 1);
+          this._renderPendingAttachments();
+        }
+      });
+      if (els.composerCard) {
+        els.composerCard.addEventListener("dragover", (e) => {
+          e.preventDefault();
+          els.composerCard.classList.add("ag-drag-over");
+        });
+        els.composerCard.addEventListener("dragleave", () => {
+          els.composerCard.classList.remove("ag-drag-over");
+        });
+        els.composerCard.addEventListener("drop", (e) => {
+          e.preventDefault();
+          els.composerCard.classList.remove("ag-drag-over");
+          const files = e.dataTransfer?.files ? Array.from(e.dataTransfer.files) : [];
+          if (files.length) this._addChatFiles(files);
+        });
+      }
+      els.input.addEventListener("paste", (e) => {
+        const items = e.clipboardData?.items;
+        if (!items) return;
+        const pastedFiles = [];
+        for (const item of items) {
+          if (item.kind === "file") {
+            const f = item.getAsFile();
+            if (f) pastedFiles.push(f);
+          }
+        }
+        if (pastedFiles.length) {
+          e.preventDefault();
+          this._addChatFiles(pastedFiles);
+        }
+      });
 
       els.input.addEventListener("input", () => {
         els.input.style.height = "auto";
@@ -1586,10 +1688,106 @@
       };
     }
 
+    _readFileAsDataUrl(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = () => reject(new Error(`Could not read ${file.name}`));
+        reader.readAsDataURL(file);
+      });
+    }
+
+    _makeImageThumb(dataUrl) {
+      return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          try {
+            const maxDim = 160;
+            const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+            const canvas = document.createElement("canvas");
+            canvas.width = Math.max(1, Math.round(img.width * scale));
+            canvas.height = Math.max(1, Math.round(img.height * scale));
+            const ctx = canvas.getContext("2d");
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            resolve(canvas.toDataURL("image/jpeg", 0.75));
+          } catch {
+            resolve("");
+          }
+        };
+        img.onerror = () => resolve("");
+        img.src = dataUrl;
+      });
+    }
+
+    async _addChatFiles(files) {
+      const maxBytes = 15 * 1024 * 1024;
+      for (const file of files) {
+        if (!file) continue;
+        if (file.size > maxBytes) {
+          this.messages.push({
+            role: "assistant",
+            content: `Skipped "${file.name}" — exceeds 15 MB attachment limit.`,
+            isError: true,
+          });
+          this._renderMessages();
+          continue;
+        }
+        try {
+          const dataUrl = await this._readFileAsDataUrl(file);
+          const comma = dataUrl.indexOf(",");
+          const dataBase64 = comma >= 0 ? dataUrl.slice(comma + 1) : "";
+          const mimeType = file.type || "application/octet-stream";
+          const previewUrl = mimeType.startsWith("image/") ? await this._makeImageThumb(dataUrl) : "";
+          let textContent = "";
+          if (isTextLikeFile(mimeType, file.name) && file.size <= 40 * 1024) {
+            try {
+              textContent = await file.text();
+            } catch {}
+          }
+          this.pendingAttachments.push({
+            name: file.name || "attachment",
+            mimeType,
+            size: file.size || 0,
+            dataBase64,
+            textContent,
+            previewUrl,
+          });
+        } catch {}
+      }
+      this._renderPendingAttachments();
+      this.els.input.focus();
+    }
+
+    _renderPendingAttachments() {
+      const row = this.els?.attachPillRow;
+      if (!row) return;
+      row.hidden = this.pendingAttachments.length === 0;
+      if (!this.pendingAttachments.length) {
+        row.innerHTML = "";
+        return;
+      }
+      row.innerHTML = this.pendingAttachments
+        .map((att, idx) => {
+          const icon = att.previewUrl
+            ? `<img class="ag-attach-thumb" src="${escapeHtml(att.previewUrl)}" alt="${escapeHtml(att.name)}" />`
+            : `<span class="ag-attach-badge">${escapeHtml(attachKindLabel(att.mimeType, att.name))}</span>`;
+          return (
+            `<span class="ag-attach-chip">` +
+            icon +
+            `<span class="ag-attach-meta"><span class="ag-attach-name">${escapeHtml(att.name)}</span>` +
+            `<span class="ag-attach-size">${escapeHtml(formatFileSize(att.size))}</span></span>` +
+            `<button type="button" class="ag-attach-rm" data-attach-idx="${idx}" aria-label="Remove attachment">&times;</button>` +
+            `</span>`
+          );
+        })
+        .join("");
+    }
+
     _updateHeaderTitle() {
       const firstUser = this.messages.find((m) => m.role === "user");
-      if (firstUser && firstUser.content) {
-        const clean = firstUser.content.replace(/\s+/g, " ").trim();
+      const raw = firstUser?.content || firstUser?.attachments?.[0]?.name || "";
+      if (raw) {
+        const clean = raw.replace(/\s+/g, " ").trim();
         this.els.convTitle.textContent = clean.length > 36 ? `${clean.slice(0, 36)}…` : clean;
       } else {
         this.els.convTitle.textContent = "New Conversation";
@@ -1609,7 +1807,7 @@
               </svg>
             </div>
             <h2>What are we working on?</h2>
-            <p>Use browser tools directly on this tab, or connect the local server for file editing and code execution.</p>
+            <p>Attach images, audio, or files with <b>+</b>, use browser tools on this tab, or connect your Android Node.</p>
             <div class="ag-suggestions">
               <button type="button" class="ag-suggestion" data-prompt="Read this page and summarize the key points.">Summarize this page</button>
               <button type="button" class="ag-suggestion" data-prompt="Inspect the interactive elements on this page.">Inspect page</button>
@@ -1628,7 +1826,28 @@
         bubble.className = "ag-bubble";
 
         if (msg.role === "user") {
-          bubble.textContent = msg.content;
+          let attHtml = "";
+          if (Array.isArray(msg.attachments) && msg.attachments.length) {
+            attHtml =
+              `<div class="ag-msg-attachments">` +
+              msg.attachments
+                .map((att) => {
+                  const icon = att.previewUrl
+                    ? `<img class="ag-attach-thumb" src="${escapeHtml(att.previewUrl)}" alt="${escapeHtml(att.name)}" />`
+                    : `<span class="ag-attach-badge">${escapeHtml(attachKindLabel(att.mimeType, att.name))}</span>`;
+                  return (
+                    `<span class="ag-msg-attach-chip">` +
+                    icon +
+                    `<span class="ag-attach-meta"><span class="ag-attach-name">${escapeHtml(att.name)}</span>` +
+                    `<span class="ag-attach-size">${escapeHtml(formatFileSize(att.size))}</span></span>` +
+                    `</span>`
+                  );
+                })
+                .join("") +
+              `</div>`;
+          }
+          const textHtml = msg.content ? `<div>${escapeHtml(msg.content)}</div>` : "";
+          bubble.innerHTML = attHtml + textHtml;
         } else {
           let toolsHtml = "";
           if (Array.isArray(msg.tools) && msg.tools.length) {
@@ -1689,13 +1908,32 @@
 
     async send() {
       const text = this.els.input.value.trim();
-      if (!text || this.abortController) return;
+      const outboundAttachments = this.pendingAttachments.slice();
+      if ((!text && !outboundAttachments.length) || this.abortController) return;
 
       this.els.input.value = "";
       this.els.input.style.height = "auto";
+      this.pendingAttachments = [];
+      this._renderPendingAttachments();
 
       const context = this._collectPageContext();
-      this.messages.push({ role: "user", content: text });
+      const displayAttachments = outboundAttachments.map((a) => ({
+        name: a.name,
+        mimeType: a.mimeType,
+        size: a.size,
+        previewUrl: a.previewUrl || "",
+      }));
+      const effectiveText =
+        text ||
+        (outboundAttachments.length === 1
+          ? `Attached ${outboundAttachments[0].name}`
+          : `Attached ${outboundAttachments.length} files`);
+
+      this.messages.push({
+        role: "user",
+        content: text,
+        attachments: displayAttachments.length ? displayAttachments : undefined,
+      });
       const assistantMsg = { role: "assistant", content: "…", tools: [], status: "Thinking…" };
       this.messages.push(assistantMsg);
       this._saveCurrentChatToHistory();
@@ -1709,9 +1947,14 @@
       try {
         const adapter = this.adapters.get(this.config.adapter);
         let started = false;
+        const outboundMessages = this.messages.slice(0, -1).map((m, idx, arr) => ({
+          role: m.role,
+          content: idx === arr.length - 1 ? effectiveText : (m.content || ""),
+        }));
         const reply = await adapter.send({
-          messages: this.messages.slice(0, -1),
+          messages: outboundMessages,
           context,
+          attachments: outboundAttachments.length ? outboundAttachments : undefined,
           config: this.config,
           signal: controller.signal,
           conversationId: this.conversationId,
