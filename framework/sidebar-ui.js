@@ -765,13 +765,6 @@
                   <span>Page</span>
                 </button>
 
-                <button type="button" class="ag-bar-btn" id="agToolsPillBtn" title="Configure tools">
-                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"></path>
-                  </svg>
-                  <span id="agToolsPillLabel">Tools</span>
-                </button>
-
                 <select id="agBottomModelSelect" class="ag-model-select" title="Select model" aria-label="Select model"></select>
               </div>
 
@@ -854,8 +847,6 @@
         fileAttachBtn: $("#agFileAttachBtn"),
         chatFileInput: $("#agChatFileInput"),
         attachBtn: $("#agAttachBtn"),
-        toolsPillBtn: $("#agToolsPillBtn"),
-        toolsPillLabel: $("#agToolsPillLabel"),
         bottomModelSelect: $("#agBottomModelSelect"),
         input: $("#agInput"),
         sendBtn: $("#agSendBtn"),
@@ -980,7 +971,6 @@
       };
 
       els.settingsBtn.addEventListener("click", toggleSettings);
-      els.toolsPillBtn.addEventListener("click", toggleSettings);
 
       els.adapterSelect.addEventListener("change", () => this._updateFieldVisibility());
       els.localToolsCheck.addEventListener("change", () => this._updateFieldVisibility());
@@ -2014,13 +2004,6 @@
       els.autoApproveCheck.checked = Boolean(config.autoApproveTools);
       els.toolServerUrlInput.value = config.toolServerUrl;
       els.toolServerTokenInput.value = config.toolServerToken;
-
-      const enabledCount =
-        (config.enableBrowserTools ? 1 : 0) +
-        (config.enableLocalTools ? 1 : 0) +
-        (config.enableCodeExecution ? 1 : 0);
-      els.toolsPillLabel.textContent = enabledCount ? `Tools · ${enabledCount}` : "Tools";
-      els.toolsPillBtn.classList.toggle("ag-bar-btn-on", enabledCount > 0);
 
       this._populateModelSelect();
       this._updateFieldVisibility();
