@@ -433,8 +433,18 @@
 
       // Prefer direct streaming fetch (bridge sends Access-Control-Allow-Origin: *)
       // so tokens and tool cards render live in real time without waiting for EOF.
-      // Automatically retry once on transient network / 502-504 tunnel recycle before falling back.
+      // Skip direct fetch immediately on https -> http mixed content (browsers always block it),
+      // and only retry with "Reconnecting to node…" on transient 502-504 responses — deterministic
+      // TypeError blocks (CSP / PNA / Mixed Content) should fall through to crossOriginFetch right away.
       try {
+        const isMixedContent =
+          typeof window !== "undefined" &&
+          window.location?.protocol === "https:" &&
+          /^http:\/\//i.test(config.endpointUrl) &&
+          !/^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(config.endpointUrl);
+        if (isMixedContent) {
+          throw new Error("MIXED_CONTENT_USE_PROXY");
+        }
         let response = null;
         for (let attempt = 0; attempt < 2; attempt++) {
           if (attempt > 0) {
@@ -463,8 +473,8 @@
             break;
           } catch (attemptErr) {
             if (attemptErr.name === "AbortError") throw attemptErr;
-            const isNetErr = attemptErr instanceof TypeError || /network|fetch|reset|closed/i.test(attemptErr.message || "");
-            if (attempt === 0 && isNetErr) continue;
+            // Let CSP / Mixed Content / PNA TypeErrors fall straight through to crossOriginFetch
+            // instead of flashing "Reconnecting to node…" and sleeping 1.5s on every message.
             throw attemptErr;
           }
         }
