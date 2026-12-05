@@ -1075,6 +1075,7 @@
 
       els.bottomModelSelect.addEventListener("change", async () => {
         this.config.model = els.bottomModelSelect.value;
+        this._syncModelSelectWidth();
         els.modelInput.value = this.config.model;
         await this.storage.set({ agConfig: this.config });
       });
@@ -1945,6 +1946,32 @@
         .map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label)}</option>`)
         .join("");
       sel.value = current;
+      this._syncModelSelectWidth();
+      if (document.fonts?.ready) {
+        document.fonts.ready.then(() => this._syncModelSelectWidth()).catch(() => {});
+      }
+    }
+
+    _syncModelSelectWidth() {
+      const sel = this.els?.bottomModelSelect;
+      if (!sel || !this.shadow) return;
+      const opt = sel.options[sel.selectedIndex];
+      const label = opt ? opt.textContent || "" : "";
+      if (!label) return;
+      if (!this._measureSpan) {
+        const sp = document.createElement("span");
+        sp.style.cssText =
+          "position:fixed;top:-9999px;left:-9999px;visibility:hidden;white-space:pre;pointer-events:none;";
+        this.shadow.appendChild(sp);
+        this._measureSpan = sp;
+      }
+      const cs = getComputedStyle(sel);
+      this._measureSpan.style.font = cs.font || `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+      this._measureSpan.style.letterSpacing = cs.letterSpacing || "0";
+      this._measureSpan.textContent = label;
+      const textWidth = Math.ceil(this._measureSpan.getBoundingClientRect().width);
+      // 6px left pad + text + 20px right pad for the chevron + 4px breathing room
+      sel.style.width = `${Math.max(48, textWidth + 30)}px`;
     }
 
     async _checkForUpdates() {

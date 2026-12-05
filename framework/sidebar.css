@@ -753,19 +753,22 @@
 
 .ag-work-shimmer,
 .ag-live-text {
+  display: inline-block;
   background: linear-gradient(
     90deg,
     var(--ag-muted) 0%,
-    var(--ag-muted) 30%,
+    var(--ag-muted) 38%,
     var(--ag-text) 50%,
-    var(--ag-muted) 70%,
+    var(--ag-muted) 62%,
     var(--ag-muted) 100%
   );
-  background-size: 240% 100%;
+  background-size: 250% 100%;
+  background-position: 100% 0;
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: agShimmer 1.8s linear infinite;
+  -webkit-text-fill-color: transparent;
+  animation: agShimmer 1.6s ease-in-out infinite;
 }
 
 .ag-work-chev {
@@ -879,8 +882,8 @@
 }
 
 @keyframes agShimmer {
-  0% { background-position: 120% 0; }
-  100% { background-position: -120% 0; }
+  0% { background-position: 100% 0; }
+  100% { background-position: 0% 0; }
 }
 
 .ag-msg-meta {
@@ -1409,12 +1412,18 @@
   height: 26px;
   flex: 0 1 auto;
   width: auto;
-  min-width: 0;
-  max-width: 260px;
-  padding: 0 4px;
+  min-width: 48px;
+  max-width: calc(100% - 36px);
+  padding: 0 20px 0 6px;
   border: none;
   border-radius: 7px;
-  background: transparent;
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: transparent;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238e96a4' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 5px center;
+  background-size: 11px 11px;
   color: var(--ag-muted);
   font-size: 10.5px;
   font-family: inherit;
@@ -1422,11 +1431,13 @@
   outline: none;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: width 0.12s ease, background-color 0.12s ease, color 0.12s ease;
 }
 
 .ag-model-select:hover,
 .ag-model-select:focus {
-  background: var(--ag-surface-2);
+  background-color: var(--ag-surface-2);
   color: var(--ag-text);
 }
 
