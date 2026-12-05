@@ -27,7 +27,7 @@ import uvicorn
 from starlette.applications import Starlette
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse, StreamingResponse
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from starlette.routing import Route
 
 
@@ -539,7 +539,9 @@ def build_app(state: PersistentAgyBridge) -> Starlette:
     def check_auth(request: Request) -> bool:
         if not state.token:
             return True
-        return request.headers.get("authorization", "") == f"Bearer {state.token}"
+        if request.headers.get("authorization", "") == f"Bearer {state.token}":
+            return True
+        return request.query_params.get("token", "") == state.token
 
     async def health(_request: Request):
         return JSONResponse(
@@ -856,6 +858,54 @@ def build_app(state: PersistentAgyBridge) -> Starlette:
 </script></body></html>"""
         return HTMLResponse(html)
 
+    IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".svg", ".bmp", ".ico"}
+
+    def _safe_file_response(target: Path, allow_any_in_roots: list[Path]):
+        try:
+            resolved = target.resolve()
+        except Exception:
+            return JSONResponse({"ok": False, "error": "Invalid path"}, status_code=400)
+        if not resolved.exists() or not resolved.is_file():
+            return JSONResponse({"ok": False, "error": "File not found"}, status_code=404)
+        in_allowed_root = False
+        for root in allow_any_in_roots:
+            try:
+                resolved.relative_to(root.resolve())
+                in_allowed_root = True
+                break
+            except Exception:
+                continue
+        if not in_allowed_root and resolved.suffix.lower() not in IMAGE_EXTS:
+            return JSONResponse({"ok": False, "error": "Forbidden"}, status_code=403)
+        return FileResponse(str(resolved), headers={"Cache-Control": "private, max-age=300"})
+
+    async def serve_workspace_file(request: Request):
+        if not check_auth(request):
+            return JSONResponse({"ok": False, "error": "Unauthorized"}, status_code=401)
+        rel = request.path_params.get("relpath", "").lstrip("/\\")
+        if not rel:
+            return JSONResponse({"ok": False, "error": "Missing path"}, status_code=400)
+        ws_root = Path(state.workspace)
+        brain_root = Path.home() / ".gemini" / "antigravity-cli" / "brain"
+        return _safe_file_response(ws_root / rel, [ws_root, brain_root])
+
+    async def serve_any_file(request: Request):
+        if not check_auth(request):
+            return JSONResponse({"ok": False, "error": "Unauthorized"}, status_code=401)
+        raw_path = (request.query_params.get("path") or "").strip()
+        if not raw_path:
+            return JSONResponse({"ok": False, "error": "Missing path"}, status_code=400)
+        if raw_path.startswith("file://"):
+            raw_path = raw_path[7:]
+            if len(raw_path) >= 3 and raw_path[0] == "/" and raw_path[2] == ":":
+                raw_path = raw_path[1:]
+        ws_root = Path(state.workspace)
+        brain_root = Path.home() / ".gemini" / "antigravity-cli" / "brain"
+        target = Path(raw_path)
+        if not target.is_absolute():
+            target = ws_root / target
+        return _safe_file_response(target, [ws_root, brain_root])
+
     app = Starlette(
         routes=[
             Route("/health", health, methods=["GET"]),
@@ -863,6 +913,8 @@ def build_app(state: PersistentAgyBridge) -> Starlette:
             Route("/pair-ticket", create_pair_ticket, methods=["POST"]),
             Route("/p/{ticket_id}", redeem_pair_ticket, methods=["GET"]),
             Route("/models", models, methods=["GET"]),
+            Route("/files/{relpath:path}", serve_workspace_file, methods=["GET"]),
+            Route("/file", serve_any_file, methods=["GET"]),
             Route("/reset", reset, methods=["POST"]),
             Route("/reload", reload_agent, methods=["POST"]),
             Route("/chat", chat, methods=["POST"]),

@@ -551,11 +551,40 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           headers: msg.headers || {},
           body: msg.body || undefined,
         });
+        const contentType = response.headers.get("content-type") || "";
+        if (msg.responseType === "dataUrl") {
+          if (!response.ok) {
+            const errText = await response.text().catch(() => "");
+            sendResponse({
+              ok: false,
+              status: response.status,
+              contentType,
+              error: `HTTP ${response.status}: ${errText.slice(0, 240)}`,
+            });
+            return;
+          }
+          const buf = await response.arrayBuffer();
+          const bytes = new Uint8Array(buf);
+          let binary = "";
+          const chunk = 0x8000;
+          for (let i = 0; i < bytes.length; i += chunk) {
+            binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+          }
+          const mime = (contentType.split(";")[0] || "application/octet-stream").trim();
+          sendResponse({
+            ok: true,
+            status: response.status,
+            contentType,
+            dataUrl: `data:${mime};base64,${btoa(binary)}`,
+            error: null,
+          });
+          return;
+        }
         const text = await response.text();
         sendResponse({
           ok: response.ok,
           status: response.status,
-          contentType: response.headers.get("content-type") || "",
+          contentType,
           text,
           error: response.ok ? null : `HTTP ${response.status}: ${text.slice(0, 240)}`,
         });

@@ -310,27 +310,81 @@
     });
   }
 
-  function resolveImageSrc(rawSrc, opts = {}) {
+  function resolveImageCandidates(rawSrc, opts = {}) {
     const src = String(rawSrc || "").trim();
-    if (!src) return "";
-    if (/^(https?:\/\/|data:image\/)/i.test(src)) return src;
+    if (!src) return [];
+    if (/^(https?:\/\/|data:image\/|blob:)/i.test(src)) return [src];
     const base = String(opts.nodeBase || "").replace(/\/+$/, "");
-    if (!base) return "";
+    if (!base) return [];
     const tokQ = opts.nodeToken ? `?token=${encodeURIComponent(opts.nodeToken)}` : "";
+    const tokAmp = opts.nodeToken ? `&token=${encodeURIComponent(opts.nodeToken)}` : "";
+    const out = [];
+    const push = (u) => {
+      if (u && !out.includes(u)) out.push(u);
+    };
     if (src.startsWith("/files/")) {
-      return `${base}${src}${src.includes("?") ? "" : tokQ}`;
+      push(`${base}${src}${src.includes("?") ? "" : tokQ}`);
+      return out;
     }
-    const clean = src.replace(/^file:\/\//i, "");
-    const wsMatch = clean.match(/\/workspace\/(.+)$/i);
+    if (src.startsWith("/file?")) {
+      push(`${base}${src}${src.includes("token=") ? "" : tokAmp}`);
+      return out;
+    }
+    let clean = src.replace(/^file:\/\//i, "");
+    try {
+      clean = decodeURIComponent(clean);
+    } catch {}
+    if (/^\/[A-Za-z]:[\\/]/.test(clean)) clean = clean.slice(1);
+    const norm = clean.replace(/\\/g, "/");
+    const wsMatch = norm.match(/\/workspace\/(.+)$/i);
     if (wsMatch) {
       const rel = wsMatch[1].split("/").map(encodeURIComponent).join("/");
-      return `${base}/files/${rel}${tokQ}`;
+      push(`${base}/files/${rel}${tokQ}`);
     }
-    const baseName = clean.split("/").pop();
-    if (baseName && /\.(png|jpe?g|gif|webp|avif|svg)$/i.test(baseName)) {
-      return `${base}/files/${encodeURIComponent(baseName)}${tokQ}`;
+    if (/^(?:\/|[A-Za-z]:\/)/.test(norm)) {
+      push(`${base}/file?path=${encodeURIComponent(clean)}${tokAmp}`);
     }
-    return "";
+    const baseName = norm.split("/").pop();
+    if (baseName && /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i.test(baseName)) {
+      push(`${base}/files/${encodeURIComponent(baseName)}${tokQ}`);
+    }
+    return out;
+  }
+
+  function resolveImageSrc(rawSrc, opts = {}) {
+    return resolveImageCandidates(rawSrc, opts)[0] || "";
+  }
+
+  function renderInlineImageTag(rawSrc, altText, opts = {}) {
+    const candidates = resolveImageCandidates(rawSrc, opts);
+    if (!candidates.length) return "";
+    const primary = candidates[0];
+    const fallbacks = candidates.slice(1);
+    const safeAlt = escapeHtml(altText || "Image");
+    const safePrimary = escapeHtml(primary);
+    const isInlineData = /^(data:image\/|blob:)/i.test(primary);
+    const base = String(opts.nodeBase || "").replace(/\/+$/, "");
+    const needsProxy = !isInlineData && (primary.startsWith("http://") || (base && primary.startsWith(base)));
+    const fbAttr = fallbacks.length ? ` data-img-fallbacks="${escapeHtml(JSON.stringify(fallbacks))}"` : "";
+    if (isInlineData) {
+      return (
+        `<figure class="ag-md-img-wrap">` +
+        `<img class="ag-md-img" src="${safePrimary}" data-img-href="${safePrimary}" alt="${safeAlt}" loading="lazy" />` +
+        `</figure>`
+      );
+    }
+    if (needsProxy) {
+      return (
+        `<figure class="ag-md-img-wrap">` +
+        `<img class="ag-md-img ag-img-loading" data-proxy-src="${safePrimary}" data-img-href="${safePrimary}"${fbAttr} alt="${safeAlt}" loading="lazy" />` +
+        `</figure>`
+      );
+    }
+    return (
+      `<figure class="ag-md-img-wrap">` +
+      `<img class="ag-md-img" src="${safePrimary}" data-img-href="${safePrimary}" data-proxy-fallback="${safePrimary}"${fbAttr} alt="${safeAlt}" loading="lazy" />` +
+      `</figure>`
+    );
   }
 
   const FILE_TYPE_MAP = {
@@ -548,28 +602,22 @@
     // 1. Markdown images: ![alt](src)
     out = out.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (match, alt, rawUrl) => {
       const unesc = rawUrl.replace(/&amp;/g, "&");
-      const resolved = resolveImageSrc(unesc, opts);
-      if (!resolved) return match;
-      const safeHref = escapeHtml(resolved);
-      return stashHtml(
-        `<a class="ag-md-img-link" href="${safeHref}" target="_blank" rel="noopener noreferrer">` +
-        `<img class="ag-md-img" src="${safeHref}" alt="${alt || "Image"}" loading="lazy" /></a>`
-      );
+      const imgHtml = renderInlineImageTag(unesc, alt || "Image", opts);
+      if (!imgHtml) return match;
+      return stashHtml(imgHtml);
     });
 
     // 2. Markdown links: [label](url) — render filetype pills for file:// links & inline previews for images
     out = out.replace(/\[([^\]]+)\]\(((?:https?:\/\/|file:\/\/)[^\s)]+)\)/g, (match, label, rawUrl) => {
       const unesc = rawUrl.replace(/&amp;/g, "&");
-      const isImg = /\.(png|jpe?g|gif|webp|avif|svg)(\?[^\s)]*)?$/i.test(unesc);
+      const isImg = /\.(png|jpe?g|gif|webp|avif|svg|bmp)(\?[^\s)]*)?$/i.test(unesc);
       if (isImg) {
-        const resolved = resolveImageSrc(unesc, opts);
-        if (resolved) {
-          const safeHref = escapeHtml(resolved);
-          return stashHtml(
-            `<a href="${safeHref}" target="_blank" rel="noopener noreferrer">${label}</a>` +
-            `<a class="ag-md-img-link" href="${safeHref}" target="_blank" rel="noopener noreferrer">` +
-            `<img class="ag-md-img" src="${safeHref}" alt="${label}" loading="lazy" /></a>`
-          );
+        const imgHtml = renderInlineImageTag(unesc, label, opts);
+        if (imgHtml) {
+          const linkHtml = /^file:\/\//i.test(unesc)
+            ? renderFilePill(decodeURIComponent(unesc.replace(/^file:\/\/\/?/i, "")).replace(/#L\d+(?:-L?\d+)?$/, ""), label)
+            : `<a href="${rawUrl}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+          return stashHtml(`${linkHtml}${imgHtml}`);
         }
       }
       if (/^file:\/\//i.test(unesc)) {
@@ -584,13 +632,11 @@
 
     // 3. Bare image URLs (https://.../*.png|jpg|jpeg|gif|webp|avif|svg)
     out = out.replace(
-      /(^|[\s(])(https?:\/\/[^\s<)]+\.(?:png|jpe?g|gif|webp|avif|svg)(?:\?[^\s<)]*)?)/gi,
-      (_, lead, url) =>
-        lead +
-        stashHtml(
-          `<a class="ag-md-img-link" href="${url}" target="_blank" rel="noopener noreferrer">` +
-          `<img class="ag-md-img" src="${url}" alt="Image" loading="lazy" /></a>`
-        )
+      /(^|[\s(])(https?:\/\/[^\s<)]+\.(?:png|jpe?g|gif|webp|avif|svg|bmp)(?:\?[^\s<)]*)?)/gi,
+      (_, lead, url) => {
+        const imgHtml = renderInlineImageTag(url.replace(/&amp;/g, "&"), "Image", opts);
+        return imgHtml ? lead + stashHtml(imgHtml) : lead + url;
+      }
     );
 
     // 4. Bare non-image URLs
@@ -824,6 +870,8 @@
       this.includeContext = false;
       this._oneShotSelectionContext = null;
       this.pendingAttachments = [];
+      this._imageCache = new Map();
+      this._imageInflight = new Map();
       this.abortController = null;
       this.pendingConfirm = null;
       this.isOpen = false;
@@ -1704,6 +1752,12 @@
           }
           return;
         }
+        const imgEl = e.target.closest(".ag-md-img, .ag-attach-thumb");
+        if (imgEl && imgEl.src) {
+          e.preventDefault();
+          this._openImageLightbox(imgEl.src, imgEl.alt || "Image", imgEl.dataset.imgHref || imgEl.src);
+          return;
+        }
         const filePill = e.target.closest("[data-open-file]");
         if (filePill) {
           const fp = filePill.dataset.openFile || "";
@@ -1830,6 +1884,150 @@
       } catch (err) {
         return { ok: false, status: 0, text: "", error: err.message || String(err) };
       }
+    }
+
+    async _proxyFetchMedia(url) {
+      if (!url) return null;
+      if (this._imageCache.has(url)) return this._imageCache.get(url);
+      if (this._imageInflight.has(url)) return this._imageInflight.get(url);
+      const task = (async () => {
+        const headers = {};
+        if (this.config?.apiKey && this._nodeBaseUrl() && url.startsWith(this._nodeBaseUrl())) {
+          headers.Authorization = `Bearer ${this.config.apiKey}`;
+        }
+        if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+          try {
+            const res = await chrome.runtime.sendMessage({
+              type: "AG_PROXY_FETCH",
+              url,
+              method: "GET",
+              headers,
+              responseType: "dataUrl",
+            });
+            if (res?.ok && res.dataUrl && res.dataUrl.startsWith("data:")) {
+              this._imageCache.set(url, res.dataUrl);
+              return res.dataUrl;
+            }
+          } catch {}
+        }
+        try {
+          const res = await fetch(url, { method: "GET", headers });
+          if (!res.ok) return null;
+          const blob = await res.blob();
+          const dataUrl = await new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : null);
+            reader.onerror = () => resolve(null);
+            reader.readAsDataURL(blob);
+          });
+          if (dataUrl) this._imageCache.set(url, dataUrl);
+          return dataUrl;
+        } catch {
+          return null;
+        }
+      })().finally(() => {
+        this._imageInflight.delete(url);
+      });
+      this._imageInflight.set(url, task);
+      return task;
+    }
+
+    _hydrateInlineImages() {
+      const box = this.els?.messages;
+      if (!box) return;
+      const imgs = box.querySelectorAll("img.ag-md-img");
+      for (const img of imgs) {
+        if (img.dataset.agImgBound === "1") continue;
+        img.dataset.agImgBound = "1";
+        const showErr = () => {
+          img.classList.remove("ag-img-loading");
+          img.classList.add("ag-img-failed");
+          const wrap = img.closest(".ag-md-img-wrap");
+          if (wrap && !wrap.querySelector(".ag-md-img-error")) {
+            const chip = document.createElement("div");
+            chip.className = "ag-md-img-error";
+            chip.innerHTML = `<span class="ag-ft-glyph" style="--ft-color:#f472b6">IMG</span><span>${escapeHtml(img.alt || "Image unavailable")}</span>`;
+            wrap.appendChild(chip);
+          }
+        };
+        const tryCandidates = async (urls) => {
+          for (const u of urls) {
+            const dataUrl = await this._proxyFetchMedia(u);
+            if (dataUrl) {
+              img.src = dataUrl;
+              img.classList.remove("ag-img-loading", "ag-img-failed");
+              return true;
+            }
+          }
+          showErr();
+          return false;
+        };
+
+        const proxySrc = img.dataset.proxySrc;
+        let fallbacks = [];
+        try {
+          if (img.dataset.imgFallbacks) fallbacks = JSON.parse(img.dataset.imgFallbacks);
+        } catch {}
+
+        if (proxySrc) {
+          const allUrls = [proxySrc, ...fallbacks];
+          const cached = allUrls.find((u) => this._imageCache.has(u));
+          if (cached) {
+            img.src = this._imageCache.get(cached);
+            img.classList.remove("ag-img-loading");
+          } else {
+            tryCandidates(allUrls);
+          }
+        } else {
+          img.addEventListener("error", () => {
+            const pf = img.dataset.proxyFallback;
+            if (pf && !img.dataset.agProxyRetried) {
+              img.dataset.agProxyRetried = "1";
+              tryCandidates([pf, ...fallbacks]);
+            } else {
+              showErr();
+            }
+          });
+        }
+      }
+    }
+
+    _openImageLightbox(src, alt = "Image", originalHref = "") {
+      if (!this.rootEl || !src) return;
+      const existing = this.rootEl.querySelector(".ag-lightbox");
+      if (existing) existing.remove();
+      const overlay = document.createElement("div");
+      overlay.className = "ag-lightbox";
+      const safeName = String(alt || "image").replace(/[^a-zA-Z0-9._-]+/g, "_") || "image";
+      const canOpenTab = /^https?:\/\//i.test(originalHref);
+      overlay.innerHTML =
+        `<div class="ag-lightbox-bar">` +
+        `<span class="ag-lightbox-title">${escapeHtml(alt || "Image")}</span>` +
+        `<div class="ag-lightbox-actions">` +
+        `<a class="ag-lightbox-btn" href="${escapeHtml(src)}" download="${escapeHtml(safeName)}">Save</a>` +
+        (canOpenTab
+          ? `<a class="ag-lightbox-btn" href="${escapeHtml(originalHref)}" target="_blank" rel="noopener noreferrer">Open</a>`
+          : "") +
+        `<button type="button" class="ag-lightbox-btn ag-lightbox-close" aria-label="Close">&times;</button>` +
+        `</div></div>` +
+        `<div class="ag-lightbox-stage"><img class="ag-lightbox-img" src="${escapeHtml(src)}" alt="${escapeHtml(alt || "Image")}" /></div>`;
+      const close = () => {
+        overlay.remove();
+        document.removeEventListener("keydown", onKey, true);
+      };
+      const onKey = (ev) => {
+        if (ev.key === "Escape") {
+          ev.stopPropagation();
+          close();
+        }
+      };
+      overlay.addEventListener("click", (ev) => {
+        if (ev.target === overlay || ev.target.classList.contains("ag-lightbox-stage") || ev.target.closest(".ag-lightbox-close")) {
+          close();
+        }
+      });
+      document.addEventListener("keydown", onKey, true);
+      this.rootEl.appendChild(overlay);
     }
 
     _generateCleanCode6() {
@@ -3713,6 +3911,7 @@
         }
         box.appendChild(row);
       }
+      this._hydrateInlineImages();
       if (newlyCompletedRow && newlyCompletedRow.offsetHeight > box.clientHeight * 0.75) {
         newlyCompletedRow.scrollIntoView({ behavior: "smooth", block: "start" });
       } else {
