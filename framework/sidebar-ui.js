@@ -7,6 +7,11 @@
   "use strict";
 
   const UPDATE_REPO = "LaikaXvi/antigravity-slideout";
+  const FB_PROJECT_ID = "bm-01-bde63";
+  const FB_API_KEY = "AIzaSyAH88jLmfYbD57DxpRr2y24NmsdHz8mZsI";
+  const FB_AUTH_BASE = "https://identitytoolkit.googleapis.com/v1";
+  const FB_TOKEN_URL = `https://securetoken.googleapis.com/v1/token?key=${FB_API_KEY}`;
+  const FB_FS_BASE = `https://firestore.googleapis.com/v1/projects/${FB_PROJECT_ID}/databases/(default)/documents`;
   const DEFAULT_BRIDGE_MODEL_LABEL = "Gemini Neon (medium)";
   const MODEL_PRESETS = [
     { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash" },
@@ -926,7 +931,7 @@
         mentionOnly: false,
       };
       this.nodeUsers = [];
-      this.authSession = { sessionToken: "", account: null };
+      this.authSession = { sessionToken: "", refreshToken: "", expiresAt: 0, account: null };
       this.includeContext = false;
       this._oneShotSelectionContext = null;
       this.pendingAttachments = [];
@@ -986,6 +991,8 @@
       if (saved.agAuthSession && typeof saved.agAuthSession === "object") {
         this.authSession = {
           sessionToken: saved.agAuthSession.sessionToken || "",
+          refreshToken: saved.agAuthSession.refreshToken || "",
+          expiresAt: Number(saved.agAuthSession.expiresAt || 0),
           account: saved.agAuthSession.account || null,
         };
       }
@@ -1058,7 +1065,7 @@
       ) {
         this._refreshModels().catch(() => {});
       }
-      if (this.config.adapter === "http" && this.authSession?.sessionToken) {
+      if (this.authSession?.sessionToken) {
         this._verifyAuthSession().catch(() => {});
       }
     }
@@ -1131,14 +1138,13 @@
                 <div class="ag-auth-gate-sub">Sign in or create an account to continue</div>
               </div>
             </div>
-            <div class="ag-auth-gate-nodebar" id="agGateNodeStatus">Node: Not configured</div>
             <div class="ag-field">
-              <label for="agGateUserInput">Username</label>
-              <input id="agGateUserInput" type="text" maxlength="27" placeholder="Enter a username" autocomplete="username" />
+              <label for="agGateUserInput">Email</label>
+              <input id="agGateUserInput" type="email" maxlength="120" placeholder="you@example.com" autocomplete="email" />
             </div>
             <div class="ag-field">
               <label for="agGatePassInput">Password</label>
-              <input id="agGatePassInput" type="password" placeholder="At least 4 characters" autocomplete="current-password" />
+              <input id="agGatePassInput" type="password" placeholder="At least 6 characters" autocomplete="current-password" />
             </div>
             <div class="ag-share-row">
               <button type="button" class="ag-btn ag-btn-primary" id="agGateLoginBtn">Sign In</button>
@@ -1146,18 +1152,8 @@
             </div>
             <div class="ag-auth-status" id="agGateStatus"></div>
             <div class="ag-share-qr-hint" style="text-align:left">
-              Syncs your UserID, #XXXX tag, and settings across sessions. First account on a node gets the Developer role.
+              Your UserID, 4-digit tag, color, and settings sync across all your devices automatically.
             </div>
-            <details class="ag-auth-gate-details">
-              <summary>Connect / Pair to a Node</summary>
-              <div class="ag-field">
-                <label for="agGatePairInput">6-char code, short link, or agpair://</label>
-                <div class="ag-quick-pair-row">
-                  <input id="agGatePairInput" type="text" placeholder="e.g. k7m4p9 or agpair://…" />
-                  <button type="button" class="ag-btn ag-btn-primary" id="agGatePairBtn">Pair</button>
-                </div>
-              </div>
-            </details>
           </div>
         </div>
 
@@ -1258,19 +1254,19 @@
                   </div>
                   <div id="agAuthSignedOut">
                     <div class="ag-field">
-                      <label for="agAuthUserInput">Account Username</label>
-                      <input id="agAuthUserInput" type="text" maxlength="27" placeholder="Enter a username" autocomplete="username" />
+                      <label for="agAuthUserInput">Email</label>
+                      <input id="agAuthUserInput" type="email" maxlength="120" placeholder="you@example.com" autocomplete="email" />
                     </div>
                     <div class="ag-field" style="margin-top:6px">
                       <label for="agAuthPassInput">Password</label>
-                      <input id="agAuthPassInput" type="password" placeholder="At least 4 characters" autocomplete="current-password" />
+                      <input id="agAuthPassInput" type="password" placeholder="At least 6 characters" autocomplete="current-password" />
                     </div>
                     <div class="ag-share-row" style="margin-top:8px">
                       <button type="button" class="ag-btn ag-btn-primary" id="agAuthLoginBtn">Sign In</button>
                       <button type="button" class="ag-btn" id="agAuthRegisterBtn">Create Account</button>
                     </div>
                     <div class="ag-share-qr-hint" style="text-align:left;margin-top:6px">
-                      Syncs your UserID, #XXXX tag &amp; theme across sessions. First account on a node gets the Developer role.
+                      Sign in with Firebase to sync your UserID, #XXXX tag &amp; theme across devices.
                     </div>
                   </div>
                   <div id="agAuthSignedIn" hidden>
@@ -3356,78 +3352,199 @@
       }
     }
 
-    async _verifyAuthSession() {
-      const base = this._nodeBaseUrl();
-      if (!base || !this.authSession?.sessionToken) return;
+    _fbDocToAccount(doc, fallbackUid = "", fallbackEmail = "") {
+      const f = doc?.fields || {};
+      const str = (k, fb = "") => (f[k] && typeof f[k].stringValue === "string" ? f[k].stringValue : fb);
+      const uid = str("uid", fallbackUid);
+      const tag = str("tag", tagForUserId(uid));
+      const email = str("email", fallbackEmail);
+      const username = cleanBaseUsername(str("username", email.split("@")[0] || "Client")) || "Client";
+      const displayName = str("displayName", `${username}#${tag}`);
+      const color = str("color", colorForUserId(uid));
+      const role = str("role", "member").toLowerCase();
+      const rawGroups = f?.groups?.arrayValue?.values;
+      const groups = Array.isArray(rawGroups) ? rawGroups.map((v) => v?.stringValue).filter(Boolean) : ["members"];
+      let settings = {};
       try {
-        const res = await this._proxyFetch(`${base}/auth/me`, { method: "GET", headers: this._authHeaders() });
-        if (res?.status === 401) {
-          this.authSession = { sessionToken: "", account: null };
-          await this.storage.set({ agAuthSession: this.authSession });
-          this._renderAuthUI();
-          return;
+        settings = JSON.parse(str("settingsJson", "{}")) || {};
+      } catch {}
+      const perms =
+        role === "developer" || role === "owner"
+          ? ["chat", "execute_tools", "manage_users", "manage_roles", "host_controls"]
+          : ["chat"];
+      return { id: uid, tag, username, displayName, email, color, role, groups, permissions: perms, settings };
+    }
+
+    async _fbRefreshIdToken() {
+      if (!this.authSession?.refreshToken) return false;
+      try {
+        const res = await this._proxyFetch(FB_TOKEN_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: `grant_type=refresh_token&refresh_token=${encodeURIComponent(this.authSession.refreshToken)}`,
+        });
+        if (!res?.ok || !res.text) return false;
+        const d = JSON.parse(res.text);
+        if (!d?.id_token) return false;
+        this.authSession.sessionToken = d.id_token;
+        this.authSession.refreshToken = d.refresh_token || this.authSession.refreshToken;
+        this.authSession.expiresAt = Date.now() + Number(d.expires_in || 3600) * 1000;
+        await this.storage.set({ agAuthSession: this.authSession });
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    async _fbEnsureFreshToken() {
+      if (!this.authSession?.sessionToken) return false;
+      if (this.authSession.expiresAt && Date.now() > this.authSession.expiresAt - 180_000) {
+        return await this._fbRefreshIdToken();
+      }
+      return true;
+    }
+
+    async _fbLoadOrCreateUserDoc(uid, email, idToken, isSignUp = false) {
+      const docUrl = `${FB_FS_BASE}/users/${encodeURIComponent(uid)}`;
+      const headers = { Authorization: `Bearer ${idToken}` };
+      try {
+        const getRes = await this._proxyFetch(docUrl, { method: "GET", headers });
+        if (getRes?.ok && getRes.text) {
+          return this._fbDocToAccount(JSON.parse(getRes.text), uid, email);
         }
-        if (!res?.ok || !res.text) return;
-        const data = JSON.parse(res.text);
-        if (data?.ok && data.account) {
-          this.authSession.account = data.account;
+        if (getRes?.status === 404 || isSignUp) {
+          const tag = tagForUserId(uid);
+          const username = cleanBaseUsername(this.userProfile?.name || email.split("@")[0] || "Client") || "Client";
+          const color = colorForUserId(uid, this.userProfile?.color);
+          const settingsObj = {
+            groupMode: Boolean(this.userProfile?.groupMode),
+            mentionOnly: Boolean(this.userProfile?.mentionOnly),
+            theme: this._getThemeConfig(),
+          };
+          const body = {
+            fields: {
+              uid: { stringValue: uid },
+              tag: { stringValue: tag },
+              username: { stringValue: username },
+              displayName: { stringValue: `${username}#${tag}` },
+              email: { stringValue: email || "" },
+              color: { stringValue: color },
+              role: { stringValue: "member" },
+              groups: { arrayValue: { values: [{ stringValue: "members" }] } },
+              settingsJson: { stringValue: JSON.stringify(settingsObj) },
+              updatedAt: { integerValue: String(Date.now()) },
+            },
+          };
+          const putRes = await this._proxyFetch(docUrl, {
+            method: "PATCH",
+            headers: { ...headers, "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          });
+          if (putRes?.ok && putRes.text) {
+            return this._fbDocToAccount(JSON.parse(putRes.text), uid, email);
+          }
+        }
+      } catch {}
+      const tag = tagForUserId(uid);
+      const username = cleanBaseUsername(this.userProfile?.name || email.split("@")[0] || "Client") || "Client";
+      return {
+        id: uid,
+        tag,
+        username,
+        displayName: `${username}#${tag}`,
+        email,
+        color: colorForUserId(uid, this.userProfile?.color),
+        role: "member",
+        groups: ["members"],
+        permissions: ["chat"],
+        settings: {},
+      };
+    }
+
+    async _verifyAuthSession() {
+      if (!this.authSession?.sessionToken) return;
+      const ok = await this._fbEnsureFreshToken();
+      if (!ok) {
+        this.authSession = { sessionToken: "", refreshToken: "", expiresAt: 0, account: null };
+        await this.storage.set({ agAuthSession: this.authSession });
+        this._renderAuthUI();
+        return;
+      }
+      try {
+        const res = await this._proxyFetch(`${FB_AUTH_BASE}/accounts:lookup?key=${FB_API_KEY}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ idToken: this.authSession.sessionToken }),
+        });
+        if (!res?.ok) {
+          const refreshed = await this._fbRefreshIdToken();
+          if (!refreshed) {
+            this.authSession = { sessionToken: "", refreshToken: "", expiresAt: 0, account: null };
+            await this.storage.set({ agAuthSession: this.authSession });
+            this._renderAuthUI();
+            return;
+          }
+        }
+        const uid = this.authSession.account?.id;
+        const email = this.authSession.account?.email || "";
+        if (uid) {
+          const acc = await this._fbLoadOrCreateUserDoc(uid, email, this.authSession.sessionToken, false);
+          this.authSession.account = acc;
           await this.storage.set({ agAuthSession: this.authSession });
-          this._applyAccountToLocal(data.account);
+          this._applyAccountToLocal(acc);
           this._renderAuthUI();
         }
       } catch {}
     }
 
     async _doAuth(mode, fromGate = false) {
-      const base = this._nodeBaseUrl();
-      if (this.config.adapter !== "http" || !base) {
-        this._setAuthStatus("Pair or connect to an Android Node below first.", "err");
-        return;
-      }
       const uEl = fromGate ? this.els?.gateUserInput : this.els?.authUserInput;
       const pEl = fromGate ? this.els?.gatePassInput : this.els?.authPassInput;
-      const username = cleanBaseUsername(uEl?.value || "");
+      const email = (uEl?.value || "").trim();
       const password = pEl?.value || "";
-      if (!username || !password) {
-        this._setAuthStatus("Enter username and password.", "err");
+      if (!email || !email.includes("@")) {
+        this._setAuthStatus("Enter a valid email address.", "err");
         return;
       }
-      this._setAuthStatus(mode === "register" ? "Creating account…" : "Signing in…");
+      if (password.length < 6) {
+        this._setAuthStatus("Password must be at least 6 characters.", "err");
+        return;
+      }
+      this._setAuthStatus(mode === "register" ? "Creating Firebase account…" : "Signing in…");
       try {
-        const payload = mode === "register"
-          ? {
-              username,
-              password,
-              color: this.userProfile.color,
-              clientId: this.userProfile.id,
-              tag: this.userProfile.tag,
-              settings: {
-                groupMode: Boolean(this.userProfile.groupMode),
-                mentionOnly: Boolean(this.userProfile.mentionOnly),
-                theme: this._getThemeConfig(),
-              },
-            }
-          : { username, password };
-        const res = await this._proxyFetch(`${base}/auth/${mode}`, {
+        const endpoint =
+          mode === "register"
+            ? `${FB_AUTH_BASE}/accounts:signUp?key=${FB_API_KEY}`
+            : `${FB_AUTH_BASE}/accounts:signInWithPassword?key=${FB_API_KEY}`;
+        const res = await this._proxyFetch(endpoint, {
           method: "POST",
-          headers: this._authHeaders({ "Content-Type": "application/json" }),
-          body: JSON.stringify(payload),
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, password, returnSecureToken: true }),
         });
         const data = res?.text ? JSON.parse(res.text) : null;
-        if (!res?.ok || !data?.ok) {
-          this._setAuthStatus(data?.error || `HTTP ${res?.status || "error"}`, "err");
+        if (!res?.ok || !data?.idToken) {
+          const code = data?.error?.message || `HTTP ${res?.status || "error"}`;
+          this._setAuthStatus(String(code).replace(/_/g, " "), "err");
           return;
         }
-        this.authSession = { sessionToken: data.sessionToken, account: data.account };
+        const uid = data.localId;
+        const idToken = data.idToken;
+        const acc = await this._fbLoadOrCreateUserDoc(uid, data.email || email, idToken, mode === "register");
+        this.authSession = {
+          sessionToken: idToken,
+          refreshToken: data.refreshToken || "",
+          expiresAt: Date.now() + Number(data.expiresIn || 3600) * 1000,
+          account: acc,
+        };
         await this.storage.set({ agAuthSession: this.authSession });
         if (pEl) pEl.value = "";
-        this._applyAccountToLocal(data.account);
+        this._applyAccountToLocal(acc);
         this._renderAuthUI();
         this._refreshModels().catch(() => {});
         this._syncNodeConversations().catch(() => {});
         await this._refreshNodeUsers();
         this._setAuthStatus(
-          mode === "register" ? `Account created (${data.account.role.toUpperCase()})` : "Signed in & settings synced",
+          mode === "register" ? `Account created (${acc.displayName})` : "Signed in & settings synced",
           "ok"
         );
       } catch (err) {
@@ -3436,30 +3553,46 @@
     }
 
     async _pushSettingsToAccount(showStatus = false) {
-      const base = this._nodeBaseUrl();
-      if (this.config.adapter !== "http" || !base || !this.authSession?.sessionToken) return;
+      if (!this.authSession?.sessionToken || !this.authSession?.account?.id) return;
+      await this._fbEnsureFreshToken();
+      const uid = this.authSession.account.id;
+      const tag = this.userProfile.tag || tagForUserId(uid);
+      const username = cleanBaseUsername(this.userProfile.name || this.authSession.account.username || "Client") || "Client";
+      const displayName = `${username}#${tag}`;
+      const settingsObj = {
+        groupMode: Boolean(this.userProfile.groupMode),
+        mentionOnly: Boolean(this.userProfile.mentionOnly),
+        theme: this._getThemeConfig(),
+      };
+      const mask = ["username", "displayName", "tag", "color", "settingsJson", "updatedAt"]
+        .map((f) => `updateMask.fieldPaths=${encodeURIComponent(f)}`)
+        .join("&");
       try {
-        const res = await this._proxyFetch(`${base}/auth/settings`, {
-          method: "POST",
-          headers: this._authHeaders({ "Content-Type": "application/json" }),
+        const res = await this._proxyFetch(`${FB_FS_BASE}/users/${encodeURIComponent(uid)}?${mask}`, {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${this.authSession.sessionToken}`,
+            "Content-Type": "application/json",
+          },
           body: JSON.stringify({
-            color: this.userProfile.color,
-            username: this.userProfile.name,
-            settings: {
-              groupMode: Boolean(this.userProfile.groupMode),
-              mentionOnly: Boolean(this.userProfile.mentionOnly),
-              theme: this._getThemeConfig(),
+            fields: {
+              username: { stringValue: username },
+              displayName: { stringValue: displayName },
+              tag: { stringValue: tag },
+              color: { stringValue: this.userProfile.color || colorForUserId(uid) },
+              settingsJson: { stringValue: JSON.stringify(settingsObj) },
+              updatedAt: { integerValue: String(Date.now()) },
             },
           }),
         });
-        const data = res?.text ? JSON.parse(res.text) : null;
-        if (res?.ok && data?.ok && data.account) {
-          this.authSession.account = data.account;
+        if (res?.ok && res.text) {
+          const acc = this._fbDocToAccount(JSON.parse(res.text), uid, this.authSession.account.email);
+          this.authSession.account = acc;
           await this.storage.set({ agAuthSession: this.authSession });
           this._renderAuthUI();
-          if (showStatus) this._setAuthStatus("Settings synced to account.", "ok");
+          if (showStatus) this._setAuthStatus("Settings synced to Firebase.", "ok");
         } else if (showStatus) {
-          this._setAuthStatus(data?.error || "Sync failed", "err");
+          this._setAuthStatus(`Sync failed (HTTP ${res?.status || "error"})`, "err");
         }
       } catch (err) {
         if (showStatus) this._setAuthStatus(`Sync failed: ${err.message || err}`, "err");
@@ -3467,13 +3600,7 @@
     }
 
     async _logoutAccount() {
-      const base = this._nodeBaseUrl();
-      if (base && this.authSession?.sessionToken) {
-        try {
-          await this._proxyFetch(`${base}/auth/logout`, { method: "POST", headers: this._authHeaders() });
-        } catch {}
-      }
-      this.authSession = { sessionToken: "", account: null };
+      this.authSession = { sessionToken: "", refreshToken: "", expiresAt: 0, account: null };
       await this.storage.set({ agAuthSession: this.authSession });
       this._renderAuthUI();
       this._setAuthStatus("Signed out.");
@@ -3481,19 +3608,23 @@
 
     async _refreshNodeAccounts() {
       const listEl = this.els?.accountRolesList;
-      const base = this._nodeBaseUrl();
-      if (!listEl || !base) return;
+      if (!listEl || !this.authSession?.sessionToken) return;
+      await this._fbEnsureFreshToken();
       try {
-        const res = await this._proxyFetch(`${base}/auth/accounts`, { method: "GET", headers: this._authHeaders() });
+        const res = await this._proxyFetch(`${FB_FS_BASE}/users?pageSize=100`, {
+          method: "GET",
+          headers: { Authorization: `Bearer ${this.authSession.sessionToken}` },
+        });
         if (!res?.ok || !res.text) return;
         const data = JSON.parse(res.text);
-        const accounts = Array.isArray(data.accounts) ? data.accounts : [];
-        if (!accounts.length) {
+        const docs = Array.isArray(data.documents) ? data.documents : [];
+        if (!docs.length) {
           listEl.innerHTML = `<div class="ag-share-qr-hint">No accounts yet.</div>`;
           return;
         }
-        listEl.innerHTML = accounts
-          .map((a) => {
+        listEl.innerHTML = docs
+          .map((doc) => {
+            const a = this._fbDocToAccount(doc);
             const col = colorForUserId(a.id, a.color);
             const r = String(a.role || "member").toLowerCase();
             return (
@@ -3515,21 +3646,32 @@
     }
 
     async _setAccountRole(accountId, role) {
-      const base = this._nodeBaseUrl();
-      if (!base || !accountId) return;
+      if (!this.authSession?.sessionToken || !accountId) return;
+      await this._fbEnsureFreshToken();
+      const grp = role === "developer" ? "developers" : `${role}s`;
+      const mask = "updateMask.fieldPaths=role&updateMask.fieldPaths=groups&updateMask.fieldPaths=updatedAt";
       try {
-        const res = await this._proxyFetch(`${base}/auth/role`, {
-          method: "POST",
-          headers: this._authHeaders({ "Content-Type": "application/json" }),
-          body: JSON.stringify({ accountId, role }),
+        const res = await this._proxyFetch(`${FB_FS_BASE}/users/${encodeURIComponent(accountId)}?${mask}`, {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${this.authSession.sessionToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            fields: {
+              role: { stringValue: role },
+              groups: { arrayValue: { values: [{ stringValue: grp }] } },
+              updatedAt: { integerValue: String(Date.now()) },
+            },
+          }),
         });
-        const data = res?.text ? JSON.parse(res.text) : null;
-        if (!res?.ok || !data?.ok) {
-          this._setAuthStatus(data?.error || `HTTP ${res?.status || "error"}`, "err");
+        if (!res?.ok || !res.text) {
+          this._setAuthStatus(`Role update denied (HTTP ${res?.status || "error"})`, "err");
         } else {
-          this._setAuthStatus(`Updated ${data.account?.displayName || accountId} → ${role.toUpperCase()}`, "ok");
+          const acc = this._fbDocToAccount(JSON.parse(res.text), accountId);
+          this._setAuthStatus(`Updated ${acc.displayName} → ${role.toUpperCase()}`, "ok");
           if (this.authSession?.account?.id === accountId) {
-            this.authSession.account = data.account;
+            this.authSession.account = acc;
             await this.storage.set({ agAuthSession: this.authSession });
             this._renderAuthUI();
           }
