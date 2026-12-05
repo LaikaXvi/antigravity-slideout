@@ -23,7 +23,7 @@ A zero-dependency **HTML / CSS / JS** slide-out sidebar framework and Chromium M
 Run the zero-dependency companion server on your machine:
 
 ```bash
-python server/tool_server.py --root "C:\Users\Layla Branom\Documents\remote" --port 8765
+python server/tool_server.py --root "C:\path\to\your\workspace" --port 8765
 ```
 
 It prints a one-time bearer token. In the slide-out's **Settings**:

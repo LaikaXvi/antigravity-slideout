@@ -1208,7 +1208,7 @@
                   <div id="agAuthSignedOut">
                     <div class="ag-field">
                       <label for="agAuthUserInput">Account Username</label>
-                      <input id="agAuthUserInput" type="text" maxlength="27" placeholder="e.g. Layla" autocomplete="username" />
+                      <input id="agAuthUserInput" type="text" maxlength="27" placeholder="Enter a username" autocomplete="username" />
                     </div>
                     <div class="ag-field" style="margin-top:6px">
                       <label for="agAuthPassInput">Password</label>
@@ -1241,7 +1241,7 @@
                 </div>
                 <div class="ag-field">
                   <label for="agProfileNameInput">Display Username</label>
-                  <input id="agProfileNameInput" type="text" maxlength="27" placeholder="e.g. Layla" />
+                  <input id="agProfileNameInput" type="text" maxlength="27" placeholder="Enter a username" />
                   <div class="ag-share-qr-hint" id="agProfileIdMeta" style="text-align:left">Tag: #0000 · ID: —</div>
                 </div>
                 <div class="ag-field">
