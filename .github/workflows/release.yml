@@ -101,6 +101,15 @@ jobs:
             const id = hash.split("").map(c => String.fromCharCode(97 + parseInt(c, 16))).join("");
             console.log(id);
           ')
+          EXT_ID="$EXT_ID" node -e '
+            const fs = require("fs");
+            const v = JSON.parse(fs.readFileSync("version.json", "utf8"));
+            v.hasCrx = true;
+            v.extensionId = process.env.EXT_ID;
+            v.crxUrl = `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/latest/antigravity-slideout.crx`;
+            v.updatesXmlUrl = `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/latest/updates.xml`;
+            fs.writeFileSync("version.json", JSON.stringify(v, null, 2) + "\n");
+          '
           cat > updates.xml <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <gupdate xmlns="http://www.google.com/update2/response" protocol="2.0">

@@ -1717,3 +1717,23 @@
 .ag-title-rename-input {
   max-width: 220px;
 }
+
+
+/* ── Auto-Update Download Banner ────────────────────────────────────── */
+.ag-update-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  background: var(--ag-surface-2);
+  border-bottom: 1px solid var(--ag-border);
+  color: var(--ag-accent);
+  font-size: 11px;
+  font-weight: 600;
+  flex: 0 0 auto;
+}
+
+.ag-update-banner[hidden] {
+  display: none;
+}

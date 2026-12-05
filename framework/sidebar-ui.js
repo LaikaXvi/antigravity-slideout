@@ -705,6 +705,11 @@
           </div>
         </section>
 
+        <div class="ag-update-banner" id="agUpdateBanner" hidden>
+          <span id="agUpdateBannerText"></span>
+          <button type="button" class="ag-pill-x" id="agUpdateBannerClose" aria-label="Dismiss">&times;</button>
+        </div>
+
         <div class="ag-messages" id="agMessages"></div>
 
         <div class="ag-confirm-bar" id="agConfirmBar" hidden>
@@ -820,6 +825,9 @@
         saveSettingsBtn: $("#agSaveSettingsBtn"),
         versionLabel: $("#agVersionLabel"),
         checkUpdateBtn: $("#agCheckUpdateBtn"),
+        updateBanner: $("#agUpdateBanner"),
+        updateBannerText: $("#agUpdateBannerText"),
+        updateBannerClose: $("#agUpdateBannerClose"),
         messages: $("#agMessages"),
         confirmBar: $("#agConfirmBar"),
         confirmTitle: $("#agConfirmTitle"),
@@ -1045,6 +1053,9 @@
       });
 
       els.checkUpdateBtn.addEventListener("click", () => this._checkForUpdates());
+      els.updateBannerClose?.addEventListener("click", () => {
+        if (this.els?.updateBanner) this.els.updateBanner.hidden = true;
+      });
       els.allowBtn.addEventListener("click", () => this._resolveConfirm(true));
       els.denyBtn.addEventListener("click", () => this._resolveConfirm(false));
 
@@ -2330,12 +2341,27 @@
       chrome.runtime.sendMessage({ type: "AG_SLIDEOUT_STATE", open: Boolean(isOpen) }).catch?.(() => {});
     }
 
+    _triggerAutoUpdateOnOpen() {
+      if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) return;
+      chrome.runtime.sendMessage({ type: "AG_AUTO_UPDATE_ON_OPEN" }, (res) => {
+        if (chrome.runtime.lastError || !res) return;
+        if (res.downloading && this.els?.updateBanner && this.els?.updateBannerText) {
+          this.els.updateBannerText.textContent =
+            `Downloading v${res.latest} (${res.filename || "." + res.fileType})…`;
+          this.els.updateBanner.hidden = false;
+        }
+      });
+    }
+
     open(opts = {}) {
       if (!this.rootEl) return;
       this.isOpen = true;
       this.rootEl.classList.add("ag-open");
       this._syncBrowserRelay();
-      if (!opts?.silent) this._notifySlideoutState(true);
+      if (!opts?.silent) {
+        this._notifySlideoutState(true);
+        this._triggerAutoUpdateOnOpen();
+      }
       this._scrollToBottom();
       if (!this.abortController) {
         this.storage

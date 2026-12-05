@@ -71,6 +71,8 @@ async function checkForUpdates() {
       agLatestRelease: {
         version: data.version || current,
         downloadUrl: data.downloadUrl || "",
+        crxUrl: data.crxUrl || "",
+        hasCrx: Boolean(data.hasCrx && data.crxUrl),
         hasUpdate,
         checkedAt: Date.now(),
       },
@@ -87,7 +89,14 @@ async function checkForUpdates() {
         title: "Toggle Antigravity Slide-Out (Alt+Shift+A)",
       });
     }
-    return { current, latest: data.version, hasUpdate, downloadUrl: data.downloadUrl };
+    return {
+      current,
+      latest: data.version,
+      hasUpdate,
+      downloadUrl: data.downloadUrl || "",
+      crxUrl: data.crxUrl || "",
+      hasCrx: Boolean(data.hasCrx && data.crxUrl),
+    };
   } catch {
     return null;
   }
@@ -469,7 +478,51 @@ async function autoStartRelayFromStorage() {
 
 autoStartRelayFromStorage();
 
+let lastOpenUpdateCheckAt = 0;
+
+async function checkAndAutoDownloadUpdate(force = false) {
+  const now = Date.now();
+  if (!force && now - lastOpenUpdateCheckAt < 60000) {
+    return { skipped: true };
+  }
+  lastOpenUpdateCheckAt = now;
+  const info = await checkForUpdates();
+  if (!info || !info.hasUpdate || !info.latest) {
+    return info || { hasUpdate: false };
+  }
+  const saved = await chrome.storage.local.get("agLastDownloadedVersion");
+  if (!force && saved?.agLastDownloadedVersion === info.latest) {
+    return { ...info, alreadyDownloaded: true };
+  }
+  const useCrx = Boolean(info.hasCrx && info.crxUrl);
+  const url = useCrx ? info.crxUrl : info.downloadUrl;
+  if (!url || !chrome.downloads?.download) {
+    return { ...info, downloading: false };
+  }
+  const ext = useCrx ? "crx" : "zip";
+  const filename = `antigravity-slideout-v${info.latest}.${ext}`;
+  try {
+    const downloadId = await chrome.downloads.download({
+      url: `${url}?t=${Date.now()}`,
+      filename,
+      conflictAction: "overwrite",
+      saveAs: false,
+    });
+    await chrome.storage.local.set({ agLastDownloadedVersion: info.latest });
+    return { ...info, downloading: true, downloadId, filename, fileType: ext };
+  } catch (err) {
+    return { ...info, downloading: false, error: err?.message || String(err) };
+  }
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.type === "AG_AUTO_UPDATE_ON_OPEN") {
+    checkAndAutoDownloadUpdate(Boolean(msg.force))
+      .then((res) => sendResponse(res || { hasUpdate: false }))
+      .catch((err) => sendResponse({ hasUpdate: false, error: err?.message || String(err) }));
+    return true;
+  }
+
   if (msg?.type === "AG_SLIDEOUT_STATE") {
     setSlideoutGlobalState(Boolean(msg.open), sender?.tab?.id || null);
     sendResponse({ ok: true });
