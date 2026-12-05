@@ -1045,6 +1045,7 @@
       this._bindElements();
       this._bindEvents();
       this._syncSettingsUI();
+      this._renderAuthUI();
 
       parent.appendChild(this.hostEl);
       this._renderMessages();
@@ -1109,6 +1110,56 @@
             </button>
           </div>
         </header>
+
+        <div class="ag-auth-gate" id="agAuthGate" role="dialog" aria-modal="true" aria-label="Sign in to Antigravity">
+          <div class="ag-auth-gate-card">
+            <button type="button" class="ag-icon-btn ag-auth-gate-close" id="agGateCloseBtn" title="Close sidebar" aria-label="Close">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+            <div class="ag-auth-gate-brand">
+              <div class="ag-auth-gate-logo" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="5 17 12 5 19 17"></polyline>
+                  <circle cx="12" cy="15.5" r="1.4" fill="currentColor" stroke="none"></circle>
+                </svg>
+              </div>
+              <div>
+                <div class="ag-auth-gate-title">Antigravity</div>
+                <div class="ag-auth-gate-sub">Sign in or create an account to continue</div>
+              </div>
+            </div>
+            <div class="ag-auth-gate-nodebar" id="agGateNodeStatus">Node: Not configured</div>
+            <div class="ag-field">
+              <label for="agGateUserInput">Username</label>
+              <input id="agGateUserInput" type="text" maxlength="27" placeholder="Enter a username" autocomplete="username" />
+            </div>
+            <div class="ag-field">
+              <label for="agGatePassInput">Password</label>
+              <input id="agGatePassInput" type="password" placeholder="At least 4 characters" autocomplete="current-password" />
+            </div>
+            <div class="ag-share-row">
+              <button type="button" class="ag-btn ag-btn-primary" id="agGateLoginBtn">Sign In</button>
+              <button type="button" class="ag-btn" id="agGateRegisterBtn">Create Account</button>
+            </div>
+            <div class="ag-auth-status" id="agGateStatus"></div>
+            <div class="ag-share-qr-hint" style="text-align:left">
+              Syncs your UserID, #XXXX tag, and settings across sessions. First account on a node gets the Developer role.
+            </div>
+            <details class="ag-auth-gate-details">
+              <summary>Connect / Pair to a Node</summary>
+              <div class="ag-field">
+                <label for="agGatePairInput">6-char code, short link, or agpair://</label>
+                <div class="ag-quick-pair-row">
+                  <input id="agGatePairInput" type="text" placeholder="e.g. k7m4p9 or agpair://…" />
+                  <button type="button" class="ag-btn ag-btn-primary" id="agGatePairBtn">Pair</button>
+                </div>
+              </div>
+            </details>
+          </div>
+        </div>
 
         <div class="ag-drawer-layer" id="agDrawerLayer" aria-hidden="true">
           <div class="ag-drawer-backdrop" id="agDrawerBackdrop"></div>
@@ -1526,6 +1577,16 @@
         authRolesBox: $("#agAuthRolesBox"),
         refreshAccountsBtn: $("#agRefreshAccountsBtn"),
         accountRolesList: $("#agAccountRolesList"),
+        authGate: $("#agAuthGate"),
+        gateCloseBtn: $("#agGateCloseBtn"),
+        gateNodeStatus: $("#agGateNodeStatus"),
+        gateUserInput: $("#agGateUserInput"),
+        gatePassInput: $("#agGatePassInput"),
+        gateLoginBtn: $("#agGateLoginBtn"),
+        gateRegisterBtn: $("#agGateRegisterBtn"),
+        gateStatus: $("#agGateStatus"),
+        gatePairInput: $("#agGatePairInput"),
+        gatePairBtn: $("#agGatePairBtn"),
         userColorSwatches: $("#agUserColorSwatches"),
         groupModeCheck: $("#agGroupModeCheck"),
         mentionOnlyCheck: $("#agMentionOnlyCheck"),
@@ -2056,7 +2117,10 @@
 
     async _proxyFetch(url, options = {}) {
       const method = options.method || "GET";
-      const headers = options.headers || {};
+      const headers = { ...(options.headers || {}) };
+      if (this.authSession?.sessionToken && !headers["X-AG-Session"] && (headers["Authorization"] || headers["authorization"])) {
+        headers["X-AG-Session"] = this.authSession.sessionToken;
+      }
       const body = options.body;
       if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
         try {
@@ -2841,7 +2905,11 @@
     async _refreshModels() {
       let live = [];
       if (this.config.adapter === "http" && this.adapters?.listBridgeModels && this.config.endpointUrl) {
-        live = await this.adapters.listBridgeModels(this.config.endpointUrl, this.config.apiKey);
+        live = await this.adapters.listBridgeModels(
+          this.config.endpointUrl,
+          this.config.apiKey,
+          this.authSession?.sessionToken || ""
+        );
       } else if (this.config.adapter === "gemini" && this.adapters?.listGeminiModels && this.config.apiKey) {
         live = await this.adapters.listGeminiModels(this.config.apiKey);
       }
@@ -3125,8 +3193,26 @@
       });
       els?.saveProfileBtn?.addEventListener("click", () => this._saveUserProfile());
       els?.refreshUsersBtn?.addEventListener("click", () => this._refreshNodeUsers());
-      els?.authLoginBtn?.addEventListener("click", () => this._doAuth("login"));
-      els?.authRegisterBtn?.addEventListener("click", () => this._doAuth("register"));
+      els?.authLoginBtn?.addEventListener("click", () => this._doAuth("login", false));
+      els?.authRegisterBtn?.addEventListener("click", () => this._doAuth("register", false));
+      els?.gateLoginBtn?.addEventListener("click", () => this._doAuth("login", true));
+      els?.gateRegisterBtn?.addEventListener("click", () => this._doAuth("register", true));
+      els?.gatePassInput?.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          this._doAuth("login", true);
+        }
+      });
+      els?.gateCloseBtn?.addEventListener("click", () => this.close());
+      els?.gatePairBtn?.addEventListener("click", async () => {
+        const val = (els.gatePairInput?.value || "").trim();
+        if (!val) return;
+        this._setAuthStatus("Pairing to node…");
+        await this._applyQuickPair(val);
+        if (els.gatePairInput) els.gatePairInput.value = "";
+        this._renderAuthUI();
+        this._setAuthStatus("Node paired. Sign in or create an account.", "ok");
+      });
       els?.authSyncBtn?.addEventListener("click", () => this._pushSettingsToAccount(true));
       els?.authLogoutBtn?.addEventListener("click", () => this._logoutAccount());
       els?.refreshAccountsBtn?.addEventListener("click", () => this._refreshNodeAccounts());
@@ -3203,10 +3289,11 @@
     }
 
     _setAuthStatus(msg, kind = "") {
-      const el = this.els?.authStatus;
-      if (!el) return;
-      el.textContent = msg || "";
-      el.className = "ag-auth-status" + (kind ? ` ag-${kind}` : "");
+      for (const el of [this.els?.authStatus, this.els?.gateStatus]) {
+        if (!el) continue;
+        el.textContent = msg || "";
+        el.className = "ag-auth-status" + (kind ? ` ag-${kind}` : "");
+      }
     }
 
     _applyAccountToLocal(acc) {
@@ -3237,6 +3324,14 @@
       const { els } = this;
       const acc = this.authSession?.account;
       const signedIn = Boolean(this.authSession?.sessionToken && acc);
+      if (els?.authGate) els.authGate.classList.toggle("ag-unlocked", signedIn);
+      if (els?.gateNodeStatus) {
+        const base = this._nodeBaseUrl();
+        els.gateNodeStatus.textContent =
+          this.config.adapter === "http" && base
+            ? `Node: ${base}`
+            : "Node: Pair a node below to sign in";
+      }
       if (els?.authSignedOut) els.authSignedOut.hidden = signedIn;
       if (els?.authSignedIn) els.authSignedIn.hidden = !signedIn;
       if (els?.authRoleBadge) {
@@ -3283,14 +3378,16 @@
       } catch {}
     }
 
-    async _doAuth(mode) {
+    async _doAuth(mode, fromGate = false) {
       const base = this._nodeBaseUrl();
       if (this.config.adapter !== "http" || !base) {
-        this._setAuthStatus("Connect to an Android Node first.", "err");
+        this._setAuthStatus("Pair or connect to an Android Node below first.", "err");
         return;
       }
-      const username = cleanBaseUsername(this.els?.authUserInput?.value || "");
-      const password = this.els?.authPassInput?.value || "";
+      const uEl = fromGate ? this.els?.gateUserInput : this.els?.authUserInput;
+      const pEl = fromGate ? this.els?.gatePassInput : this.els?.authPassInput;
+      const username = cleanBaseUsername(uEl?.value || "");
+      const password = pEl?.value || "";
       if (!username || !password) {
         this._setAuthStatus("Enter username and password.", "err");
         return;
@@ -3323,9 +3420,11 @@
         }
         this.authSession = { sessionToken: data.sessionToken, account: data.account };
         await this.storage.set({ agAuthSession: this.authSession });
-        if (this.els?.authPassInput) this.els.authPassInput.value = "";
+        if (pEl) pEl.value = "";
         this._applyAccountToLocal(data.account);
         this._renderAuthUI();
+        this._refreshModels().catch(() => {});
+        this._syncNodeConversations().catch(() => {});
         await this._refreshNodeUsers();
         this._setAuthStatus(
           mode === "register" ? `Account created (${data.account.role.toUpperCase()})` : "Signed in & settings synced",
@@ -4970,7 +5069,7 @@
           messages: outboundMessages,
           context,
           attachments: outboundAttachments.length ? outboundAttachments : undefined,
-          config: this.config,
+          config: { ...this.config, sessionToken: this.authSession?.sessionToken || "" },
           signal: controller.signal,
           conversationId: this.conversationId,
           sender,

@@ -369,6 +369,9 @@
       if (config.apiKey) {
         headers["Authorization"] = `Bearer ${config.apiKey}`;
       }
+      if (config.sessionToken) {
+        headers["X-AG-Session"] = config.sessionToken;
+      }
 
       let outboundMessages = messages;
       let healthCid = null;
@@ -626,21 +629,23 @@
       .filter((m) => m.id && !m.id.includes("embedding") && !m.id.includes("aqa"));
   }
 
-  async function listBridgeModels(endpointUrl, token) {
+  async function listBridgeModels(endpointUrl, token, sessionToken) {
     if (!endpointUrl) return [];
     const modelsUrl = endpointUrl.replace(/\/chat\/?$/, "/models");
     const headers = {};
     if (token) headers["Authorization"] = `Bearer ${token}`;
+    if (sessionToken) headers["X-AG-Session"] = sessionToken;
     const res = await crossOriginFetch(modelsUrl, { method: "GET", headers });
     const data = JSON.parse(res.text);
     return Array.isArray(data.models) ? data.models : [];
   }
 
-  async function resetBridgeSession(endpointUrl, token) {
+  async function resetBridgeSession(endpointUrl, token, sessionToken) {
     if (!endpointUrl) return;
     const resetUrl = endpointUrl.replace(/\/chat\/?$/, "/reset");
     const headers = { "Content-Type": "application/json" };
     if (token) headers["Authorization"] = `Bearer ${token}`;
+    if (sessionToken) headers["X-AG-Session"] = sessionToken;
     await crossOriginFetch(resetUrl, { method: "POST", headers, body: "{}" });
   }
 
