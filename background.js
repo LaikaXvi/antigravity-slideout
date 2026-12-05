@@ -480,44 +480,19 @@ autoStartRelayFromStorage();
 
 let lastOpenUpdateCheckAt = 0;
 
-async function checkAndAutoDownloadUpdate(force = false) {
+async function checkUpdateOnOpen(force = false) {
   const now = Date.now();
   if (!force && now - lastOpenUpdateCheckAt < 60000) {
     return { skipped: true };
   }
   lastOpenUpdateCheckAt = now;
   const info = await checkForUpdates();
-  if (!info || !info.hasUpdate || !info.latest) {
-    return info || { hasUpdate: false };
-  }
-  const saved = await chrome.storage.local.get("agLastDownloadedVersion");
-  if (!force && saved?.agLastDownloadedVersion === info.latest) {
-    return { ...info, alreadyDownloaded: true };
-  }
-  const useCrx = Boolean(info.hasCrx && info.crxUrl);
-  const url = useCrx ? info.crxUrl : info.downloadUrl;
-  if (!url || !chrome.downloads?.download) {
-    return { ...info, downloading: false };
-  }
-  const ext = useCrx ? "crx" : "zip";
-  const filename = `antigravity-slideout-v${info.latest}.${ext}`;
-  try {
-    const downloadId = await chrome.downloads.download({
-      url: `${url}?t=${Date.now()}`,
-      filename,
-      conflictAction: "overwrite",
-      saveAs: false,
-    });
-    await chrome.storage.local.set({ agLastDownloadedVersion: info.latest });
-    return { ...info, downloading: true, downloadId, filename, fileType: ext };
-  } catch (err) {
-    return { ...info, downloading: false, error: err?.message || String(err) };
-  }
+  return info || { hasUpdate: false };
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.type === "AG_AUTO_UPDATE_ON_OPEN") {
-    checkAndAutoDownloadUpdate(Boolean(msg.force))
+    checkUpdateOnOpen(Boolean(msg.force))
       .then((res) => sendResponse(res || { hasUpdate: false }))
       .catch((err) => sendResponse({ hasUpdate: false, error: err?.message || String(err) }));
     return true;

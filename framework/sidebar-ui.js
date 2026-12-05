@@ -2438,9 +2438,8 @@
       if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) return;
       chrome.runtime.sendMessage({ type: "AG_AUTO_UPDATE_ON_OPEN" }, (res) => {
         if (chrome.runtime.lastError || !res) return;
-        if (res.downloading && this.els?.updateBanner && this.els?.updateBannerText) {
-          this.els.updateBannerText.textContent =
-            `Downloading v${res.latest} (${res.filename || "." + res.fileType})…`;
+        if (res.hasUpdate && res.latest && this.els?.updateBanner && this.els?.updateBannerText) {
+          this.els.updateBannerText.textContent = `Update v${res.latest} available on GitHub`;
           this.els.updateBanner.hidden = false;
         }
       });

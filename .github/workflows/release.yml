@@ -11,6 +11,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-latest
+  cancel-in-progress: false
+
 jobs:
   build-and-release:
     runs-on: ubuntu-latest
@@ -83,6 +87,7 @@ jobs:
           mkdir -p dist-ext
           cp -r manifest.json background.js content.js app.html app.js demo.html README.md framework icons server dist-ext/
           (cd dist-ext && zip -r ../antigravity-slideout.zip .)
+          test -s antigravity-slideout.zip
           unzip -l antigravity-slideout.zip
 
       - name: Optional CRX3 & Chromium updates.xml (when CRX_PRIVATE_KEY secret is set)
