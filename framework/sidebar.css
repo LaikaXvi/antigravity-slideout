@@ -2200,3 +2200,27 @@
   top: 0;
   z-index: 30;
 }
+
+
+/* ── Inline Rendered Images (Markdown, URLs & Node /files/) ─────────── */
+.ag-md-img-link {
+  display: block;
+  margin: 8px 0;
+  text-decoration: none;
+}
+
+.ag-md-img {
+  display: block;
+  max-width: 100%;
+  max-height: 360px;
+  border-radius: 10px;
+  border: 1px solid var(--ag-border);
+  background: var(--ag-surface);
+  object-fit: contain;
+  cursor: zoom-in;
+  transition: transform 0.14s ease, border-color 0.14s ease;
+}
+
+.ag-md-img:hover {
+  border-color: var(--ag-accent);
+}

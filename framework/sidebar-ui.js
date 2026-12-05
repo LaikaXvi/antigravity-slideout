@@ -310,7 +310,30 @@
     });
   }
 
-  function formatInline(line) {
+  function resolveImageSrc(rawSrc, opts = {}) {
+    const src = String(rawSrc || "").trim();
+    if (!src) return "";
+    if (/^(https?:\/\/|data:image\/)/i.test(src)) return src;
+    const base = String(opts.nodeBase || "").replace(/\/+$/, "");
+    if (!base) return "";
+    const tokQ = opts.nodeToken ? `?token=${encodeURIComponent(opts.nodeToken)}` : "";
+    if (src.startsWith("/files/")) {
+      return `${base}${src}${src.includes("?") ? "" : tokQ}`;
+    }
+    const clean = src.replace(/^file:\/\//i, "");
+    const wsMatch = clean.match(/\/workspace\/(.+)$/i);
+    if (wsMatch) {
+      const rel = wsMatch[1].split("/").map(encodeURIComponent).join("/");
+      return `${base}/files/${rel}${tokQ}`;
+    }
+    const baseName = clean.split("/").pop();
+    if (baseName && /\.(png|jpe?g|gif|webp|avif|svg)$/i.test(baseName)) {
+      return `${base}/files/${encodeURIComponent(baseName)}${tokQ}`;
+    }
+    return "";
+  }
+
+  function formatInline(line, opts = {}) {
     // Protect inline code spans first so markdown inside backticks isn't transformed
     const codeSpans = [];
     let out = escapeHtml(line).replace(/`([^`]+)`/g, (_, code) => {
@@ -319,10 +342,59 @@
       return `\u0000CODE${idx}\u0000`;
     });
 
+    // Protect rendered HTML img/link tags from bare-URL auto-linking
+    const htmlSpans = [];
+    const stashHtml = (html) => {
+      const idx = htmlSpans.length;
+      htmlSpans.push(html);
+      return `\u0000HTML${idx}\u0000`;
+    };
+
+    // 1. Markdown images: ![alt](src)
+    out = out.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (match, alt, rawUrl) => {
+      const unesc = rawUrl.replace(/&amp;/g, "&");
+      const resolved = resolveImageSrc(unesc, opts);
+      if (!resolved) return match;
+      const safeHref = escapeHtml(resolved);
+      return stashHtml(
+        `<a class="ag-md-img-link" href="${safeHref}" target="_blank" rel="noopener noreferrer">` +
+        `<img class="ag-md-img" src="${safeHref}" alt="${alt || "Image"}" loading="lazy" /></a>`
+      );
+    });
+
+    // 2. Markdown links: [label](url) — also render inline preview for local/remote image links
+    out = out.replace(/\[([^\]]+)\]\(((?:https?:\/\/|file:\/\/)[^\s)]+)\)/g, (match, label, rawUrl) => {
+      const unesc = rawUrl.replace(/&amp;/g, "&");
+      const isImg = /\.(png|jpe?g|gif|webp|avif|svg)(\?[^\s)]*)?$/i.test(unesc);
+      if (isImg) {
+        const resolved = resolveImageSrc(unesc, opts);
+        if (resolved) {
+          const safeHref = escapeHtml(resolved);
+          return stashHtml(
+            `<a href="${safeHref}" target="_blank" rel="noopener noreferrer">${label}</a>` +
+            `<a class="ag-md-img-link" href="${safeHref}" target="_blank" rel="noopener noreferrer">` +
+            `<img class="ag-md-img" src="${safeHref}" alt="${label}" loading="lazy" /></a>`
+          );
+        }
+      }
+      if (/^https?:\/\//i.test(unesc)) {
+        return stashHtml(`<a href="${rawUrl}" target="_blank" rel="noopener noreferrer">${label}</a>`);
+      }
+      return match;
+    });
+
+    // 3. Bare image URLs (https://.../*.png|jpg|jpeg|gif|webp|avif|svg)
     out = out.replace(
-      /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
-      '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>'
+      /(^|[\s(])(https?:\/\/[^\s<)]+\.(?:png|jpe?g|gif|webp|avif|svg)(?:\?[^\s<)]*)?)/gi,
+      (_, lead, url) =>
+        lead +
+        stashHtml(
+          `<a class="ag-md-img-link" href="${url}" target="_blank" rel="noopener noreferrer">` +
+          `<img class="ag-md-img" src="${url}" alt="Image" loading="lazy" /></a>`
+        )
     );
+
+    // 4. Bare non-image URLs
     out = out.replace(
       /(^|[\s(])(https?:\/\/[^\s<)]+)/g,
       '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>'
@@ -333,6 +405,7 @@
     out = out.replace(/~~([^~]+)~~/g, "<del>$1</del>");
     out = replaceEmojiShortcodes(out);
 
+    out = out.replace(/\u0000HTML(\d+)\u0000/g, (_, i) => htmlSpans[Number(i)] || "");
     out = out.replace(/\u0000CODE(\d+)\u0000/g, (_, i) => codeSpans[Number(i)] || "");
     return out;
   }
@@ -350,7 +423,8 @@
     return /^\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$/.test(line.trim());
   }
 
-  function renderMarkdown(text) {
+  function renderMarkdown(text, opts = {}) {
+    const fmt = (s) => formatInline(s, opts);
     const src = String(text || "").replace(/\r\n/g, "\n");
     const parts = src.split(/(```[\s\S]*?```)/g);
     let html = "";
@@ -390,7 +464,7 @@
         const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
         if (hMatch) {
           const level = hMatch[1].length;
-          html += `<h${level}>${formatInline(hMatch[2])}</h${level}>`;
+          html += `<h${level}>${fmt(hMatch[2])}</h${level}>`;
           i++;
           continue;
         }
@@ -404,9 +478,9 @@
             rows.push(splitTableRow(lines[i]));
             i++;
           }
-          const thead = `<thead><tr>${headers.map((h) => `<th>${formatInline(h)}</th>`).join("")}</tr></thead>`;
+          const thead = `<thead><tr>${headers.map((h) => `<th>${fmt(h)}</th>`).join("")}</tr></thead>`;
           const tbody = `<tbody>${rows
-            .map((r) => `<tr>${headers.map((_, ci) => `<td>${formatInline(r[ci] || "")}</td>`).join("")}</tr>`)
+            .map((r) => `<tr>${headers.map((_, ci) => `<td>${fmt(r[ci] || "")}</td>`).join("")}</tr>`)
             .join("")}</tbody>`;
           html += `<div class="ag-table-wrap"><table>${thead}${tbody}</table></div>`;
           continue;
@@ -443,10 +517,10 @@
               items.push(
                 `<li class="ag-task"><span class="ag-task-box${checked ? " ag-checked" : ""}">${
                   checked ? "✓" : ""
-                }</span><span>${formatInline(taskMatch[2])}</span></li>`
+                }</span><span>${fmt(taskMatch[2])}</span></li>`
               );
             } else {
-              items.push(`<li>${formatInline(itemText)}</li>`);
+              items.push(`<li>${fmt(itemText)}</li>`);
             }
             i++;
           }
@@ -458,7 +532,7 @@
         if (/^\s*\d+\.\s+/.test(line)) {
           const items = [];
           while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
-            items.push(`<li>${formatInline(lines[i].replace(/^\s*\d+\.\s+/, ""))}</li>`);
+            items.push(`<li>${fmt(lines[i].replace(/^\s*\d+\.\s+/, ""))}</li>`);
             i++;
           }
           html += `<ol>${items.join("")}</ol>`;
@@ -476,7 +550,7 @@
           paraLines.push(lines[i]);
           i++;
         }
-        html += `<p>${paraLines.map(formatInline).join("<br>")}</p>`;
+        html += `<p>${paraLines.map(fmt).join("<br>")}</p>`;
       }
     }
     return html || "<p></p>";
@@ -3341,7 +3415,12 @@
         } else {
           const workHtml = this._renderWorkBlock(msg, idx);
           const isPending = msg.content === "…";
-          const bodyHtml = isPending ? "" : renderMarkdown(msg.content);
+          const bodyHtml = isPending
+            ? ""
+            : renderMarkdown(msg.content, {
+                nodeBase: this._nodeBaseUrl(),
+                nodeToken: this.config.apiKey || "",
+              });
           bubble.innerHTML = workHtml + bodyHtml;
         }
         row.appendChild(bubble);
