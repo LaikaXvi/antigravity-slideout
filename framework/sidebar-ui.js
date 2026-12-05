@@ -3597,6 +3597,7 @@
       }
 
       this._messageEdits = new Map();
+      if (!this._revealedMsgKeys) this._revealedMsgKeys = new Set();
       const prevCount = Number(box.dataset.msgCount || "0");
       const curKey = this.activeChatId || this.conversationId || "new";
       const isSameChat = (box.dataset.chatKey || "") === curKey;
@@ -3640,12 +3641,15 @@
           const workHtml = this._renderWorkBlock(msg, idx);
           const isPending = msg.content === "…" || !msg.content;
           const isWorking = Boolean(msg.status);
+          const msgKey = `${curKey}:${idx}:${msg.createdAt || 0}`;
           let revealCls = "";
-          if (!isWorking && !isPending && !msg._revealed) {
-            msg._revealed = true;
-            if (isSameChat) {
+          if (!isSameChat && !isPending) {
+            this._revealedMsgKeys.add(msgKey);
+          } else if (isSameChat && !isPending && !this._revealedMsgKeys.has(msgKey)) {
+            this._revealedMsgKeys.add(msgKey);
+            if (idx === this.messages.length - 1) {
               revealCls = " ag-reveal-top-down";
-              newlyCompletedRow = row;
+              if (!isWorking) newlyCompletedRow = row;
             }
           }
           const bodyHtml = isPending
