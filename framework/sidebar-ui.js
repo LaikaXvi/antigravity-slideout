@@ -423,6 +423,7 @@
       this.cssText = options.cssText || "";
       this.cssUrl = options.cssUrl || "";
       this.fontUrl = options.fontUrl || "";
+      this.fullPage = Boolean(options.fullPage);
       this.messages = [];
       this.conversationId = null;
       this.conversations = [];
@@ -528,7 +529,7 @@
       }
 
       const wrapper = document.createElement("aside");
-      wrapper.className = "ag-root";
+      wrapper.className = this.fullPage ? "ag-root ag-fullpage ag-open" : "ag-root";
       wrapper.style.setProperty("--ag-width", `${this.config.width}px`);
       wrapper.innerHTML = this._template();
       this.shadow.appendChild(wrapper);
@@ -574,6 +575,14 @@
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <line x1="12" y1="5" x2="12" y2="19"></line>
                 <line x1="5" y1="12" x2="19" y2="12"></line>
+              </svg>
+            </button>
+            <button type="button" class="ag-icon-btn" id="agExpandBtn" title="Open full-page workspace" aria-label="Open full-page workspace">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="15 3 21 3 21 9"></polyline>
+                <polyline points="9 21 3 21 3 15"></polyline>
+                <line x1="21" y1="3" x2="14" y2="10"></line>
+                <line x1="3" y1="21" x2="10" y2="14"></line>
               </svg>
             </button>
             <button type="button" class="ag-icon-btn" id="agSettingsBtn" title="Settings & Tools" aria-label="Settings">
@@ -783,6 +792,7 @@
         chatList: $("#agChatList"),
         convTitle: $("#agConvTitle"),
         newBtn: $("#agNewBtn"),
+        expandBtn: $("#agExpandBtn"),
         settingsBtn: $("#agSettingsBtn"),
         closeBtn: $("#agCloseBtn"),
         settingsPanel: $("#agSettingsPanel"),
@@ -860,22 +870,31 @@
 
       els.closeBtn.addEventListener("click", () => this.close());
       els.newBtn.addEventListener("click", () => this.newConversation());
-
-      // Click into page/window background outside the slide-out closes it
-      document.addEventListener(
-        "pointerdown",
-        (e) => {
-          if (!this.isOpen) return;
-          if (typeof e.button === "number" && e.button !== 0) return;
-          const path = typeof e.composedPath === "function" ? e.composedPath() : [];
-          if (path.includes(this.hostEl)) return;
-          const opHost = document.getElementById("antigravity-operating-host");
-          if (opHost && path.includes(opHost)) return;
-          if (e.target && this.hostEl && this.hostEl.contains(e.target)) return;
+      els.expandBtn?.addEventListener("click", () => {
+        if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+          this._persistChatState().catch(() => {});
           this.close();
-        },
-        true
-      );
+          chrome.runtime.sendMessage({ type: "AG_OPEN_FULLPAGE" }).catch?.(() => {});
+        }
+      });
+
+      // Click into page/window background outside the slide-out closes it (slide-out mode only)
+      if (!this.fullPage) {
+        document.addEventListener(
+          "pointerdown",
+          (e) => {
+            if (!this.isOpen) return;
+            if (typeof e.button === "number" && e.button !== 0) return;
+            const path = typeof e.composedPath === "function" ? e.composedPath() : [];
+            if (path.includes(this.hostEl)) return;
+            const opHost = document.getElementById("antigravity-operating-host");
+            if (opHost && path.includes(opHost)) return;
+            if (e.target && this.hostEl && this.hostEl.contains(e.target)) return;
+            this.close();
+          },
+          true
+        );
+      }
 
       // Immediate stop from the bottom-center operating indicator pill
       window.addEventListener("ag-stop-operating", () => {
@@ -884,7 +903,16 @@
           this.abortController.abort();
         }
       });
-      els.menuBtn.addEventListener("click", () => this.toggleDrawer());
+      if (this.fullPage) {
+        this.rootEl.classList.add("ag-rail-open");
+      }
+      els.menuBtn.addEventListener("click", () => {
+        if (this.fullPage) {
+          this.rootEl.classList.toggle("ag-rail-open");
+        } else {
+          this.toggleDrawer();
+        }
+      });
       els.drawerBackdrop.addEventListener("click", () => this.closeDrawer());
       els.drawerNewBtn.addEventListener("click", () => this.newConversation());
 
@@ -2400,7 +2428,7 @@
     }
 
     close(opts = {}) {
-      if (!this.rootEl) return;
+      if (!this.rootEl || this.fullPage) return;
       this.closeDrawer();
       this.isOpen = false;
       this.rootEl.classList.remove("ag-open");

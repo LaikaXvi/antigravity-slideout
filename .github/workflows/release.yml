@@ -69,6 +69,7 @@ jobs:
           '
           node --check background.js
           node --check content.js
+          node --check app.js
           node --check framework/local-config.js
           node --check framework/qrcode.js
           node --check framework/tools.js
@@ -80,7 +81,7 @@ jobs:
       - name: Package extension zip
         run: |
           mkdir -p dist-ext
-          cp -r manifest.json background.js content.js demo.html README.md framework icons server dist-ext/
+          cp -r manifest.json background.js content.js app.html app.js demo.html README.md framework icons server dist-ext/
           (cd dist-ext && zip -r ../antigravity-slideout.zip .)
           unzip -l antigravity-slideout.zip
 

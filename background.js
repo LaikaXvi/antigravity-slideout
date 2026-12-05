@@ -541,6 +541,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return false;
   }
 
+  if (msg?.type === "AG_OPEN_FULLPAGE") {
+    const appUrl = chrome.runtime.getURL("app.html");
+    chrome.tabs.query({ url: appUrl }, (tabs) => {
+      if (tabs && tabs.length) {
+        const existing = tabs[0];
+        chrome.tabs.update(existing.id, { active: true });
+        if (existing.windowId) chrome.windows.update(existing.windowId, { focused: true });
+      } else {
+        chrome.tabs.create({ url: appUrl });
+      }
+    });
+    sendResponse({ ok: true });
+    return false;
+  }
+
   if (msg?.type === "AG_OPEN_TAB" && msg.url) {
     chrome.tabs.create({ url: msg.url });
     sendResponse({ ok: true });
