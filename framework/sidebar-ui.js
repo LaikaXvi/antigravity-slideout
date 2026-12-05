@@ -745,16 +745,15 @@
               <div class="ag-composer-left">
                 <button
                   type="button"
-                  class="ag-bar-btn"
+                  class="ag-attach-circle-btn"
                   id="agFileAttachBtn"
                   title="Attach images, audio, PDFs, or other files"
                   aria-label="Attach files"
                 >
-                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                     <line x1="12" y1="5" x2="12" y2="19"></line>
                     <line x1="5" y1="12" x2="19" y2="12"></line>
                   </svg>
-                  <span>Attach</span>
                 </button>
 
                 <select id="agBottomModelSelect" class="ag-model-select" title="Select model" aria-label="Select model"></select>
