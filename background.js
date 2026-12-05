@@ -44,6 +44,7 @@ const CONTENT_SCRIPT_FILES = [
   "framework/local-config.js",
   "framework/jsqr.js",
   "framework/qrcode.js",
+  "framework/emoji-map.js",
   "framework/tools.js",
   "framework/adapters.js",
   "framework/sidebar-ui.js",

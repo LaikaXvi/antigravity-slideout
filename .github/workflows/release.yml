@@ -76,6 +76,7 @@ jobs:
           node --check app.js
           node --check framework/local-config.js
           node --check framework/qrcode.js
+          node --check framework/emoji-map.js
           node --check framework/tools.js
           node --check framework/adapters.js
           node --check framework/sidebar-ui.js

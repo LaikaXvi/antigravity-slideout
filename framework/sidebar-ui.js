@@ -82,54 +82,11 @@
     };
   }
 
-  const EMOJI_SHORTCODES = {
-    rofl: "🤣", joy: "😂", smile: "😄", grin: "😁", smiley: "😃", sweat_smile: "😅",
-    laughing: "😆", wink: "😉", blush: "😊", yum: "😋", sunglasses: "😎", heart_eyes: "😍",
-    kissing_heart: "😘", thinking: "🤔", neutral_face: "😐", expressionless: "😑",
-    no_mouth: "😶", smirk: "😏", unamused: "😒", rolling_eyes: "🙄", grimacing: "😬",
-    relieved: "😌", pensive: "😔", sleepy: "😪", sleeping: "😴", mask: "😷",
-    nerd: "🤓", monocle: "🧐", confused: "😕", worried: "😟", slightly_frowning_face: "🙁",
-    open_mouth: "😮", hushed: "😯", astonished: "😲", flushed: "😳", pleading_face: "🥺",
-    frowning: "😦", cry: "😢", sob: "😭", scream: "😱", confounded: "😖",
-    disappointed: "😞", sweat: "😓", weary: "😩", tired_face: "😫", yawn: "🥱",
-    triumph: "😤", rage: "😡", angry: "😠", swearing: "🤬", smiling_imp: "😈",
-    skull: "💀", poop: "💩", clown: "🤡", ghost: "👻", alien: "👽", robot: "🤖",
-    partying_face: "🥳", exploding_head: "🤯", mind_blown: "🤯", melting_face: "🫠",
-    saluting_face: "🫡", salute: "🫡", upside_down: "🙃", cowboy: "🤠", hugging: "🤗",
-    shushing_face: "🤫", zipper_mouth: "🤐", hot_face: "🥵", cold_face: "🥶",
-    woozy_face: "🥴", dizzy_face: "😵", eyes: "👀", brain: "🧠",
-    thumbsup: "👍", "+1": "👍", thumbsdown: "👎", "-1": "👎", ok_hand: "👌",
-    v: "✌️", crossed_fingers: "🤞", wave: "👋", clap: "👏", raised_hands: "🙌",
-    pray: "🙏", handshake: "🤝", muscle: "💪", point_up: "☝️", point_right: "👉",
-    point_left: "👈", point_down: "👇", shrug: "🤷", facepalm: "🤦",
-    heart: "❤️", orange_heart: "🧡", yellow_heart: "💛", green_heart: "💚",
-    blue_heart: "💙", purple_heart: "💜", black_heart: "🖤", white_heart: "🤍",
-    broken_heart: "💔", sparkles: "✨", star: "⭐", star2: "🌟", zap: "⚡",
-    fire: "🔥", boom: "💥", 100: "💯", tada: "🎉", confetti_ball: "🎊",
-    rocket: "🚀", trophy: "🏆", medal: "🏅", crown: "👑", gem: "💎",
-    moneybag: "💰", dollar: "💵", gift: "🎁", balloon: "🎈",
-    check: "✅", white_check_mark: "✅", x: "❌", cross_mark: "❌",
-    warning: "⚠️", no_entry: "⛔", sos: "🆘", question: "❓", exclamation: "❗",
-    bulb: "💡", gear: "⚙️", wrench: "🔧", hammer: "🔨", shield: "🛡️",
-    lock: "🔒", unlock: "🔓", key: "🔑", link: "🔗", paperclip: "📎",
-    pushpin: "📌", memo: "📝", clipboard: "📋", file_folder: "📁", package: "📦",
-    mag: "🔍", bell: "🔔", loudspeaker: "📢", speech_balloon: "💬",
-    hourglass: "⏳", stopwatch: "⏱️", alarm_clock: "⏰", calendar: "📅",
-    computer: "💻", phone: "📱", battery: "🔋", plug: "🔌", globe: "🌐",
-    satellite: "📡", bug: "🐛", bomb: "💣", dart: "🎯", game_die: "🎲",
-    joystick: "🕹️", headphones: "🎧", musical_note: "🎵", camera: "📷", tv: "📺",
-    coffee: "☕", pizza: "🍕", beer: "🍺", burger: "🍔", taco: "🌮", cake: "🎂",
-    sun: "☀️", moon: "🌙", cloud: "☁️", rainbow: "🌈", snowflake: "❄️",
-    cat: "🐱", dog: "🐶", frog: "🐸", crab: "🦀", fox: "🦊", penguin: "🐧",
-    red_circle: "🔴", green_circle: "🟢", blue_circle: "🔵", yellow_circle: "🟡",
-    purple_circle: "🟣", white_circle: "⚪", black_circle: "⚫",
-    arrow_up: "⬆️", arrow_down: "⬇️", arrow_left: "⬅️", arrow_right: "➡️",
-    recycle: "♻️", infinity: "♾️",
-  };
-
   function replaceEmojiShortcodes(str) {
+    const map = global.AG_EMOJI_MAP;
+    if (!map) return String(str || "");
     return String(str || "").replace(/:([a-z0-9_+-]+):/gi, (match, code) => {
-      const hit = EMOJI_SHORTCODES[code.toLowerCase()];
+      const hit = map[code.toLowerCase()];
       return hit || match;
     });
   }
