@@ -195,7 +195,27 @@
   ];
 
   function makeUserId() {
-    return `usr_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    return `cli_${Date.now().toString(36).slice(-4)}${Math.random().toString(36).slice(2, 8)}`;
+  }
+
+  function tagForUserId(id) {
+    const key = String(id || "client");
+    let h = 0;
+    for (let i = 0; i < key.length; i++) {
+      h = (h * 31 + key.charCodeAt(i)) | 0;
+    }
+    return String(Math.abs(h) % 10000).padStart(4, "0");
+  }
+
+  function cleanBaseUsername(raw) {
+    return String(raw || "").trim().replace(/#\d{4}$/, "").trim().slice(0, 27);
+  }
+
+  function formatTaggedUsername(raw, tag, fallbackId) {
+    const base = cleanBaseUsername(raw);
+    if (!base) return "";
+    const code = /^\d{4}$/.test(String(tag || "")) ? String(tag) : tagForUserId(fallbackId);
+    return `${base}#${code}`;
   }
 
   function colorForUserId(id, preferred) {
@@ -896,8 +916,10 @@
         toolServerToken: "",
         theme: { ...DEFAULT_THEME },
       };
+      const initialUid = makeUserId();
       this.userProfile = {
-        id: makeUserId(),
+        id: initialUid,
+        tag: tagForUserId(initialUid),
         name: "",
         color: USER_COLOR_PALETTE[0],
         groupMode: false,
@@ -945,13 +967,17 @@
         }
       }
       if (saved.agUserProfile && typeof saved.agUserProfile === "object") {
+        const uid = saved.agUserProfile.id || this.userProfile.id;
         this.userProfile = {
           ...this.userProfile,
           ...saved.agUserProfile,
-          id: saved.agUserProfile.id || this.userProfile.id,
+          id: uid,
+          tag: /^\d{4}$/.test(String(saved.agUserProfile.tag || "")) ? String(saved.agUserProfile.tag) : tagForUserId(uid),
+          name: cleanBaseUsername(saved.agUserProfile.name),
         };
         this.userProfile.color = colorForUserId(this.userProfile.id, this.userProfile.color);
       } else {
+        this.userProfile.tag = tagForUserId(this.userProfile.id);
         this.userProfile.color = colorForUserId(this.userProfile.id);
         this.storage.set({ agUserProfile: this.userProfile }).catch(() => {});
       }
@@ -1163,7 +1189,8 @@
               <div class="ag-settings-cat" data-cat-pane="profile" hidden>
                 <div class="ag-field">
                   <label for="agProfileNameInput">Display Username</label>
-                  <input id="agProfileNameInput" type="text" maxlength="32" placeholder="e.g. Layla" />
+                  <input id="agProfileNameInput" type="text" maxlength="27" placeholder="e.g. Layla" />
+                  <div class="ag-share-qr-hint" id="agProfileIdMeta" style="text-align:left">Tag: #0000 · ID: —</div>
                 </div>
                 <div class="ag-field">
                   <label>Sender Color (used in group chats)</label>
@@ -1429,6 +1456,7 @@
         subBackend: $("#agSubBackend"),
         subTheme: $("#agSubTheme"),
         profileNameInput: $("#agProfileNameInput"),
+        profileIdMeta: $("#agProfileIdMeta"),
         userColorSwatches: $("#agUserColorSwatches"),
         groupModeCheck: $("#agGroupModeCheck"),
         mentionOnlyCheck: $("#agMentionOnlyCheck"),
@@ -2924,11 +2952,24 @@
       }
     }
 
+    _getTaggedUsername() {
+      const p = this.userProfile || {};
+      return formatTaggedUsername(p.name, p.tag, p.id);
+    }
+
     _syncProfileUI() {
       const { els } = this;
       const p = this.userProfile || {};
       const col = colorForUserId(p.id, p.color);
-      if (els?.profileNameInput) els.profileNameInput.value = p.name || "";
+      const tag = /^\d{4}$/.test(String(p.tag || "")) ? String(p.tag) : tagForUserId(p.id);
+      if (els?.profileNameInput && document.activeElement !== els.profileNameInput) {
+        els.profileNameInput.value = p.name || "";
+      }
+      if (els?.profileIdMeta) {
+        const curInput = els.profileNameInput ? els.profileNameInput.value : p.name;
+        const preview = formatTaggedUsername(curInput, tag, p.id) || `Client#${tag}`;
+        els.profileIdMeta.textContent = `Tag: ${preview} · ID: ${p.id || "—"}`;
+      }
       if (els?.groupModeCheck) els.groupModeCheck.checked = Boolean(p.groupMode);
       if (els?.mentionOnlyCheck) els.mentionOnlyCheck.checked = Boolean(p.mentionOnly);
       if (els?.userColorSwatches) {
@@ -2937,7 +2978,7 @@
         });
       }
       if (els?.subProfile) {
-        const label = p.name ? p.name : "Set username";
+        const label = this._getTaggedUsername() || `Client#${tag}`;
         els.subProfile.textContent = p.groupMode ? `${label} · Group mode on` : label;
       }
     }
@@ -2955,6 +2996,13 @@
           this._syncProfileUI();
         });
       }
+      els?.profileNameInput?.addEventListener("input", () => {
+        if (els.profileIdMeta) {
+          const tag = this.userProfile?.tag || tagForUserId(this.userProfile?.id);
+          const preview = formatTaggedUsername(els.profileNameInput.value, tag, this.userProfile?.id) || `Client#${tag}`;
+          els.profileIdMeta.textContent = `Tag: ${preview} · ID: ${this.userProfile?.id || "—"}`;
+        }
+      });
       els?.saveProfileBtn?.addEventListener("click", () => this._saveUserProfile());
       els?.refreshUsersBtn?.addEventListener("click", () => this._refreshNodeUsers());
       els?.groupModeCheck?.addEventListener("change", () => {
@@ -2975,12 +3023,15 @@
 
     async _saveUserProfile() {
       const { els } = this;
-      const name = (els?.profileNameInput?.value || "").trim().slice(0, 32);
+      const name = cleanBaseUsername(els?.profileNameInput?.value || "");
+      const uid = this.userProfile.id || makeUserId();
+      const tag = /^\d{4}$/.test(String(this.userProfile.tag || "")) ? String(this.userProfile.tag) : tagForUserId(uid);
       this.userProfile = {
         ...this.userProfile,
-        id: this.userProfile.id || makeUserId(),
+        id: uid,
+        tag,
         name,
-        color: colorForUserId(this.userProfile.id, this.userProfile.color),
+        color: colorForUserId(uid, this.userProfile.color),
         groupMode: Boolean(els?.groupModeCheck?.checked),
         mentionOnly: Boolean(els?.mentionOnlyCheck?.checked),
       };
@@ -2998,7 +3049,8 @@
             headers,
             body: JSON.stringify({
               id: this.userProfile.id,
-              name: this.userProfile.name || "Browser User",
+              tag: this.userProfile.tag,
+              name: this._getTaggedUsername() || `Client#${this.userProfile.tag}`,
               color: this.userProfile.color,
             }),
           });
@@ -3035,11 +3087,12 @@
             const col = colorForUserId(u.id, u.color);
             const isMe = u.id === this.userProfile?.id;
             return (
-              `<div class="ag-user-roster-row">` +
+              `<div class="ag-user-roster-row" title="Client ID: ${escapeHtml(u.id || "")}">` +
               `<span class="ag-user-roster-info">` +
               `<span class="ag-msg-sender-dot" style="background:${escapeHtml(col)}"></span>` +
               `<span class="ag-user-roster-name" style="color:${escapeHtml(col)}">${escapeHtml(u.name || u.id)}</span>` +
               (isMe ? `<span class="ag-user-roster-you">(you)</span>` : "") +
+              `<span class="ag-user-roster-you">${escapeHtml(u.id || "")}</span>` +
               `</span>` +
               `<button type="button" class="ag-user-roster-del" data-del-user-id="${escapeHtml(u.id)}" title="Remove user">&times;</button>` +
               `</div>`
@@ -4070,7 +4123,10 @@
             : "";
         const senderLabel =
           msg.role === "user"
-            ? msg.senderName || (!isPeer ? (this.userProfile?.name || "") : "Guest")
+            ? msg.senderName ||
+              (!isPeer
+                ? (this._getTaggedUsername() || (isMultiUser ? `Client#${this.userProfile?.tag || tagForUserId(myId)}` : ""))
+                : `Client#${tagForUserId(msg.senderId || "peer")}`)
             : "";
 
         const row = document.createElement("div");
@@ -4468,10 +4524,14 @@
           : `Attached ${outboundAttachments.length} files`);
 
       const nowMs = Date.now();
+      const uid = this.userProfile?.id || makeUserId();
+      const tag = /^\d{4}$/.test(String(this.userProfile?.tag || "")) ? String(this.userProfile.tag) : tagForUserId(uid);
+      const taggedName = this._getTaggedUsername();
       const sender = {
-        id: this.userProfile?.id || makeUserId(),
-        name: (this.userProfile?.name || "").trim(),
-        color: colorForUserId(this.userProfile?.id, this.userProfile?.color),
+        id: uid,
+        tag,
+        name: taggedName,
+        color: colorForUserId(uid, this.userProfile?.color),
       };
       const isGroup = Boolean(this.userProfile?.groupMode);
       const mentionOnly = isGroup && Boolean(this.userProfile?.mentionOnly);
@@ -4485,7 +4545,7 @@
         content: text,
         createdAt: nowMs,
         senderId: sender.id,
-        senderName: sender.name || undefined,
+        senderName: taggedName || (isGroup ? `Client#${tag}` : undefined),
         senderColor: sender.color,
         attachments: displayAttachments.length ? displayAttachments : undefined,
       });
