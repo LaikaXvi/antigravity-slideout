@@ -926,6 +926,7 @@
         mentionOnly: false,
       };
       this.nodeUsers = [];
+      this.authSession = { sessionToken: "", account: null };
       this.includeContext = false;
       this._oneShotSelectionContext = null;
       this.pendingAttachments = [];
@@ -951,6 +952,7 @@
       const saved = await this.storage.get([
         "agConfig",
         "agUserProfile",
+        "agAuthSession",
         "agMessages",
         "agModels",
         "agConversationId",
@@ -980,6 +982,12 @@
         this.userProfile.tag = tagForUserId(this.userProfile.id);
         this.userProfile.color = colorForUserId(this.userProfile.id);
         this.storage.set({ agUserProfile: this.userProfile }).catch(() => {});
+      }
+      if (saved.agAuthSession && typeof saved.agAuthSession === "object") {
+        this.authSession = {
+          sessionToken: saved.agAuthSession.sessionToken || "",
+          account: saved.agAuthSession.account || null,
+        };
       }
       if (Array.isArray(saved.agModels) && saved.agModels.length) {
         this.availableModels = saved.agModels;
@@ -1049,6 +1057,9 @@
       ) {
         this._refreshModels().catch(() => {});
       }
+      if (this.config.adapter === "http" && this.authSession?.sessionToken) {
+        this._verifyAuthSession().catch(() => {});
+      }
     }
 
     _template() {
@@ -1114,10 +1125,12 @@
             <div class="ag-drawer-section-label">Conversations</div>
             <div class="ag-chat-list" id="agChatList"></div>
           </nav>
+          <div class="ag-col-resizer ag-col-resizer-rail" id="agRailResizer" title="Drag to resize Conversations column"></div>
         </div>
 
         <div class="ag-settings-layer" id="agSettingsLayer" aria-hidden="true">
           <div class="ag-settings-backdrop" id="agSettingsBackdrop"></div>
+          <div class="ag-col-resizer ag-col-resizer-settings" id="agSettingsResizer" title="Drag to resize Settings column"></div>
           <section class="ag-settings-drawer" id="agSettingsPanel" aria-label="Settings">
             <div class="ag-settings-head">
               <button type="button" class="ag-icon-btn" id="agSettingsBackBtn" title="Back to categories" aria-label="Back" hidden>
@@ -1187,6 +1200,45 @@
               </div>
 
               <div class="ag-settings-cat" data-cat-pane="profile" hidden>
+                <div class="ag-auth-box">
+                  <div class="ag-auth-head">
+                    <span>Account &amp; Sync</span>
+                    <span class="ag-role-pill" id="agAuthRoleBadge" hidden>MEMBER</span>
+                  </div>
+                  <div id="agAuthSignedOut">
+                    <div class="ag-field">
+                      <label for="agAuthUserInput">Account Username</label>
+                      <input id="agAuthUserInput" type="text" maxlength="27" placeholder="e.g. Layla" autocomplete="username" />
+                    </div>
+                    <div class="ag-field" style="margin-top:6px">
+                      <label for="agAuthPassInput">Password</label>
+                      <input id="agAuthPassInput" type="password" placeholder="At least 4 characters" autocomplete="current-password" />
+                    </div>
+                    <div class="ag-share-row" style="margin-top:8px">
+                      <button type="button" class="ag-btn ag-btn-primary" id="agAuthLoginBtn">Sign In</button>
+                      <button type="button" class="ag-btn" id="agAuthRegisterBtn">Create Account</button>
+                    </div>
+                    <div class="ag-share-qr-hint" style="text-align:left;margin-top:6px">
+                      Syncs your UserID, #XXXX tag &amp; theme across sessions. First account on a node gets the Developer role.
+                    </div>
+                  </div>
+                  <div id="agAuthSignedIn" hidden>
+                    <div class="ag-share-qr-hint" id="agAuthSignedInLine" style="text-align:left;color:var(--ag-text);font-weight:600">Signed in</div>
+                    <div class="ag-share-qr-hint" id="agAuthPermsLine" style="text-align:left;margin-top:2px">Permissions: chat</div>
+                    <div class="ag-share-row" style="margin-top:8px">
+                      <button type="button" class="ag-btn ag-btn-primary" id="agAuthSyncBtn">Sync Settings</button>
+                      <button type="button" class="ag-btn" id="agAuthLogoutBtn">Sign Out</button>
+                    </div>
+                  </div>
+                  <div class="ag-auth-status" id="agAuthStatus"></div>
+                </div>
+                <div class="ag-auth-box" id="agAuthRolesBox" hidden>
+                  <div class="ag-auth-head">
+                    <span>Account Roles (Developer)</span>
+                    <button type="button" class="ag-btn" id="agRefreshAccountsBtn" style="padding:2px 8px;font-size:11px">Refresh</button>
+                  </div>
+                  <div class="ag-user-roster" id="agAccountRolesList"></div>
+                </div>
                 <div class="ag-field">
                   <label for="agProfileNameInput">Display Username</label>
                   <input id="agProfileNameInput" type="text" maxlength="27" placeholder="e.g. Layla" />
@@ -1451,12 +1503,29 @@
         settingsHeadTitle: $("#agSettingsHeadTitle"),
         settingsCloseBtn: $("#agSettingsCloseBtn"),
         settingsHome: $("#agSettingsHome"),
+        railResizer: $("#agRailResizer"),
+        settingsResizer: $("#agSettingsResizer"),
         themeGrid: $("#agThemeGrid"),
         subProfile: $("#agSubProfile"),
         subBackend: $("#agSubBackend"),
         subTheme: $("#agSubTheme"),
         profileNameInput: $("#agProfileNameInput"),
         profileIdMeta: $("#agProfileIdMeta"),
+        authRoleBadge: $("#agAuthRoleBadge"),
+        authSignedOut: $("#agAuthSignedOut"),
+        authSignedIn: $("#agAuthSignedIn"),
+        authUserInput: $("#agAuthUserInput"),
+        authPassInput: $("#agAuthPassInput"),
+        authLoginBtn: $("#agAuthLoginBtn"),
+        authRegisterBtn: $("#agAuthRegisterBtn"),
+        authSignedInLine: $("#agAuthSignedInLine"),
+        authPermsLine: $("#agAuthPermsLine"),
+        authSyncBtn: $("#agAuthSyncBtn"),
+        authLogoutBtn: $("#agAuthLogoutBtn"),
+        authStatus: $("#agAuthStatus"),
+        authRolesBox: $("#agAuthRolesBox"),
+        refreshAccountsBtn: $("#agRefreshAccountsBtn"),
+        accountRolesList: $("#agAccountRolesList"),
         userColorSwatches: $("#agUserColorSwatches"),
         groupModeCheck: $("#agGroupModeCheck"),
         mentionOnlyCheck: $("#agMentionOnlyCheck"),
@@ -1572,6 +1641,11 @@
       });
       if (this.fullPage) {
         this.rootEl.classList.add("ag-rail-open");
+        const savedRail = Number(this.config.railWidth) || 272;
+        const savedSettings = Number(this.config.settingsWidth) || 340;
+        this.rootEl.style.setProperty("--ag-rail-w", `${Math.max(180, Math.min(520, savedRail))}px`);
+        this.rootEl.style.setProperty("--ag-settings-w", `${Math.max(260, Math.min(580, savedSettings))}px`);
+        this._bindFullpageResizers();
       }
       els.menuBtn.addEventListener("click", () => {
         if (this.fullPage) {
@@ -2910,9 +2984,53 @@
       }
     }
 
+    _bindFullpageResizers() {
+      const bindDrag = (handleEl, cssVar, configKey, minW, maxW, computeWidth) => {
+        if (!handleEl) return;
+        let dragging = false;
+        const onMove = (e) => {
+          if (!dragging) return;
+          const next = Math.max(minW, Math.min(maxW, Math.round(computeWidth(e))));
+          this.rootEl.style.setProperty(cssVar, `${next}px`);
+          this.config[configKey] = next;
+        };
+        const onUp = () => {
+          if (!dragging) return;
+          dragging = false;
+          handleEl.classList.remove("ag-dragging");
+          document.body.style.userSelect = "";
+          window.removeEventListener("pointermove", onMove);
+          window.removeEventListener("pointerup", onUp);
+          this.storage.set({ agConfig: this.config }).catch(() => {});
+        };
+        handleEl.addEventListener("pointerdown", (e) => {
+          e.preventDefault();
+          dragging = true;
+          handleEl.classList.add("ag-dragging");
+          document.body.style.userSelect = "none";
+          window.addEventListener("pointermove", onMove);
+          window.addEventListener("pointerup", onUp);
+        });
+      };
+
+      bindDrag(this.els?.railResizer, "--ag-rail-w", "railWidth", 180, 520, (e) => e.clientX);
+      bindDrag(
+        this.els?.settingsResizer,
+        "--ag-settings-w",
+        "settingsWidth",
+        260,
+        580,
+        (e) => window.innerWidth - e.clientX
+      );
+    }
+
     openSettings(cat = null, title = "Settings") {
       if (!this.els?.settingsLayer) return;
-      this.closeDrawer();
+      if (!this.fullPage) {
+        this.closeDrawer();
+      } else {
+        this.rootEl?.classList.add("ag-settings-docked");
+      }
       this.settingsOpen = true;
       this.els.settingsLayer.classList.add("ag-settings-open");
       this.els.settingsLayer.setAttribute("aria-hidden", "false");
@@ -2925,6 +3043,7 @@
       if (!this.els?.settingsLayer) return;
       this.settingsOpen = false;
       this.settingsCat = null;
+      this.rootEl?.classList.remove("ag-settings-docked");
       this.els.settingsLayer.classList.remove("ag-settings-open");
       this.els.settingsLayer.setAttribute("aria-hidden", "true");
       this.els.settingsBtn?.classList.remove("ag-active");
@@ -2948,6 +3067,7 @@
       });
       if (cat === "profile") {
         this._syncProfileUI();
+        this._renderAuthUI();
         this._refreshNodeUsers().catch(() => {});
       }
     }
@@ -3005,6 +3125,15 @@
       });
       els?.saveProfileBtn?.addEventListener("click", () => this._saveUserProfile());
       els?.refreshUsersBtn?.addEventListener("click", () => this._refreshNodeUsers());
+      els?.authLoginBtn?.addEventListener("click", () => this._doAuth("login"));
+      els?.authRegisterBtn?.addEventListener("click", () => this._doAuth("register"));
+      els?.authSyncBtn?.addEventListener("click", () => this._pushSettingsToAccount(true));
+      els?.authLogoutBtn?.addEventListener("click", () => this._logoutAccount());
+      els?.refreshAccountsBtn?.addEventListener("click", () => this._refreshNodeAccounts());
+      els?.accountRolesList?.addEventListener("change", (e) => {
+        const sel = e.target.closest("[data-role-account]");
+        if (sel) this._setAccountRole(sel.dataset.roleAccount, sel.value);
+      });
       els?.groupModeCheck?.addEventListener("change", () => {
         this.userProfile.groupMode = els.groupModeCheck.checked;
         this.storage.set({ agUserProfile: this.userProfile }).catch(() => {});
@@ -3057,9 +3186,257 @@
           await this._refreshNodeUsers();
         } catch {}
       }
+      if (this.authSession?.sessionToken) {
+        await this._pushSettingsToAccount(false);
+      }
       if (els?.settingsStatus) {
         els.settingsStatus.textContent = "Profile saved";
         els.settingsStatus.classList.remove("ag-error");
+      }
+    }
+
+    _authHeaders(extra = {}) {
+      const h = { ...extra };
+      if (this.config.apiKey) h["Authorization"] = `Bearer ${this.config.apiKey}`;
+      if (this.authSession?.sessionToken) h["X-AG-Session"] = this.authSession.sessionToken;
+      return h;
+    }
+
+    _setAuthStatus(msg, kind = "") {
+      const el = this.els?.authStatus;
+      if (!el) return;
+      el.textContent = msg || "";
+      el.className = "ag-auth-status" + (kind ? ` ag-${kind}` : "");
+    }
+
+    _applyAccountToLocal(acc) {
+      if (!acc || typeof acc !== "object") return;
+      const uid = acc.id || this.userProfile.id;
+      const tag = /^\d{4}$/.test(String(acc.tag || "")) ? String(acc.tag) : tagForUserId(uid);
+      const s = acc.settings && typeof acc.settings === "object" ? acc.settings : {};
+      this.userProfile = {
+        ...this.userProfile,
+        id: uid,
+        tag,
+        name: cleanBaseUsername(acc.username || acc.displayName || this.userProfile.name),
+        color: colorForUserId(uid, acc.color || this.userProfile.color),
+        groupMode: typeof s.groupMode === "boolean" ? s.groupMode : this.userProfile.groupMode,
+        mentionOnly: typeof s.mentionOnly === "boolean" ? s.mentionOnly : this.userProfile.mentionOnly,
+      };
+      if (s.theme && typeof s.theme === "object") {
+        this.config.theme = { ...this._getThemeConfig(), ...s.theme };
+        this._applyTheme();
+        this.storage.set({ agConfig: this.config }).catch(() => {});
+      }
+      this.storage.set({ agUserProfile: this.userProfile }).catch(() => {});
+      this._syncProfileUI();
+      this._renderMessages();
+    }
+
+    _renderAuthUI() {
+      const { els } = this;
+      const acc = this.authSession?.account;
+      const signedIn = Boolean(this.authSession?.sessionToken && acc);
+      if (els?.authSignedOut) els.authSignedOut.hidden = signedIn;
+      if (els?.authSignedIn) els.authSignedIn.hidden = !signedIn;
+      if (els?.authRoleBadge) {
+        els.authRoleBadge.hidden = !signedIn;
+        const r = String(acc?.role || "member").toLowerCase();
+        els.authRoleBadge.textContent = r.toUpperCase();
+        els.authRoleBadge.className = "ag-role-pill " + ((r === "developer" || r === "owner") ? "ag-role-pill-dev" : "ag-role-pill-member");
+      }
+      if (signedIn) {
+        if (els?.authSignedInLine) {
+          els.authSignedInLine.textContent = `${acc.displayName || acc.username} · ${acc.id}`;
+        }
+        if (els?.authPermsLine) {
+          const perms = Array.isArray(acc.permissions) ? acc.permissions.join(", ") : "chat";
+          els.authPermsLine.textContent = `Permissions: ${perms}`;
+        }
+        const isDev = acc.role === "developer" || acc.role === "owner";
+        if (els?.authRolesBox) els.authRolesBox.hidden = !isDev;
+        if (isDev) this._refreshNodeAccounts().catch(() => {});
+      } else if (els?.authRolesBox) {
+        els.authRolesBox.hidden = true;
+      }
+    }
+
+    async _verifyAuthSession() {
+      const base = this._nodeBaseUrl();
+      if (!base || !this.authSession?.sessionToken) return;
+      try {
+        const res = await this._proxyFetch(`${base}/auth/me`, { method: "GET", headers: this._authHeaders() });
+        if (res?.status === 401) {
+          this.authSession = { sessionToken: "", account: null };
+          await this.storage.set({ agAuthSession: this.authSession });
+          this._renderAuthUI();
+          return;
+        }
+        if (!res?.ok || !res.text) return;
+        const data = JSON.parse(res.text);
+        if (data?.ok && data.account) {
+          this.authSession.account = data.account;
+          await this.storage.set({ agAuthSession: this.authSession });
+          this._applyAccountToLocal(data.account);
+          this._renderAuthUI();
+        }
+      } catch {}
+    }
+
+    async _doAuth(mode) {
+      const base = this._nodeBaseUrl();
+      if (this.config.adapter !== "http" || !base) {
+        this._setAuthStatus("Connect to an Android Node first.", "err");
+        return;
+      }
+      const username = cleanBaseUsername(this.els?.authUserInput?.value || "");
+      const password = this.els?.authPassInput?.value || "";
+      if (!username || !password) {
+        this._setAuthStatus("Enter username and password.", "err");
+        return;
+      }
+      this._setAuthStatus(mode === "register" ? "Creating account…" : "Signing in…");
+      try {
+        const payload = mode === "register"
+          ? {
+              username,
+              password,
+              color: this.userProfile.color,
+              clientId: this.userProfile.id,
+              tag: this.userProfile.tag,
+              settings: {
+                groupMode: Boolean(this.userProfile.groupMode),
+                mentionOnly: Boolean(this.userProfile.mentionOnly),
+                theme: this._getThemeConfig(),
+              },
+            }
+          : { username, password };
+        const res = await this._proxyFetch(`${base}/auth/${mode}`, {
+          method: "POST",
+          headers: this._authHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify(payload),
+        });
+        const data = res?.text ? JSON.parse(res.text) : null;
+        if (!res?.ok || !data?.ok) {
+          this._setAuthStatus(data?.error || `HTTP ${res?.status || "error"}`, "err");
+          return;
+        }
+        this.authSession = { sessionToken: data.sessionToken, account: data.account };
+        await this.storage.set({ agAuthSession: this.authSession });
+        if (this.els?.authPassInput) this.els.authPassInput.value = "";
+        this._applyAccountToLocal(data.account);
+        this._renderAuthUI();
+        await this._refreshNodeUsers();
+        this._setAuthStatus(
+          mode === "register" ? `Account created (${data.account.role.toUpperCase()})` : "Signed in & settings synced",
+          "ok"
+        );
+      } catch (err) {
+        this._setAuthStatus(`Error: ${err.message || err}`, "err");
+      }
+    }
+
+    async _pushSettingsToAccount(showStatus = false) {
+      const base = this._nodeBaseUrl();
+      if (this.config.adapter !== "http" || !base || !this.authSession?.sessionToken) return;
+      try {
+        const res = await this._proxyFetch(`${base}/auth/settings`, {
+          method: "POST",
+          headers: this._authHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            color: this.userProfile.color,
+            username: this.userProfile.name,
+            settings: {
+              groupMode: Boolean(this.userProfile.groupMode),
+              mentionOnly: Boolean(this.userProfile.mentionOnly),
+              theme: this._getThemeConfig(),
+            },
+          }),
+        });
+        const data = res?.text ? JSON.parse(res.text) : null;
+        if (res?.ok && data?.ok && data.account) {
+          this.authSession.account = data.account;
+          await this.storage.set({ agAuthSession: this.authSession });
+          this._renderAuthUI();
+          if (showStatus) this._setAuthStatus("Settings synced to account.", "ok");
+        } else if (showStatus) {
+          this._setAuthStatus(data?.error || "Sync failed", "err");
+        }
+      } catch (err) {
+        if (showStatus) this._setAuthStatus(`Sync failed: ${err.message || err}`, "err");
+      }
+    }
+
+    async _logoutAccount() {
+      const base = this._nodeBaseUrl();
+      if (base && this.authSession?.sessionToken) {
+        try {
+          await this._proxyFetch(`${base}/auth/logout`, { method: "POST", headers: this._authHeaders() });
+        } catch {}
+      }
+      this.authSession = { sessionToken: "", account: null };
+      await this.storage.set({ agAuthSession: this.authSession });
+      this._renderAuthUI();
+      this._setAuthStatus("Signed out.");
+    }
+
+    async _refreshNodeAccounts() {
+      const listEl = this.els?.accountRolesList;
+      const base = this._nodeBaseUrl();
+      if (!listEl || !base) return;
+      try {
+        const res = await this._proxyFetch(`${base}/auth/accounts`, { method: "GET", headers: this._authHeaders() });
+        if (!res?.ok || !res.text) return;
+        const data = JSON.parse(res.text);
+        const accounts = Array.isArray(data.accounts) ? data.accounts : [];
+        if (!accounts.length) {
+          listEl.innerHTML = `<div class="ag-share-qr-hint">No accounts yet.</div>`;
+          return;
+        }
+        listEl.innerHTML = accounts
+          .map((a) => {
+            const col = colorForUserId(a.id, a.color);
+            const r = String(a.role || "member").toLowerCase();
+            return (
+              `<div class="ag-user-roster-row" title="UserID: ${escapeHtml(a.id || "")}">` +
+              `<span class="ag-user-roster-info">` +
+              `<span class="ag-msg-sender-dot" style="background:${escapeHtml(col)}"></span>` +
+              `<span class="ag-user-roster-name" style="color:${escapeHtml(col)}">${escapeHtml(a.displayName || a.username)}</span>` +
+              `</span>` +
+              `<select class="ag-role-select" data-role-account="${escapeHtml(a.id)}">` +
+              `<option value="developer"${r === "developer" || r === "owner" ? " selected" : ""}>Developer</option>` +
+              `<option value="member"${r === "member" ? " selected" : ""}>Member</option>` +
+              `<option value="guest"${r === "guest" ? " selected" : ""}>Guest</option>` +
+              `</select>` +
+              `</div>`
+            );
+          })
+          .join("");
+      } catch {}
+    }
+
+    async _setAccountRole(accountId, role) {
+      const base = this._nodeBaseUrl();
+      if (!base || !accountId) return;
+      try {
+        const res = await this._proxyFetch(`${base}/auth/role`, {
+          method: "POST",
+          headers: this._authHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ accountId, role }),
+        });
+        const data = res?.text ? JSON.parse(res.text) : null;
+        if (!res?.ok || !data?.ok) {
+          this._setAuthStatus(data?.error || `HTTP ${res?.status || "error"}`, "err");
+        } else {
+          this._setAuthStatus(`Updated ${data.account?.displayName || accountId} → ${role.toUpperCase()}`, "ok");
+          if (this.authSession?.account?.id === accountId) {
+            this.authSession.account = data.account;
+            await this.storage.set({ agAuthSession: this.authSession });
+            this._renderAuthUI();
+          }
+        }
+      } catch (err) {
+        this._setAuthStatus(`Role update failed: ${err.message || err}`, "err");
       }
     }
 
@@ -3109,9 +3486,15 @@
       const base = this._nodeBaseUrl();
       if (!base) return;
       try {
-        const headers = {};
-        if (this.config.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
-        await this._proxyFetch(`${base}/users/${encodeURIComponent(uid)}`, { method: "DELETE", headers });
+        const res = await this._proxyFetch(`${base}/users/${encodeURIComponent(uid)}`, {
+          method: "DELETE",
+          headers: this._authHeaders(),
+        });
+        if (res?.status === 403) {
+          const d = res.text ? JSON.parse(res.text) : {};
+          this._setAuthStatus(d?.error || "Developer account required to remove users.", "err");
+          return;
+        }
         await this._refreshNodeUsers();
       } catch {}
     }
@@ -3274,8 +3657,10 @@
     closeDrawer() {
       if (!this.els?.drawerLayer) return;
       this.drawerOpen = false;
-      this.settingsOpen = false;
-      this.settingsCat = null;
+      if (!this.fullPage) {
+        this.settingsOpen = false;
+        this.settingsCat = null;
+      }
       this.els.drawerLayer.classList.remove("ag-drawer-open");
       this.els.drawerLayer.setAttribute("aria-hidden", "true");
       this.els.menuBtn.classList.remove("ag-active");
