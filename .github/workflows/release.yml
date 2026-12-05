@@ -92,7 +92,18 @@ jobs:
             echo "CRX_PRIVATE_KEY secret not set; skipping CRX3 signing."
             exit 0
           fi
-          npx --yes crx3 -p <(printf "%s" "$CRX_PRIVATE_KEY") -o antigravity-slideout.crx dist-ext
+          printf "%s\n" "$CRX_PRIVATE_KEY" > /tmp/crx_raw.pem
+          openssl pkcs8 -topk8 -nocrypt -in /tmp/crx_raw.pem -out /tmp/crx_key.pem
+          rm -f /tmp/crx_raw.pem
+          CHROME_BIN=$(command -v google-chrome || command -v chromium || command -v chromium-browser || true)
+          if [ -n "$CHROME_BIN" ]; then
+            "$CHROME_BIN" --no-sandbox --pack-extension="$(pwd)/dist-ext" --pack-extension-key=/tmp/crx_key.pem
+            mv "$(pwd)/dist-ext.crx" antigravity-slideout.crx
+          else
+            npx --yes crx3 -p /tmp/crx_key.pem -o antigravity-slideout.crx dist-ext
+          fi
+          rm -f /tmp/crx_key.pem
+          test -s antigravity-slideout.crx
           EXT_ID=$(node -e '
             const crypto = require("crypto");
             const key = crypto.createPublicKey(process.env.CRX_PRIVATE_KEY);
