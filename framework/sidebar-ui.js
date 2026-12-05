@@ -2194,6 +2194,72 @@
       return resolvedCid;
     }
 
+    _startRemoteSyncPoll() {
+      this._stopRemoteSyncPoll();
+      this._remoteSyncInFlight = false;
+      const tick = async () => {
+        if (!this.isOpen && !this.fullPage) {
+          this._stopRemoteSyncPoll();
+          return;
+        }
+        if (document.visibilityState === "hidden") return;
+        if (this.abortController || this._liveFollowTimer || this._remoteSyncInFlight) return;
+        if (this.config.adapter !== "http" || !this.conversationId) return;
+        const base = this._nodeBaseUrl();
+        if (!base) return;
+
+        this._remoteSyncInFlight = true;
+        try {
+          const headers = {};
+          if (this.config.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
+          const cid = this.conversationId;
+          const res = await this._proxyFetch(`${base}/conversations/${encodeURIComponent(cid)}`, {
+            method: "GET",
+            headers,
+          });
+          if (!res?.ok || !res.text || this.abortController || this.conversationId !== cid) return;
+          const data = JSON.parse(res.text);
+          const conv = data?.conversation;
+          if (!conv || !Array.isArray(conv.messages)) return;
+
+          const serverMsgs = conv.messages;
+          const localCount = this.messages.length;
+          const serverCount = serverMsgs.length;
+          const lastLocal = this.messages[localCount - 1];
+          const lastServer = serverMsgs[serverCount - 1];
+          const changed =
+            serverCount !== localCount ||
+            (lastServer &&
+              (!lastLocal ||
+                (lastServer.content || "") !== (lastLocal.content || "") ||
+                lastServer.role !== lastLocal.role));
+
+          if (changed) {
+            await this._applyServerConversation(conv, cid);
+            this._scrollToBottom();
+          }
+          if (conv.inProgress) {
+            this._startLiveFollow(cid);
+          }
+        } catch {
+          // ignore transient poll errors
+        } finally {
+          this._remoteSyncInFlight = false;
+        }
+      };
+
+      this._remoteSyncTimer = setInterval(tick, 3000);
+      tick();
+    }
+
+    _stopRemoteSyncPoll() {
+      if (this._remoteSyncTimer) {
+        clearInterval(this._remoteSyncTimer);
+        this._remoteSyncTimer = null;
+      }
+      this._remoteSyncInFlight = false;
+    }
+
     _startLiveFollow(cid) {
       this._stopLiveFollow();
       this._liveFollowCid = cid;
@@ -2385,6 +2451,7 @@
       this.isOpen = true;
       this.rootEl.classList.add("ag-open");
       this._syncBrowserRelay();
+      this._startRemoteSyncPoll();
       if (!opts?.silent) {
         this._notifySlideoutState(true);
         this._triggerAutoUpdateOnOpen();
@@ -2430,6 +2497,7 @@
     close(opts = {}) {
       if (!this.rootEl || this.fullPage) return;
       this.closeDrawer();
+      this._stopRemoteSyncPoll();
       this.isOpen = false;
       this.rootEl.classList.remove("ag-open");
       if (!opts?.silent) this._notifySlideoutState(false);
