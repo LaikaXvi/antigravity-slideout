@@ -2224,3 +2224,218 @@
 .ag-md-img:hover {
   border-color: var(--ag-accent);
 }
+
+/* Android-parity Filetype Glyphs, Diff Bar Graph, Files Edited Card, Review Overlay & Reveal Animations */
+.ag-msg-user.ag-msg-enter { animation: agSlideInRight 0.24s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.ag-msg-assistant.ag-msg-enter { animation: agSlideInLeft 0.26s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.ag-msg-body.ag-reveal-top-down,
+.ag-edits-card.ag-reveal-top-down { animation: agRevealTopDown 0.36s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.ag-work.ag-work-done { opacity: 0.78; transition: opacity 0.35s ease; }
+@keyframes agSlideInRight {
+  0% { opacity: 0; transform: translateX(24px); }
+  100% { opacity: 1; transform: translateX(0); }
+}
+@keyframes agSlideInLeft {
+  0% { opacity: 0; transform: translateX(-24px); }
+  100% { opacity: 1; transform: translateX(0); }
+}
+@keyframes agRevealTopDown {
+  0% { opacity: 0; clip-path: inset(0 0 100% 0); transform: translateY(-4px); }
+  100% { opacity: 1; clip-path: inset(0 0 0 0); transform: translateY(0); }
+}
+
+.ag-ft-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px 1px 4px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ft-color, var(--ag-accent)) 13%, var(--ag-surface-2));
+  border: 1px solid color-mix(in srgb, var(--ft-color, var(--ag-accent)) 28%, transparent);
+  color: var(--ft-color, var(--ag-accent));
+  font-family: var(--ag-mono, "Fira Code", ui-monospace, monospace);
+  font-variant-ligatures: contextual;
+  font-feature-settings: "calt" 1, "liga" 1;
+  font-size: 11.5px;
+  font-weight: 600;
+  vertical-align: baseline;
+  cursor: pointer;
+  line-height: 1.35;
+}
+.ag-ft-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--ft-color, var(--ag-accent)) 22%, transparent);
+  color: var(--ft-color, var(--ag-accent));
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  flex: 0 0 auto;
+}
+.ag-diff-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--ag-mono, "Fira Code", ui-monospace, monospace);
+  font-size: 11px;
+  font-weight: 700;
+  flex: 0 0 auto;
+}
+.ag-diff-add { color: #4ade80; }
+.ag-diff-del { color: #f87171; }
+.ag-diff-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 4px;
+}
+.ag-diff-pip {
+  width: 5px;
+  height: 5px;
+  border-radius: 1.5px;
+  background: var(--ag-border-strong, rgba(255,255,255,0.2));
+}
+.ag-diff-pip.add { background: #4ade80; }
+.ag-diff-pip.del { background: #f87171; }
+
+.ag-edits-card {
+  margin-top: 10px;
+  border: 1px solid var(--ag-border);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--ag-surface-2) 60%, var(--ag-bg));
+  overflow: hidden;
+}
+.ag-edits-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--ag-border);
+}
+.ag-edits-head-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.ag-review-btn {
+  padding: 3px 10px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--ag-accent) 45%, transparent);
+  background: color-mix(in srgb, var(--ag-accent) 16%, var(--ag-surface));
+  color: var(--ag-accent);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ag-review-btn:hover { background: var(--ag-accent); color: var(--ag-bg); }
+.ag-edits-list { display: flex; flex-direction: column; }
+.ag-edit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border: none;
+  border-top: 1px solid color-mix(in srgb, var(--ag-border) 60%, transparent);
+  background: transparent;
+  color: var(--ag-text);
+  text-align: left;
+  width: 100%;
+  cursor: pointer;
+}
+.ag-edit-row:first-child { border-top: none; }
+.ag-edit-row:hover { background: var(--ag-surface-2); }
+.ag-edit-row-name { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+.ag-edit-row-path {
+  font-family: var(--ag-mono, "Fira Code", ui-monospace, monospace);
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ag-review-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  background: var(--ag-bg);
+  display: flex;
+  flex-direction: column;
+}
+.ag-review-overlay[hidden] { display: none; }
+.ag-review-head {
+  flex: 0 0 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px;
+  background: var(--ag-surface);
+  border-bottom: 1px solid var(--ag-border);
+  font-size: 13px;
+  font-weight: 600;
+}
+.ag-review-tabs {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 6px;
+  padding: 7px 10px;
+  overflow-x: auto;
+  background: var(--ag-surface);
+  border-bottom: 1px solid var(--ag-border);
+}
+.ag-review-tab {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--ag-border);
+  background: var(--ag-bg);
+  color: var(--ag-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ag-review-tab.ag-active {
+  border-color: var(--ag-accent);
+  color: var(--ag-text);
+  background: color-mix(in srgb, var(--ag-accent) 14%, var(--ag-bg));
+}
+.ag-review-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--ag-border);
+  font-family: var(--ag-mono, "Fira Code", ui-monospace, monospace);
+  font-size: 11px;
+  color: var(--ag-muted);
+}
+.ag-review-body {
+  flex: 1 1 auto;
+  overflow: auto;
+  padding: 8px 0;
+  background: var(--ag-code-bg, #0a0c10);
+  font-family: var(--ag-mono, "Fira Code", ui-monospace, monospace);
+  font-variant-ligatures: contextual;
+  font-feature-settings: "calt" 1, "liga" 1;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.ag-diff-line { padding: 1px 12px; white-space: pre-wrap; word-break: break-all; }
+.ag-diff-line.add { background: rgba(74, 222, 128, 0.14); color: #86efac; }
+.ag-diff-line.del { background: rgba(248, 113, 113, 0.14); color: #fca5a5; }
+.ag-diff-line.hunk { background: rgba(138, 180, 248, 0.12); color: var(--ag-accent); font-weight: 700; }
+.ag-diff-line.ctx { color: var(--ag-muted); }

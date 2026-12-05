@@ -333,12 +333,207 @@
     return "";
   }
 
+  const FILE_TYPE_MAP = {
+    py:   { glyph: "PY",  color: "#4da3ff" },
+    js:   { glyph: "JS",  color: "#f7df1e" },
+    mjs:  { glyph: "JS",  color: "#f7df1e" },
+    cjs:  { glyph: "JS",  color: "#f7df1e" },
+    ts:   { glyph: "TS",  color: "#3b9eff" },
+    tsx:  { glyph: "TSX", color: "#38bdf8" },
+    jsx:  { glyph: "JSX", color: "#61dafb" },
+    kt:   { glyph: "KT",  color: "#b48eff" },
+    kts:  { glyph: "KT",  color: "#b48eff" },
+    java: { glyph: "JV",  color: "#f59e0b" },
+    html: { glyph: "<>",  color: "#fb7185" },
+    htm:  { glyph: "<>",  color: "#fb7185" },
+    css:  { glyph: "#",   color: "#38bdf8" },
+    scss: { glyph: "#",   color: "#f472b6" },
+    json: { glyph: "{}",  color: "#fbbf24" },
+    md:   { glyph: "MD",  color: "#60a5fa" },
+    sh:   { glyph: "SH",  color: "#4ade80" },
+    bash: { glyph: "SH",  color: "#4ade80" },
+    ps1:  { glyph: "PS",  color: "#60a5fa" },
+    xml:  { glyph: "</>", color: "#fb923c" },
+    yml:  { glyph: "YML", color: "#e879f9" },
+    yaml: { glyph: "YML", color: "#e879f9" },
+    toml: { glyph: "TML", color: "#c084fc" },
+    c:    { glyph: "C",   color: "#60a5fa" },
+    cpp:  { glyph: "C++", color: "#60a5fa" },
+    h:    { glyph: "H",   color: "#a78bfa" },
+    go:   { glyph: "GO",  color: "#22d3ee" },
+    rs:   { glyph: "RS",  color: "#fb923c" },
+    sql:  { glyph: "SQL", color: "#34d399" },
+    png:  { glyph: "IMG", color: "#f472b6" },
+    jpg:  { glyph: "IMG", color: "#f472b6" },
+    jpeg: { glyph: "IMG", color: "#f472b6" },
+    webp: { glyph: "IMG", color: "#f472b6" },
+    svg:  { glyph: "SVG", color: "#fbbf24" },
+    txt:  { glyph: "TXT", color: "#94a3b8" },
+    log:  { glyph: "LOG", color: "#94a3b8" },
+  };
+
+  function fileTypeMeta(name) {
+    const base = String(name || "").split(/[\\/]/).pop() || "";
+    const ext = base.includes(".") ? base.split(".").pop().toLowerCase() : "";
+    return FILE_TYPE_MAP[ext] || { glyph: "FILE", color: "#93c5fd" };
+  }
+
+  function looksLikeFile(str) {
+    const s = String(str || "").trim();
+    if (!s || s.length > 140 || /\s/.test(s) || /^https?:\/\//i.test(s)) return false;
+    const base = s.split(/[\\/]/).pop() || "";
+    if (!base.includes(".")) return false;
+    const ext = base.split(".").pop().toLowerCase();
+    return Boolean(FILE_TYPE_MAP[ext]);
+  }
+
+  function renderFilePill(pathOrName, labelOverride) {
+    const base = labelOverride || String(pathOrName || "").split(/[\\/]/).pop() || pathOrName;
+    const meta = fileTypeMeta(base);
+    return `<span class="ag-ft-pill" style="--ft-color:${meta.color}" data-open-file="${escapeHtml(pathOrName)}"><span class="ag-ft-glyph">${escapeHtml(meta.glyph)}</span><span>${escapeHtml(base)}</span></span>`;
+  }
+
+  function pickArgKey(obj, keys) {
+    if (!obj || typeof obj !== "object") return "";
+    for (const k of keys) {
+      if (typeof obj[k] === "string" && obj[k].length) return obj[k];
+    }
+    const entries = Object.entries(obj);
+    for (const k of keys) {
+      const kl = k.toLowerCase();
+      const hit = entries.find(([ek, ev]) => ek.toLowerCase() === kl && typeof ev === "string" && ev.length);
+      if (hit) return hit[1];
+    }
+    return "";
+  }
+
+  function computeClientDiff(oldText, newText) {
+    const o = oldText ? String(oldText).replace(/\r\n/g, "\n").split("\n") : [];
+    const n = newText ? String(newText).replace(/\r\n/g, "\n").split("\n") : [];
+    let pre = 0;
+    while (pre < o.length && pre < n.length && o[pre] === n[pre]) pre++;
+    let suf = 0;
+    while (suf < o.length - pre && suf < n.length - pre && o[o.length - 1 - suf] === n[n.length - 1 - suf]) suf++;
+    const rem = o.slice(pre, o.length - suf);
+    const add = n.slice(pre, n.length - suf);
+    const lines = [];
+    if (pre > 0) lines.push("  " + o[pre - 1]);
+    rem.forEach((l) => lines.push("- " + l));
+    add.forEach((l) => lines.push("+ " + l));
+    if (suf > 0) lines.push("  " + o[o.length - suf]);
+    return { added: add.length, removed: rem.length, diff: lines.join("\n") };
+  }
+
+  function renderDiffBar(added, removed) {
+    const a = Math.max(0, Number(added) || 0);
+    const r = Math.max(0, Number(removed) || 0);
+    const total = a + r;
+    if (!total) return "";
+    const pips = 5;
+    let addPips = Math.round((a / total) * pips);
+    let delPips = Math.round((r / total) * pips);
+    if (a > 0 && addPips === 0) addPips = 1;
+    if (r > 0 && delPips === 0) delPips = 1;
+    while (addPips + delPips > pips) {
+      if (addPips >= delPips && addPips > 1) addPips--;
+      else if (delPips > 1) delPips--;
+      else break;
+    }
+    const neutral = Math.max(0, pips - addPips - delPips);
+    let html = `<span class="ag-diff-bar">`;
+    for (let i = 0; i < addPips; i++) html += `<span class="ag-diff-pip add"></span>`;
+    for (let i = 0; i < delPips; i++) html += `<span class="ag-diff-pip del"></span>`;
+    for (let i = 0; i < neutral; i++) html += `<span class="ag-diff-pip"></span>`;
+    return html + `</span>`;
+  }
+
+  function normalizeToolEdit(t) {
+    const n = String(t.name || "").toLowerCase();
+    const args = t.args || {};
+    const rawPath = t.filePath || pickArgKey(args, ["AbsolutePath", "Path", "TargetFile", "path", "file_path", "filePath", "target_file", "file"]);
+    const relPath = t.relPath || rawPath.split(/[\\/]/).pop() || "";
+    const isEditTool = t.isEdit || ["write_file", "write_to_file", "create_file", "edit_file", "replace_file_content", "multi_replace_file_content", "sed_file", "patch_file"].includes(n);
+    if (!isEditTool || !rawPath) return null;
+
+    let added = typeof t.added === "number" ? t.added : 0;
+    let removed = typeof t.removed === "number" ? t.removed : 0;
+    let diff = typeof t.diff === "string" ? t.diff : "";
+
+    if (added === 0 && removed === 0) {
+      if (n === "write_file" || n === "write_to_file" || n === "create_file") {
+        const content = pickArgKey(args, ["Content", "CodeContent", "content", "code_content", "file_text", "text"]);
+        if (content) {
+          const d = computeClientDiff("", content);
+          added = d.added; removed = d.removed; diff = diff || d.diff;
+        }
+      } else if (n === "multi_replace_file_content") {
+        const chunks = args.ReplacementChunks || args.replacement_chunks || args.chunks || args.edits;
+        if (Array.isArray(chunks)) {
+          const diffs = [];
+          for (const c of chunks) {
+            const o = pickArgKey(c, ["TargetContent", "Target", "old_str", "old_string", "target"]);
+            const nw = pickArgKey(c, ["ReplacementContent", "Replacement", "new_str", "new_string", "replacement"]);
+            const d = computeClientDiff(o, nw);
+            added += d.added; removed += d.removed;
+            if (d.diff) diffs.push(d.diff);
+          }
+          if (diffs.length) diff = diff || diffs.join("\n@@\n");
+        }
+      } else {
+        const o = pickArgKey(args, ["Target", "TargetContent", "old_str", "old_string", "old_text", "target", "search"]);
+        const nw = pickArgKey(args, ["Replacement", "ReplacementContent", "new_str", "new_string", "new_text", "replacement", "replace"]);
+        if (o || nw) {
+          const d = computeClientDiff(o, nw);
+          added = d.added; removed = d.removed; diff = diff || d.diff;
+        }
+      }
+    }
+
+    const outStr = typeof t.output === "string" ? t.output : (typeof t.result === "string" ? t.result : "");
+    if (added === 0 && removed === 0 && outStr) {
+      const pm = outStr.match(/\(\+(\d+)\/-(\d+)\s*lines?\)/i);
+      if (pm) {
+        added = Number(pm[1]) || 0;
+        removed = Number(pm[2]) || 0;
+      } else {
+        let a = 0, r = 0;
+        for (const ln of outStr.split("\n")) {
+          if (ln.startsWith("+") && !ln.startsWith("+++")) a++;
+          else if (ln.startsWith("-") && !ln.startsWith("---")) r++;
+        }
+        if (a || r) { added = a; removed = r; diff = diff || outStr; }
+      }
+    }
+    return { filePath: rawPath, relPath, added, removed, diff };
+  }
+
+  function collectEditedFiles(tools) {
+    const map = new Map();
+    for (const t of tools || []) {
+      const ed = normalizeToolEdit(t);
+      if (!ed) continue;
+      const prev = map.get(ed.filePath);
+      if (prev) {
+        prev.added += ed.added;
+        prev.removed += ed.removed;
+        if (ed.diff) prev.diff = prev.diff ? prev.diff + "\n@@\n" + ed.diff : ed.diff;
+      } else {
+        map.set(ed.filePath, { ...ed });
+      }
+    }
+    return Array.from(map.values());
+  }
+
   function formatInline(line, opts = {}) {
     // Protect inline code spans first so markdown inside backticks isn't transformed
     const codeSpans = [];
     let out = escapeHtml(line).replace(/`([^`]+)`/g, (_, code) => {
       const idx = codeSpans.length;
-      codeSpans.push(`<code>${code}</code>`);
+      if (looksLikeFile(code)) {
+        codeSpans.push(renderFilePill(code));
+      } else {
+        codeSpans.push(`<code>${code}</code>`);
+      }
       return `\u0000CODE${idx}\u0000`;
     });
 
@@ -362,7 +557,7 @@
       );
     });
 
-    // 2. Markdown links: [label](url) — also render inline preview for local/remote image links
+    // 2. Markdown links: [label](url) — render filetype pills for file:// links & inline previews for images
     out = out.replace(/\[([^\]]+)\]\(((?:https?:\/\/|file:\/\/)[^\s)]+)\)/g, (match, label, rawUrl) => {
       const unesc = rawUrl.replace(/&amp;/g, "&");
       const isImg = /\.(png|jpe?g|gif|webp|avif|svg)(\?[^\s)]*)?$/i.test(unesc);
@@ -376,6 +571,10 @@
             `<img class="ag-md-img" src="${safeHref}" alt="${label}" loading="lazy" /></a>`
           );
         }
+      }
+      if (/^file:\/\//i.test(unesc)) {
+        const cleanFp = decodeURIComponent(unesc.replace(/^file:\/\/\/?/i, "")).replace(/#L\d+(?:-L?\d+)?$/, "");
+        return stashHtml(renderFilePill(cleanFp, label));
       }
       if (/^https?:\/\//i.test(unesc)) {
         return stashHtml(`<a href="${rawUrl}" target="_blank" rel="noopener noreferrer">${label}</a>`);
@@ -1495,6 +1694,22 @@
             copyMsgBtn.textContent = "Copied";
             setTimeout(() => (copyMsgBtn.textContent = "Copy"), 1200);
           });
+          return;
+        }
+        const revBtn = e.target.closest("[data-review-msg]");
+        if (revBtn && this._messageEdits) {
+          const edits = this._messageEdits.get(revBtn.dataset.reviewMsg);
+          if (edits?.length) {
+            this._openReviewOverlay(edits, Number(revBtn.dataset.reviewIdx) || 0, "diff");
+          }
+          return;
+        }
+        const filePill = e.target.closest("[data-open-file]");
+        if (filePill) {
+          const fp = filePill.dataset.openFile || "";
+          if (fp) {
+            this._openReviewOverlay([{ filePath: fp, relPath: fp.split(/[\\/]/).pop(), added: 0, removed: 0, diff: "" }], 0, "full");
+          }
           return;
         }
         const sug = e.target.closest(".ag-suggestion");
@@ -3381,11 +3596,20 @@
         return;
       }
 
+      this._messageEdits = new Map();
+      const prevCount = Number(box.dataset.msgCount || "0");
+      const curKey = this.activeChatId || this.conversationId || "new";
+      const isSameChat = (box.dataset.chatKey || "") === curKey;
+      box.dataset.chatKey = curKey;
+      box.dataset.msgCount = String(this.messages.length);
+
       box.innerHTML = "";
+      let newlyCompletedRow = null;
       for (let idx = 0; idx < this.messages.length; idx++) {
         const msg = this.messages[idx];
+        const isNewMsg = isSameChat && idx >= prevCount;
         const row = document.createElement("div");
-        row.className = `ag-msg ag-msg-${msg.role}${msg.isError ? " ag-msg-error" : ""}`;
+        row.className = `ag-msg ag-msg-${msg.role}${msg.isError ? " ag-msg-error" : ""}${isNewMsg ? " ag-msg-enter" : ""}`;
         const bubble = document.createElement("div");
         bubble.className = "ag-bubble";
 
@@ -3410,18 +3634,58 @@
                 .join("") +
               `</div>`;
           }
-          const textHtml = msg.content ? `<div>${escapeHtml(msg.content)}</div>` : "";
+          const textHtml = msg.content ? `<div>${replaceEmojiShortcodes(escapeHtml(msg.content))}</div>` : "";
           bubble.innerHTML = attHtml + textHtml;
         } else {
           const workHtml = this._renderWorkBlock(msg, idx);
-          const isPending = msg.content === "…";
+          const isPending = msg.content === "…" || !msg.content;
+          const isWorking = Boolean(msg.status);
+          let revealCls = "";
+          if (!isWorking && !isPending && !msg._revealed) {
+            msg._revealed = true;
+            if (isSameChat) {
+              revealCls = " ag-reveal-top-down";
+              newlyCompletedRow = row;
+            }
+          }
           const bodyHtml = isPending
             ? ""
-            : renderMarkdown(msg.content, {
+            : `<div class="ag-msg-body${revealCls}">${renderMarkdown(msg.content, {
                 nodeBase: this._nodeBaseUrl(),
                 nodeToken: this.config.apiKey || "",
-              });
-          bubble.innerHTML = workHtml + bodyHtml;
+              })}</div>`;
+          const edits = collectEditedFiles(msg.tools);
+          let editsHtml = "";
+          if (edits.length) {
+            this._messageEdits.set(String(idx), edits);
+            const totalAdd = edits.reduce((s, e) => s + (e.added || 0), 0);
+            const totalDel = edits.reduce((s, e) => s + (e.removed || 0), 0);
+            const rowsHtml = edits
+              .map((e, eIdx) => {
+                const base = e.filePath.split(/[\\/]/).pop() || e.filePath;
+                const meta = fileTypeMeta(base);
+                return (
+                  `<button class="ag-edit-row" type="button" data-review-msg="${idx}" data-review-idx="${eIdx}">` +
+                  `<span class="ag-edit-row-name">` +
+                  `<span class="ag-ft-glyph" style="--ft-color:${meta.color}">${escapeHtml(meta.glyph)}</span>` +
+                  `<span class="ag-edit-row-path" style="color:${meta.color}">${escapeHtml(base)}</span>` +
+                  `</span>` +
+                  `<span class="ag-diff-stat"><span class="ag-diff-add">+${e.added}</span><span class="ag-diff-del">-${e.removed}</span>${renderDiffBar(e.added, e.removed)}</span>` +
+                  `</button>`
+                );
+              })
+              .join("");
+            editsHtml =
+              `<div class="ag-edits-card${revealCls}">` +
+              `<div class="ag-edits-head">` +
+              `<span class="ag-edits-head-left">` +
+              `<span>Edited ${edits.length} ${edits.length === 1 ? "file" : "files"}</span>` +
+              `<span class="ag-diff-stat"><span class="ag-diff-add">+${totalAdd}</span><span class="ag-diff-del">-${totalDel}</span>${renderDiffBar(totalAdd, totalDel)}</span>` +
+              `</span>` +
+              `<button class="ag-review-btn" type="button" data-review-msg="${idx}" data-review-idx="0">Review</button>` +
+              `</div><div class="ag-edits-list">${rowsHtml}</div></div>`;
+          }
+          bubble.innerHTML = workHtml + bodyHtml + editsHtml;
         }
         row.appendChild(bubble);
 
@@ -3445,7 +3709,11 @@
         }
         box.appendChild(row);
       }
-      this._scrollToBottom();
+      if (newlyCompletedRow && newlyCompletedRow.offsetHeight > box.clientHeight * 0.75) {
+        newlyCompletedRow.scrollIntoView({ behavior: "smooth", block: "start" });
+      } else {
+        this._scrollToBottom();
+      }
     }
 
     _startLiveClock() {
@@ -3512,8 +3780,10 @@
         ? `<span class="ag-work-dur">${escapeHtml(formatElapsed(durMs))}</span>`
         : "";
 
+      const shimmerStyle = ` style="animation-delay:${-((Date.now() % 1800) / 1000).toFixed(3)}s"`;
+
       if (!hasTools) {
-        return `<div class="ag-work-status-only" aria-live="polite"><span class="ag-work-shimmer">${escapeHtml(
+        return `<div class="ag-work-status-only" aria-live="polite"><span class="ag-work-shimmer"${shimmerStyle}>${escapeHtml(
           headingText
         )}</span>${durSpan}</div>`;
       }
@@ -3525,6 +3795,15 @@
           const isErr = t.status === "error" || t.status === "denied";
           const mark = isRunning ? "•" : isErr ? "✕" : "✓";
           const labelCls = isRunning ? "ag-work-label ag-work-shimmer" : "ag-work-label";
+          const stepStyle = isRunning ? shimmerStyle : "";
+          const ed = normalizeToolEdit(t);
+          const fp = t.filePath || pickArgKey(t.args, ["AbsolutePath", "Path", "TargetFile", "path", "file_path", "filePath"]);
+          const labelContent = fp && looksLikeFile(fp)
+            ? `${escapeHtml(label.split(" ")[0])} ${renderFilePill(fp)}`
+            : escapeHtml(label);
+          const diffSpan = ed
+            ? `<span class="ag-diff-stat"><span class="ag-diff-add">+${ed.added}</span><span class="ag-diff-del">-${ed.removed}</span></span>`
+            : "";
           const stepDur = isRunning && t.startedAt
             ? `<span class="ag-work-step-dur" data-work-start="${t.startedAt}">${escapeHtml(
                 formatElapsed(Date.now() - t.startedAt)
@@ -3539,7 +3818,8 @@
             return (
               `<div class="ag-work-step"><div class="ag-work-step-plain">` +
               `<span class="ag-work-mark${isErr ? " ag-err" : ""}">${mark}</span>` +
-              `<span class="${labelCls}">${escapeHtml(label)}</span>` +
+              `<span class="${labelCls}"${stepStyle}>${labelContent}</span>` +
+              diffSpan +
               stepDur +
               `</div></div>`
             );
@@ -3550,7 +3830,8 @@
           return (
             `<details class="ag-work-step"><summary>` +
             `<span class="ag-work-mark${isErr ? " ag-err" : ""}">${mark}</span>` +
-            `<span class="${labelCls}">${escapeHtml(label)}</span>` +
+            `<span class="${labelCls}"${stepStyle}>${labelContent}</span>` +
+            diffSpan +
             stepDur +
             `</summary><div class="ag-work-detail">${escapeHtml(parts.join("\n\n"))}</div></details>`
           );
@@ -3559,12 +3840,116 @@
 
       const openAttr = msg._workOpen ? " open" : "";
       const textCls = isWorking ? "ag-work-text ag-work-shimmer" : "ag-work-text";
+      const headStyle = isWorking ? shimmerStyle : "";
+      const doneCls = isWorking ? "" : " ag-work-done";
       return (
-        `<details class="ag-work" data-work-idx="${msgIdx}"${openAttr}>` +
-        `<summary><span class="${textCls}">${escapeHtml(headingText)}</span>${durSpan}` +
+        `<details class="ag-work${doneCls}" data-work-idx="${msgIdx}"${openAttr}>` +
+        `<summary><span class="${textCls}"${headStyle}>${escapeHtml(headingText)}</span>${durSpan}` +
         `<svg class="ag-work-chev" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>` +
         `</summary><div class="ag-work-steps">${stepsHtml}</div></details>`
       );
+    }
+
+    _ensureReviewOverlay() {
+      if (this._reviewOverlay) return this._reviewOverlay;
+      const overlay = document.createElement("div");
+      overlay.className = "ag-review-overlay";
+      overlay.hidden = true;
+      overlay.innerHTML =
+        `<div class="ag-review-head">` +
+        `<span>Review Changes</span>` +
+        `<div style="display:flex;gap:6px">` +
+        `<button type="button" class="ag-review-btn" data-rev-mode>Full File</button>` +
+        `<button type="button" class="ag-review-btn" data-rev-close>Done</button>` +
+        `</div></div>` +
+        `<div class="ag-review-tabs" data-rev-tabs></div>` +
+        `<div class="ag-review-bar"><span data-rev-path></span><span class="ag-diff-stat" data-rev-stat></span></div>` +
+        `<div class="ag-review-body" data-rev-body></div>`;
+      this.rootEl.querySelector(".ag-panel")?.appendChild(overlay);
+      overlay.querySelector("[data-rev-close]").addEventListener("click", () => {
+        overlay.hidden = true;
+      });
+      overlay.querySelector("[data-rev-mode]").addEventListener("click", () => {
+        if (!this._reviewState) return;
+        this._reviewState.mode = this._reviewState.mode === "diff" ? "full" : "diff";
+        this._renderReviewOverlay();
+      });
+      overlay.querySelector("[data-rev-tabs]").addEventListener("click", (e) => {
+        const tab = e.target.closest("[data-rtab]");
+        if (!tab || !this._reviewState) return;
+        this._reviewState.idx = Number(tab.dataset.rtab) || 0;
+        this._renderReviewOverlay();
+      });
+      this._reviewOverlay = overlay;
+      return overlay;
+    }
+
+    async _renderReviewOverlay() {
+      const overlay = this._ensureReviewOverlay();
+      const st = this._reviewState;
+      const cur = st?.edits?.[st.idx];
+      if (!cur) return;
+      overlay.querySelector("[data-rev-path]").textContent = cur.relPath || cur.filePath;
+      overlay.querySelector("[data-rev-stat]").innerHTML =
+        cur.added || cur.removed
+          ? `<span class="ag-diff-add">+${cur.added || 0}</span><span class="ag-diff-del">-${cur.removed || 0}</span>`
+          : "";
+      overlay.querySelector("[data-rev-mode]").textContent = st.mode === "diff" ? "Full File" : "Diff";
+      overlay.querySelector("[data-rev-tabs]").innerHTML = st.edits
+        .map((e, i) => {
+          const base = (e.filePath || e.relPath || "file").split(/[\\/]/).pop();
+          const meta = fileTypeMeta(base);
+          return (
+            `<button type="button" class="ag-review-tab${i === st.idx ? " ag-active" : ""}" data-rtab="${i}">` +
+            `<span class="ag-ft-glyph" style="--ft-color:${meta.color}">${escapeHtml(meta.glyph)}</span>` +
+            `<span style="color:${meta.color}">${escapeHtml(base)}</span></button>`
+          );
+        })
+        .join("");
+
+      const body = overlay.querySelector("[data-rev-body]");
+      if (st.mode === "diff" && cur.diff) {
+        body.innerHTML = cur.diff
+          .split("\n")
+          .map((l) => {
+            let cls = "ctx";
+            if (l.startsWith("+ ") || l === "+") cls = "add";
+            else if (l.startsWith("- ") || l === "-") cls = "del";
+            else if (l.startsWith("@@")) cls = "hunk";
+            return `<div class="ag-diff-line ${cls}">${escapeHtml(l)}</div>`;
+          })
+          .join("");
+        return;
+      }
+      const baseUrl = this._nodeBaseUrl();
+      if (!baseUrl) {
+        body.innerHTML = `<div class="ag-diff-line ctx">(Connect to a Node to inspect full file contents.)</div>`;
+        return;
+      }
+      body.innerHTML = `<div class="ag-diff-line ctx">Loading ${escapeHtml(cur.relPath || cur.filePath)}…</div>`;
+      try {
+        const rel = (cur.relPath || cur.filePath || "").replace(/^\/+/, "");
+        const headers = this.config.apiKey ? { Authorization: `Bearer ${this.config.apiKey}` } : {};
+        const res = await this._proxyFetch(`${baseUrl}/files/${encodeURIComponent(rel)}`, { method: "GET", headers });
+        if (!res?.ok) throw new Error(res?.error || `HTTP ${res?.status}`);
+        body.innerHTML = String(res.text || "")
+          .split("\n")
+          .map(
+            (l, i) =>
+              `<div class="ag-diff-line ctx"><span style="opacity:.45;display:inline-block;width:36px;user-select:none">${i + 1}</span>${escapeHtml(l)}</div>`
+          )
+          .join("");
+      } catch (err) {
+        body.innerHTML = `<div class="ag-diff-line del">Could not load file (${escapeHtml(err.message)}).</div>`;
+      }
+    }
+
+    _openReviewOverlay(edits, idx = 0, mode = "diff") {
+      if (!edits?.length) return;
+      const overlay = this._ensureReviewOverlay();
+      this._reviewState = { edits, idx: Math.max(0, Math.min(idx, edits.length - 1)), mode };
+      overlay.hidden = false;
+      this._renderReviewOverlay();
     }
 
     _setStreaming(active) {
