@@ -181,6 +181,35 @@
     density: "cozy",
   };
 
+  const USER_COLOR_PALETTE = [
+    "#60a5fa",
+    "#f472b6",
+    "#34d399",
+    "#fbbf24",
+    "#a78bfa",
+    "#fb7185",
+    "#2dd4bf",
+    "#fb923c",
+    "#818cf8",
+    "#4ade80",
+  ];
+
+  function makeUserId() {
+    return `usr_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  }
+
+  function colorForUserId(id, preferred) {
+    if (preferred && /^#[0-9a-f]{3,8}$/i.test(String(preferred).trim())) {
+      return String(preferred).trim();
+    }
+    const key = String(id || "user");
+    let h = 0;
+    for (let i = 0; i < key.length; i++) {
+      h = (h * 31 + key.charCodeAt(i)) | 0;
+    }
+    return USER_COLOR_PALETTE[Math.abs(h) % USER_COLOR_PALETTE.length];
+  }
+
   function escapeHtml(str) {
     return String(str)
       .replace(/&/g, "&amp;")
@@ -867,6 +896,14 @@
         toolServerToken: "",
         theme: { ...DEFAULT_THEME },
       };
+      this.userProfile = {
+        id: makeUserId(),
+        name: "",
+        color: USER_COLOR_PALETTE[0],
+        groupMode: false,
+        mentionOnly: false,
+      };
+      this.nodeUsers = [];
       this.includeContext = false;
       this._oneShotSelectionContext = null;
       this.pendingAttachments = [];
@@ -891,6 +928,7 @@
 
       const saved = await this.storage.get([
         "agConfig",
+        "agUserProfile",
         "agMessages",
         "agModels",
         "agConversationId",
@@ -905,6 +943,17 @@
         if (this.config.adapter === "antigravity-tab") {
           this.config.adapter = "gemini";
         }
+      }
+      if (saved.agUserProfile && typeof saved.agUserProfile === "object") {
+        this.userProfile = {
+          ...this.userProfile,
+          ...saved.agUserProfile,
+          id: saved.agUserProfile.id || this.userProfile.id,
+        };
+        this.userProfile.color = colorForUserId(this.userProfile.id, this.userProfile.color);
+      } else {
+        this.userProfile.color = colorForUserId(this.userProfile.id);
+        this.storage.set({ agUserProfile: this.userProfile }).catch(() => {});
       }
       if (Array.isArray(saved.agModels) && saved.agModels.length) {
         this.availableModels = saved.agModels;
@@ -1061,6 +1110,14 @@
 
             <div class="ag-settings-body">
               <div class="ag-settings-home" id="agSettingsHome">
+                <button type="button" class="ag-settings-row" data-settings-cat="profile" data-settings-title="Profile &amp; Group Chat">
+                  <span class="ag-settings-row-icon">👥</span>
+                  <span class="ag-settings-row-main">
+                    <span class="ag-settings-row-title">Profile &amp; Group Chat</span>
+                    <span class="ag-settings-row-sub" id="agSubProfile">Username, color &amp; node users</span>
+                  </span>
+                  <span class="ag-settings-row-chev">&#8250;</span>
+                </button>
                 <button type="button" class="ag-settings-row" data-settings-cat="node" data-settings-title="Node &amp; Pairing">
                   <span class="ag-settings-row-icon">📡</span>
                   <span class="ag-settings-row-main">
@@ -1101,6 +1158,37 @@
                   </span>
                   <span class="ag-settings-row-chev">&#8250;</span>
                 </button>
+              </div>
+
+              <div class="ag-settings-cat" data-cat-pane="profile" hidden>
+                <div class="ag-field">
+                  <label for="agProfileNameInput">Display Username</label>
+                  <input id="agProfileNameInput" type="text" maxlength="32" placeholder="e.g. Layla" />
+                </div>
+                <div class="ag-field">
+                  <label>Sender Color (used in group chats)</label>
+                  <div class="ag-user-swatches" id="agUserColorSwatches"></div>
+                </div>
+                <div class="ag-toggles">
+                  <label class="ag-check">
+                    <input type="checkbox" id="agGroupModeCheck" />
+                    <span>Group chat mode (show names &amp; share room)</span>
+                  </label>
+                  <label class="ag-check">
+                    <input type="checkbox" id="agMentionOnlyCheck" />
+                    <span>Require <code>@agy</code> or <code>@ai</code> to summon AI in group chats</span>
+                  </label>
+                </div>
+                <div class="ag-share-row">
+                  <button type="button" class="ag-btn ag-btn-primary" id="agSaveProfileBtn">Save Profile</button>
+                  <button type="button" class="ag-btn" id="agRefreshUsersBtn">Refresh Users</button>
+                </div>
+                <div class="ag-field">
+                  <label>Users on Connected Node</label>
+                  <div class="ag-user-roster" id="agUserRosterList">
+                    <div class="ag-share-qr-hint">Connect to an Android Node to manage users.</div>
+                  </div>
+                </div>
               </div>
 
               <div class="ag-settings-cat" data-cat-pane="node" hidden>
@@ -1337,8 +1425,16 @@
         settingsCloseBtn: $("#agSettingsCloseBtn"),
         settingsHome: $("#agSettingsHome"),
         themeGrid: $("#agThemeGrid"),
+        subProfile: $("#agSubProfile"),
         subBackend: $("#agSubBackend"),
         subTheme: $("#agSubTheme"),
+        profileNameInput: $("#agProfileNameInput"),
+        userColorSwatches: $("#agUserColorSwatches"),
+        groupModeCheck: $("#agGroupModeCheck"),
+        mentionOnlyCheck: $("#agMentionOnlyCheck"),
+        saveProfileBtn: $("#agSaveProfileBtn"),
+        refreshUsersBtn: $("#agRefreshUsersBtn"),
+        userRosterList: $("#agUserRosterList"),
         quickPairBox: $("#agQuickPairBox"),
         quickPairInput: $("#agQuickPairInput"),
         quickPairBtn: $("#agQuickPairBtn"),
@@ -1543,6 +1639,7 @@
       });
 
       this._bindThemeEvents();
+      this._bindProfileEvents();
 
       els.adapterSelect.addEventListener("change", () => this._updateFieldVisibility());
       els.localToolsCheck.addEventListener("change", () => this._updateFieldVisibility());
@@ -2779,6 +2876,7 @@
       this._populateModelSelect();
       this._updateFieldVisibility();
       this._applyTheme();
+      this._syncProfileUI();
       if (this.els?.subBackend) {
         this.els.subBackend.textContent = `${config.adapter.toUpperCase()} · ${config.model || "default"}`;
       }
@@ -2820,6 +2918,149 @@
       els.settingsPanel.querySelectorAll("[data-cat-pane]").forEach((pane) => {
         pane.hidden = pane.dataset.catPane !== cat;
       });
+      if (cat === "profile") {
+        this._syncProfileUI();
+        this._refreshNodeUsers().catch(() => {});
+      }
+    }
+
+    _syncProfileUI() {
+      const { els } = this;
+      const p = this.userProfile || {};
+      const col = colorForUserId(p.id, p.color);
+      if (els?.profileNameInput) els.profileNameInput.value = p.name || "";
+      if (els?.groupModeCheck) els.groupModeCheck.checked = Boolean(p.groupMode);
+      if (els?.mentionOnlyCheck) els.mentionOnlyCheck.checked = Boolean(p.mentionOnly);
+      if (els?.userColorSwatches) {
+        els.userColorSwatches.querySelectorAll(".ag-user-swatch").forEach((b) => {
+          b.classList.toggle("ag-active", (b.dataset.color || "").toLowerCase() === col.toLowerCase());
+        });
+      }
+      if (els?.subProfile) {
+        const label = p.name ? p.name : "Set username";
+        els.subProfile.textContent = p.groupMode ? `${label} · Group mode on` : label;
+      }
+    }
+
+    _bindProfileEvents() {
+      const { els } = this;
+      if (els?.userColorSwatches) {
+        els.userColorSwatches.innerHTML = USER_COLOR_PALETTE.map(
+          (c) => `<button type="button" class="ag-user-swatch" data-color="${c}" style="background:${c}" title="${c}" aria-label="Color ${c}"></button>`
+        ).join("");
+        els.userColorSwatches.addEventListener("click", (e) => {
+          const btn = e.target.closest(".ag-user-swatch");
+          if (!btn) return;
+          this.userProfile.color = btn.dataset.color;
+          this._syncProfileUI();
+        });
+      }
+      els?.saveProfileBtn?.addEventListener("click", () => this._saveUserProfile());
+      els?.refreshUsersBtn?.addEventListener("click", () => this._refreshNodeUsers());
+      els?.groupModeCheck?.addEventListener("change", () => {
+        this.userProfile.groupMode = els.groupModeCheck.checked;
+        this.storage.set({ agUserProfile: this.userProfile }).catch(() => {});
+        this._syncProfileUI();
+      });
+      els?.mentionOnlyCheck?.addEventListener("change", () => {
+        this.userProfile.mentionOnly = els.mentionOnlyCheck.checked;
+        this.storage.set({ agUserProfile: this.userProfile }).catch(() => {});
+      });
+      els?.userRosterList?.addEventListener("click", (e) => {
+        const del = e.target.closest("[data-del-user-id]");
+        if (!del) return;
+        this._deleteNodeUser(del.dataset.delUserId);
+      });
+    }
+
+    async _saveUserProfile() {
+      const { els } = this;
+      const name = (els?.profileNameInput?.value || "").trim().slice(0, 32);
+      this.userProfile = {
+        ...this.userProfile,
+        id: this.userProfile.id || makeUserId(),
+        name,
+        color: colorForUserId(this.userProfile.id, this.userProfile.color),
+        groupMode: Boolean(els?.groupModeCheck?.checked),
+        mentionOnly: Boolean(els?.mentionOnlyCheck?.checked),
+      };
+      await this.storage.set({ agUserProfile: this.userProfile });
+      this._syncProfileUI();
+      this._renderMessages();
+
+      const base = this._nodeBaseUrl();
+      if (this.config.adapter === "http" && base) {
+        try {
+          const headers = { "Content-Type": "application/json" };
+          if (this.config.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
+          await this._proxyFetch(`${base}/users/profile`, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+              id: this.userProfile.id,
+              name: this.userProfile.name || "Browser User",
+              color: this.userProfile.color,
+            }),
+          });
+          await this._refreshNodeUsers();
+        } catch {}
+      }
+      if (els?.settingsStatus) {
+        els.settingsStatus.textContent = "Profile saved";
+        els.settingsStatus.classList.remove("ag-error");
+      }
+    }
+
+    async _refreshNodeUsers() {
+      const listEl = this.els?.userRosterList;
+      if (!listEl) return;
+      const base = this._nodeBaseUrl();
+      if (this.config.adapter !== "http" || !base) {
+        listEl.innerHTML = `<div class="ag-share-qr-hint">Connect to an Android Node to manage users.</div>`;
+        return;
+      }
+      try {
+        const headers = {};
+        if (this.config.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
+        const res = await this._proxyFetch(`${base}/users`, { method: "GET", headers });
+        if (!res?.ok || !res.text) return;
+        const data = JSON.parse(res.text);
+        this.nodeUsers = Array.isArray(data.users) ? data.users : [];
+        if (!this.nodeUsers.length) {
+          listEl.innerHTML = `<div class="ag-share-qr-hint">No users registered on this node yet. Save your profile to join.</div>`;
+          return;
+        }
+        listEl.innerHTML = this.nodeUsers
+          .map((u) => {
+            const col = colorForUserId(u.id, u.color);
+            const isMe = u.id === this.userProfile?.id;
+            return (
+              `<div class="ag-user-roster-row">` +
+              `<span class="ag-user-roster-info">` +
+              `<span class="ag-msg-sender-dot" style="background:${escapeHtml(col)}"></span>` +
+              `<span class="ag-user-roster-name" style="color:${escapeHtml(col)}">${escapeHtml(u.name || u.id)}</span>` +
+              (isMe ? `<span class="ag-user-roster-you">(you)</span>` : "") +
+              `</span>` +
+              `<button type="button" class="ag-user-roster-del" data-del-user-id="${escapeHtml(u.id)}" title="Remove user">&times;</button>` +
+              `</div>`
+            );
+          })
+          .join("");
+      } catch {
+        listEl.innerHTML = `<div class="ag-share-qr-hint">Could not load users from node.</div>`;
+      }
+    }
+
+    async _deleteNodeUser(uid) {
+      if (!uid) return;
+      const base = this._nodeBaseUrl();
+      if (!base) return;
+      try {
+        const headers = {};
+        if (this.config.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
+        await this._proxyFetch(`${base}/users/${encodeURIComponent(uid)}`, { method: "DELETE", headers });
+        await this._refreshNodeUsers();
+      } catch {}
     }
 
     _getThemeConfig() {
@@ -3153,7 +3394,7 @@
         }
       };
 
-      this._remoteSyncTimer = setInterval(tick, 3000);
+      this._remoteSyncTimer = setInterval(tick, 1200);
       tick();
     }
 
@@ -3270,6 +3511,10 @@
             const meta = [time, count ? `${count} msg${count === 1 ? "" : "s"}` : ""]
               .filter(Boolean)
               .join(" · ");
+            const groupBadge =
+              chat.isGroup || Number(chat.participantCount || 0) > 1
+                ? `<span class="ag-group-pill">Group${Number(chat.participantCount || 0) > 1 ? ` · ${chat.participantCount}` : ""}</span>`
+                : "";
             const liveBadge = chat.inProgress
               ? `<span class="ag-live-pill"><span class="ag-live-dot"></span>Working…</span>`
               : (isLive
@@ -3280,7 +3525,7 @@
               `<div class="ag-chat-item${isActive ? " ag-active" : ""}" role="button" tabindex="0" data-node-cid="${escapeHtml(cid)}">` +
               `<div class="ag-chat-item-main">` +
               `<span class="ag-chat-item-title">${escapeHtml(displayTitle)}</span>` +
-              `<span class="ag-chat-item-meta">${liveBadge}${escapeHtml(meta)}</span>` +
+              `<span class="ag-chat-item-meta">${groupBadge}${liveBadge}${escapeHtml(meta)}</span>` +
               `</div>` +
               `<div class="ag-chat-item-actions">` +
               `<button type="button" class="ag-chat-item-rename" data-rename-node-cid="${escapeHtml(cid)}" title="Rename conversation" aria-label="Rename conversation">&#9998;</button>` +
@@ -3803,12 +4048,45 @@
       box.dataset.msgCount = String(this.messages.length);
 
       box.innerHTML = "";
+      const distinctSenders = new Set(
+        this.messages
+          .filter((m) => m.role === "user" && (m.senderId || m.senderName))
+          .map((m) => m.senderId || m.senderName)
+      );
+      const isMultiUser = distinctSenders.size > 1 || Boolean(this.userProfile?.groupMode);
       let newlyCompletedRow = null;
       for (let idx = 0; idx < this.messages.length; idx++) {
         const msg = this.messages[idx];
         const isNewMsg = isSameChat && idx >= prevCount;
+        const myId = this.userProfile?.id || "";
+        const isPeer =
+          msg.role === "user" &&
+          Boolean(msg.senderId) &&
+          Boolean(myId) &&
+          msg.senderId !== myId;
+        const senderColor =
+          msg.role === "user"
+            ? colorForUserId(msg.senderId || myId, msg.senderColor || (!isPeer ? this.userProfile?.color : ""))
+            : "";
+        const senderLabel =
+          msg.role === "user"
+            ? msg.senderName || (!isPeer ? (this.userProfile?.name || "") : "Guest")
+            : "";
+
         const row = document.createElement("div");
-        row.className = `ag-msg ag-msg-${msg.role}${msg.isError ? " ag-msg-error" : ""}${isNewMsg ? " ag-msg-enter" : ""}`;
+        row.className = `ag-msg ag-msg-${msg.role}${isPeer ? " ag-msg-peer" : ""}${msg.isError ? " ag-msg-error" : ""}${isNewMsg ? " ag-msg-enter" : ""}`;
+        if (isPeer && senderColor) {
+          row.style.setProperty("--peer-color", senderColor);
+        }
+        if (msg.role === "user" && (senderLabel || isMultiUser)) {
+          const senderEl = document.createElement("div");
+          senderEl.className = "ag-msg-sender";
+          const displayLabel = senderLabel || (isPeer ? "Guest" : "You");
+          senderEl.innerHTML =
+            `<span class="ag-msg-sender-dot" style="background:${escapeHtml(senderColor)}"></span>` +
+            `<span style="color:${escapeHtml(senderColor)}">${escapeHtml(displayLabel)}</span>`;
+          row.appendChild(senderEl);
+        }
         const bubble = document.createElement("div");
         bubble.className = "ag-bubble";
 
@@ -4190,21 +4468,40 @@
           : `Attached ${outboundAttachments.length} files`);
 
       const nowMs = Date.now();
+      const sender = {
+        id: this.userProfile?.id || makeUserId(),
+        name: (this.userProfile?.name || "").trim(),
+        color: colorForUserId(this.userProfile?.id, this.userProfile?.color),
+      };
+      const isGroup = Boolean(this.userProfile?.groupMode);
+      const mentionOnly = isGroup && Boolean(this.userProfile?.mentionOnly);
+      const shouldTriggerAgent =
+        this.config.adapter !== "http" ||
+        !mentionOnly ||
+        /@(agy|ai|antigravity)\b/i.test(effectiveText);
+
       this.messages.push({
         role: "user",
         content: text,
         createdAt: nowMs,
+        senderId: sender.id,
+        senderName: sender.name || undefined,
+        senderColor: sender.color,
         attachments: displayAttachments.length ? displayAttachments : undefined,
       });
-      const assistantMsg = {
-        role: "assistant",
-        content: "…",
-        tools: [],
-        status: "Thinking…",
-        createdAt: nowMs,
-        startedAt: nowMs,
-      };
-      this.messages.push(assistantMsg);
+
+      let assistantMsg = null;
+      if (shouldTriggerAgent) {
+        assistantMsg = {
+          role: "assistant",
+          content: "…",
+          tools: [],
+          status: "Thinking…",
+          createdAt: nowMs,
+          startedAt: nowMs,
+        };
+        this.messages.push(assistantMsg);
+      }
       this._saveCurrentChatToHistory();
       this._renderMessages();
       this._renderChatList();
@@ -4216,9 +4513,13 @@
       try {
         const adapter = this.adapters.get(this.config.adapter);
         let started = false;
-        const outboundMessages = this.messages.slice(0, -1).map((m, idx, arr) => ({
+        const historySlice = shouldTriggerAgent ? this.messages.slice(0, -1) : this.messages.slice();
+        const outboundMessages = historySlice.map((m, idx, arr) => ({
           role: m.role,
           content: idx === arr.length - 1 ? effectiveText : (m.content || ""),
+          senderId: m.senderId,
+          senderName: m.senderName,
+          senderColor: m.senderColor,
         }));
         const reply = await adapter.send({
           messages: outboundMessages,
@@ -4227,6 +4528,9 @@
           config: this.config,
           signal: controller.signal,
           conversationId: this.conversationId,
+          sender,
+          isGroup,
+          triggerAgent: shouldTriggerAgent,
           onConversationId: (cid) => {
             if (this.abortController !== controller) return;
             if (cid && cid !== this.conversationId) {
@@ -4235,7 +4539,7 @@
             }
           },
           onToken: (chunk) => {
-            if (this.abortController !== controller) return;
+            if (this.abortController !== controller || !assistantMsg) return;
             if (!started) {
               assistantMsg.content = "";
               started = true;
@@ -4244,12 +4548,12 @@
             this._renderMessages();
           },
           onStatus: (statusText) => {
-            if (this.abortController !== controller) return;
+            if (this.abortController !== controller || !assistantMsg) return;
             assistantMsg.status = statusText;
             this._renderMessages();
           },
           onToolEvent: (ev) => {
-            if (this.abortController !== controller) return;
+            if (this.abortController !== controller || !assistantMsg) return;
             const tNow = Date.now();
             const idx = assistantMsg.tools.findIndex(
               (t) => t.name === ev.name && t.status === "running"
@@ -4272,11 +4576,11 @@
           },
           confirmTool: (call) => this._confirmTool(call),
         });
-        if (this.abortController === controller && !started && typeof reply === "string") {
+        if (this.abortController === controller && assistantMsg && !started && typeof reply === "string") {
           assistantMsg.content = reply;
         }
       } catch (err) {
-        if (this.abortController === controller) {
+        if (this.abortController === controller && assistantMsg) {
           if (err.name === "AbortError") {
             assistantMsg.content = assistantMsg.content === "…" ? "(Stopped)" : assistantMsg.content;
           } else {
@@ -4287,14 +4591,16 @@
       } finally {
         if (this.abortController === controller) {
           const endMs = Date.now();
-          assistantMsg.status = "";
-          assistantMsg.completedAt = endMs;
-          assistantMsg.durationMs = Math.max(0, endMs - (assistantMsg.startedAt || endMs));
-          for (const t of assistantMsg.tools) {
-            if (t.status === "running") {
-              t.status = "done";
-              if (t.startedAt && typeof t.durationMs !== "number") {
-                t.durationMs = Math.max(0, endMs - t.startedAt);
+          if (assistantMsg) {
+            assistantMsg.status = "";
+            assistantMsg.completedAt = endMs;
+            assistantMsg.durationMs = Math.max(0, endMs - (assistantMsg.startedAt || endMs));
+            for (const t of assistantMsg.tools) {
+              if (t.status === "running") {
+                t.status = "done";
+                if (t.startedAt && typeof t.durationMs !== "number") {
+                  t.durationMs = Math.max(0, endMs - t.startedAt);
+                }
               }
             }
           }

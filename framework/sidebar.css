@@ -2560,3 +2560,121 @@
 .ag-diff-line.del { background: rgba(248, 113, 113, 0.14); color: #fca5a5; }
 .ag-diff-line.hunk { background: rgba(138, 180, 248, 0.12); color: var(--ag-accent); font-weight: 700; }
 .ag-diff-line.ctx { color: var(--ag-muted); }
+
+/* Group chat & user management */
+.ag-msg-sender {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  margin-bottom: 3px;
+  padding: 0 4px;
+  max-width: 100%;
+}
+.ag-msg-user .ag-msg-sender {
+  align-self: flex-end;
+}
+.ag-msg-peer {
+  align-items: flex-start !important;
+}
+.ag-msg-peer .ag-msg-sender {
+  align-self: flex-start;
+}
+.ag-msg-peer .ag-bubble {
+  background: color-mix(in srgb, var(--peer-color, var(--ag-accent)) 14%, var(--ag-surface-2)) !important;
+  color: var(--ag-text) !important;
+  border: 1px solid color-mix(in srgb, var(--peer-color, var(--ag-accent)) 45%, transparent) !important;
+  border-bottom-left-radius: 5px !important;
+  border-bottom-right-radius: 14px !important;
+}
+.ag-msg-sender-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.ag-group-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  margin-right: 5px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--ag-accent) 18%, transparent);
+  color: var(--ag-accent);
+  border: 1px solid color-mix(in srgb, var(--ag-accent) 35%, transparent);
+}
+.ag-user-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 2px;
+}
+.ag-user-swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+.ag-user-swatch:hover {
+  transform: scale(1.1);
+}
+.ag-user-swatch.ag-active {
+  border-color: var(--ag-text);
+  transform: scale(1.12);
+  box-shadow: 0 0 0 2px var(--ag-bg);
+}
+.ag-user-roster {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+.ag-user-roster-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--ag-surface-2);
+  border: 1px solid var(--ag-border);
+  font-size: 12px;
+}
+.ag-user-roster-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ag-user-roster-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ag-user-roster-you {
+  font-size: 10px;
+  color: var(--ag-muted);
+  font-weight: 500;
+}
+.ag-user-roster-del {
+  background: transparent;
+  border: none;
+  color: var(--ag-muted);
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 5px;
+}
+.ag-user-roster-del:hover {
+  color: var(--ag-danger);
+  background: color-mix(in srgb, var(--ag-danger) 14%, transparent);
+}

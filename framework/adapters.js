@@ -304,7 +304,7 @@
     let total = 0;
     for (let i = prior.length - 1; i >= 0; i--) {
       const m = prior[i];
-      const role = m.role === "user" ? "User" : "Assistant";
+      const role = m.role === "user" ? (m.senderName || "User") : "Assistant";
       let text = m.content.trim();
       if (text.length > 2500) {
         text = text.slice(0, 2500) + "… [truncated]";
@@ -351,6 +351,9 @@
       config,
       signal,
       conversationId,
+      sender,
+      isGroup,
+      triggerAgent,
       onConversationId,
       onToken,
       onToolEvent,
@@ -396,6 +399,9 @@
       const payload = JSON.stringify({
         model: config.model && config.model !== "default" ? config.model : undefined,
         conversationId: conversationId || undefined,
+        sender: sender && sender.id ? sender : undefined,
+        isGroup: isGroup ? true : undefined,
+        triggerAgent: triggerAgent === false ? false : undefined,
         messages: outboundMessages,
         context,
         attachments:
@@ -525,6 +531,7 @@
             }
           }
           await finalizeCid();
+          if (data.skippedAgent) return "";
           return (
             data.reply ||
             data.content ||
@@ -560,6 +567,7 @@
             }
           }
           await finalizeCid();
+          if (data.skippedAgent) return "";
           return (
             data.reply ||
             data.content ||
