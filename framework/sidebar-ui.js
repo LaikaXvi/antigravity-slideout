@@ -82,6 +82,148 @@
     };
   }
 
+  const EMOJI_SHORTCODES = {
+    rofl: "🤣", joy: "😂", smile: "😄", grin: "😁", smiley: "😃", sweat_smile: "😅",
+    laughing: "😆", wink: "😉", blush: "😊", yum: "😋", sunglasses: "😎", heart_eyes: "😍",
+    kissing_heart: "😘", thinking: "🤔", neutral_face: "😐", expressionless: "😑",
+    no_mouth: "😶", smirk: "😏", unamused: "😒", rolling_eyes: "🙄", grimacing: "😬",
+    relieved: "😌", pensive: "😔", sleepy: "😪", sleeping: "😴", mask: "😷",
+    nerd: "🤓", monocle: "🧐", confused: "😕", worried: "😟", slightly_frowning_face: "🙁",
+    open_mouth: "😮", hushed: "😯", astonished: "😲", flushed: "😳", pleading_face: "🥺",
+    frowning: "😦", cry: "😢", sob: "😭", scream: "😱", confounded: "😖",
+    disappointed: "😞", sweat: "😓", weary: "😩", tired_face: "😫", yawn: "🥱",
+    triumph: "😤", rage: "😡", angry: "😠", swearing: "🤬", smiling_imp: "😈",
+    skull: "💀", poop: "💩", clown: "🤡", ghost: "👻", alien: "👽", robot: "🤖",
+    partying_face: "🥳", exploding_head: "🤯", mind_blown: "🤯", melting_face: "🫠",
+    saluting_face: "🫡", salute: "🫡", upside_down: "🙃", cowboy: "🤠", hugging: "🤗",
+    shushing_face: "🤫", zipper_mouth: "🤐", hot_face: "🥵", cold_face: "🥶",
+    woozy_face: "🥴", dizzy_face: "😵", eyes: "👀", brain: "🧠",
+    thumbsup: "👍", "+1": "👍", thumbsdown: "👎", "-1": "👎", ok_hand: "👌",
+    v: "✌️", crossed_fingers: "🤞", wave: "👋", clap: "👏", raised_hands: "🙌",
+    pray: "🙏", handshake: "🤝", muscle: "💪", point_up: "☝️", point_right: "👉",
+    point_left: "👈", point_down: "👇", shrug: "🤷", facepalm: "🤦",
+    heart: "❤️", orange_heart: "🧡", yellow_heart: "💛", green_heart: "💚",
+    blue_heart: "💙", purple_heart: "💜", black_heart: "🖤", white_heart: "🤍",
+    broken_heart: "💔", sparkles: "✨", star: "⭐", star2: "🌟", zap: "⚡",
+    fire: "🔥", boom: "💥", 100: "💯", tada: "🎉", confetti_ball: "🎊",
+    rocket: "🚀", trophy: "🏆", medal: "🏅", crown: "👑", gem: "💎",
+    moneybag: "💰", dollar: "💵", gift: "🎁", balloon: "🎈",
+    check: "✅", white_check_mark: "✅", x: "❌", cross_mark: "❌",
+    warning: "⚠️", no_entry: "⛔", sos: "🆘", question: "❓", exclamation: "❗",
+    bulb: "💡", gear: "⚙️", wrench: "🔧", hammer: "🔨", shield: "🛡️",
+    lock: "🔒", unlock: "🔓", key: "🔑", link: "🔗", paperclip: "📎",
+    pushpin: "📌", memo: "📝", clipboard: "📋", file_folder: "📁", package: "📦",
+    mag: "🔍", bell: "🔔", loudspeaker: "📢", speech_balloon: "💬",
+    hourglass: "⏳", stopwatch: "⏱️", alarm_clock: "⏰", calendar: "📅",
+    computer: "💻", phone: "📱", battery: "🔋", plug: "🔌", globe: "🌐",
+    satellite: "📡", bug: "🐛", bomb: "💣", dart: "🎯", game_die: "🎲",
+    joystick: "🕹️", headphones: "🎧", musical_note: "🎵", camera: "📷", tv: "📺",
+    coffee: "☕", pizza: "🍕", beer: "🍺", burger: "🍔", taco: "🌮", cake: "🎂",
+    sun: "☀️", moon: "🌙", cloud: "☁️", rainbow: "🌈", snowflake: "❄️",
+    cat: "🐱", dog: "🐶", frog: "🐸", crab: "🦀", fox: "🦊", penguin: "🐧",
+    red_circle: "🔴", green_circle: "🟢", blue_circle: "🔵", yellow_circle: "🟡",
+    purple_circle: "🟣", white_circle: "⚪", black_circle: "⚫",
+    arrow_up: "⬆️", arrow_down: "⬇️", arrow_left: "⬅️", arrow_right: "➡️",
+    recycle: "♻️", infinity: "♾️",
+  };
+
+  function replaceEmojiShortcodes(str) {
+    return String(str || "").replace(/:([a-z0-9_+-]+):/gi, (match, code) => {
+      const hit = EMOJI_SHORTCODES[code.toLowerCase()];
+      return hit || match;
+    });
+  }
+
+  const THEME_PRESETS = [
+    {
+      id: "system",
+      name: "System",
+      sub: "Auto light / dark",
+      swatch: "linear-gradient(135deg, #1a73e8 0%, #8ab4f8 50%, #0f1115 100%)",
+      isSystem: true,
+    },
+    {
+      id: "antigravity",
+      name: "Antigravity",
+      sub: "Classic dark blue",
+      swatch: "linear-gradient(135deg, #3b6fd8, #8ab4f8)",
+      isLight: false,
+      colors: { bg: "#0f1115", surface: "#161920", surface2: "#1f242e", border: "#252a35", text: "#e6e8ec", muted: "#8e96a4", accent: "#8ab4f8", accent2: "#c58af9", accentFg: "#0f1115", userBg: "#2855a8", userBg2: "#5a46b8", userFg: "#ffffff" },
+    },
+    {
+      id: "ig-love",
+      name: "Love",
+      sub: "Instagram rose",
+      swatch: "linear-gradient(135deg, #ff2e93, #ff6b6b)",
+      isLight: false,
+      colors: { bg: "#140b12", surface: "#1f121c", surface2: "#2c1a27", border: "#3d2336", text: "#fceef5", muted: "#b890a8", accent: "#ff4d9e", accent2: "#ff7a6b", accentFg: "#ffffff", userBg: "#e11d74", userBg2: "#ff5c77", userFg: "#ffffff" },
+    },
+    {
+      id: "sunset",
+      name: "Sunset",
+      sub: "Warm coral glow",
+      swatch: "linear-gradient(135deg, #ff512f, #dd2476)",
+      isLight: false,
+      colors: { bg: "#140e0c", surface: "#1f1613", surface2: "#2d1f1b", border: "#402c25", text: "#fbf0ea", muted: "#bda094", accent: "#ff7849", accent2: "#e83e8c", accentFg: "#ffffff", userBg: "#f9532c", userBg2: "#d62976", userFg: "#ffffff" },
+    },
+    {
+      id: "ocean",
+      name: "Ocean",
+      sub: "Cyan to royal",
+      swatch: "linear-gradient(135deg, #00c6ff, #0072ff)",
+      isLight: false,
+      colors: { bg: "#08121c", surface: "#0f1d2b", surface2: "#172b3e", border: "#223d56", text: "#eaf4fc", muted: "#8aa8c2", accent: "#2cc6ff", accent2: "#3b82f6", accentFg: "#061522", userBg: "#0284c7", userBg2: "#2563eb", userFg: "#ffffff" },
+    },
+    {
+      id: "aurora",
+      name: "Aurora",
+      sub: "Emerald & violet",
+      swatch: "linear-gradient(135deg, #10b981, #7c3aed)",
+      isLight: false,
+      colors: { bg: "#091311", surface: "#101e1c", surface2: "#182c29", border: "#24403c", text: "#e9f7f3", muted: "#88aba2", accent: "#34d399", accent2: "#a78bfa", accentFg: "#062018", userBg: "#059669", userBg2: "#6d28d9", userFg: "#ffffff" },
+    },
+    {
+      id: "berry",
+      name: "Berry",
+      sub: "Deep IG gradient",
+      swatch: "linear-gradient(135deg, #833ab4, #fd1d1d, #fcb045)",
+      isLight: false,
+      colors: { bg: "#110c18", surface: "#1a1324", surface2: "#261c34", border: "#37294a", text: "#f3ecfc", muted: "#a593bd", accent: "#c084fc", accent2: "#f43f5e", accentFg: "#14091f", userBg: "#7c3aed", userBg2: "#db2777", userFg: "#ffffff" },
+    },
+    {
+      id: "solarized",
+      name: "Solarized",
+      sub: "Solarized Dark",
+      swatch: "linear-gradient(135deg, #268bd2, #2aa198)",
+      isLight: false,
+      colors: { bg: "#002b36", surface: "#073642", surface2: "#0d4352", border: "#165261", text: "#93a1a1", muted: "#657b83", accent: "#268bd2", accent2: "#2aa198", accentFg: "#fdf6e3", userBg: "#268bd2", userBg2: "#2aa198", userFg: "#fdf6e3" },
+    },
+    {
+      id: "monochrome",
+      name: "Monochrome",
+      sub: "Pure OLED contrast",
+      swatch: "linear-gradient(135deg, #f5f5f5, #737373)",
+      isLight: false,
+      colors: { bg: "#000000", surface: "#111111", surface2: "#1c1c1c", border: "#2a2a2a", text: "#f5f5f5", muted: "#8e8e8e", accent: "#ffffff", accent2: "#a3a3a3", accentFg: "#000000", userBg: "#e5e5e5", userBg2: "#ffffff", userFg: "#000000" },
+    },
+    {
+      id: "cotton-candy",
+      name: "Cotton Candy",
+      sub: "Soft pastel light",
+      swatch: "linear-gradient(135deg, #ec4899, #60a5fa)",
+      isLight: true,
+      colors: { bg: "#faf7fc", surface: "#ffffff", surface2: "#f2ecf7", border: "#e2d8eb", text: "#1e1626", muted: "#6f637a", accent: "#db2777", accent2: "#3b82f6", accentFg: "#ffffff", userBg: "#ec4899", userBg2: "#6366f1", userFg: "#ffffff" },
+    },
+  ];
+
+  const DEFAULT_THEME = {
+    preset: "system",
+    bubbleStyle: "minimal",
+    shape: "rounded",
+    backdrop: "clean",
+    density: "cozy",
+  };
+
   function escapeHtml(str) {
     return String(str)
       .replace(/&/g, "&amp;")
@@ -232,6 +374,7 @@
     out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
     out = out.replace(/\*([^*]+)\*/g, "<em>$1</em>");
     out = out.replace(/~~([^~]+)~~/g, "<del>$1</del>");
+    out = replaceEmojiShortcodes(out);
 
     out = out.replace(/\u0000CODE(\d+)\u0000/g, (_, i) => codeSpans[Number(i)] || "");
     return out;
@@ -430,6 +573,8 @@
       this.customTitles = {};
       this.activeChatId = null;
       this.drawerOpen = false;
+      this.settingsOpen = false;
+      this.settingsCat = null;
       const localDefaults = global.__AG_LOCAL_DEFAULTS || {};
       this.availableModels = [...MODEL_PRESETS];
       this.config = {
@@ -444,6 +589,7 @@
         autoApproveTools: false,
         toolServerUrl: "http://127.0.0.1:8765",
         toolServerToken: "",
+        theme: { ...DEFAULT_THEME },
       };
       this.includeContext = false;
       this._oneShotSelectionContext = null;
@@ -617,102 +763,212 @@
           </nav>
         </div>
 
-        <section class="ag-settings" id="agSettingsPanel" hidden>
-          <div class="ag-quick-pair" id="agQuickPairBox">
-            <div class="ag-field">
-              <label for="agQuickPairInput">Quick Pair (6-char code, short link, agpair://, or QR)</label>
-              <div class="ag-quick-pair-row">
-                <input id="agQuickPairInput" type="text" placeholder="6-char code (k7m4p9), spoo.me/…, or agpair://" />
-                <button type="button" class="ag-btn ag-btn-primary" id="agQuickPairBtn">Pair</button>
+        <div class="ag-settings-layer" id="agSettingsLayer" aria-hidden="true">
+          <div class="ag-settings-backdrop" id="agSettingsBackdrop"></div>
+          <section class="ag-settings-drawer" id="agSettingsPanel" aria-label="Settings">
+            <div class="ag-settings-head">
+              <button type="button" class="ag-icon-btn" id="agSettingsBackBtn" title="Back to categories" aria-label="Back" hidden>
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="15 18 9 12 15 6"></polyline>
+                </svg>
+              </button>
+              <span class="ag-settings-head-title" id="agSettingsHeadTitle">Settings</span>
+              <button type="button" class="ag-icon-btn" id="agSettingsCloseBtn" title="Close settings" aria-label="Close settings">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="18" y1="6" x2="6" y2="18"></line>
+                  <line x1="6" y1="6" x2="18" y2="18"></line>
+                </svg>
+              </button>
+            </div>
+
+            <div class="ag-settings-body">
+              <div class="ag-settings-home" id="agSettingsHome">
+                <button type="button" class="ag-settings-row" data-settings-cat="node" data-settings-title="Node &amp; Pairing">
+                  <span class="ag-settings-row-icon">📡</span>
+                  <span class="ag-settings-row-main">
+                    <span class="ag-settings-row-title">Node &amp; Pairing</span>
+                    <span class="ag-settings-row-sub" id="agSubNode">Quick Pair, QR &amp; Share Node</span>
+                  </span>
+                  <span class="ag-settings-row-chev">&#8250;</span>
+                </button>
+                <button type="button" class="ag-settings-row" data-settings-cat="backend" data-settings-title="Backend &amp; API">
+                  <span class="ag-settings-row-icon">🔌</span>
+                  <span class="ag-settings-row-main">
+                    <span class="ag-settings-row-title">Backend &amp; API</span>
+                    <span class="ag-settings-row-sub" id="agSubBackend">Endpoint, model &amp; API key</span>
+                  </span>
+                  <span class="ag-settings-row-chev">&#8250;</span>
+                </button>
+                <button type="button" class="ag-settings-row" data-settings-cat="theme" data-settings-title="Appearance &amp; Theme">
+                  <span class="ag-settings-row-icon">🎨</span>
+                  <span class="ag-settings-row-main">
+                    <span class="ag-settings-row-title">Appearance &amp; Theme</span>
+                    <span class="ag-settings-row-sub" id="agSubTheme">System · minimal · clean</span>
+                  </span>
+                  <span class="ag-settings-row-chev">&#8250;</span>
+                </button>
+                <button type="button" class="ag-settings-row" data-settings-cat="tools" data-settings-title="Tools &amp; Permissions">
+                  <span class="ag-settings-row-icon">🛠️</span>
+                  <span class="ag-settings-row-main">
+                    <span class="ag-settings-row-title">Tools &amp; Permissions</span>
+                    <span class="ag-settings-row-sub" id="agSubTools">Browser, local server &amp; approvals</span>
+                  </span>
+                  <span class="ag-settings-row-chev">&#8250;</span>
+                </button>
+                <button type="button" class="ag-settings-row" data-settings-cat="about" data-settings-title="Updates &amp; About">
+                  <span class="ag-settings-row-icon">📦</span>
+                  <span class="ag-settings-row-main">
+                    <span class="ag-settings-row-title">Updates &amp; About</span>
+                    <span class="ag-settings-row-sub" id="agSubAbout">v${escapeHtml(version)}</span>
+                  </span>
+                  <span class="ag-settings-row-chev">&#8250;</span>
+                </button>
               </div>
-              <div class="ag-quick-pair-row">
-                <button type="button" class="ag-btn" id="agUploadQrBtn" title="Upload a downloaded Node QR image">Upload QR</button>
-                <button type="button" class="ag-btn" id="agScanQrBtn" title="Scan Node QR code with webcam">Scan Webcam</button>
-                <input id="agQrFileInput" type="file" accept="image/*" hidden />
+
+              <div class="ag-settings-cat" data-cat-pane="node" hidden>
+                <div class="ag-quick-pair" id="agQuickPairBox">
+                  <div class="ag-field">
+                    <label for="agQuickPairInput">Quick Pair (6-char code, short link, agpair://, or QR)</label>
+                    <div class="ag-quick-pair-row">
+                      <input id="agQuickPairInput" type="text" placeholder="6-char code (k7m4p9), spoo.me/…, or agpair://" />
+                      <button type="button" class="ag-btn ag-btn-primary" id="agQuickPairBtn">Pair</button>
+                    </div>
+                    <div class="ag-quick-pair-row">
+                      <button type="button" class="ag-btn" id="agUploadQrBtn" title="Upload a downloaded Node QR image">Upload QR</button>
+                      <button type="button" class="ag-btn" id="agScanQrBtn" title="Scan Node QR code with webcam">Scan Webcam</button>
+                      <input id="agQrFileInput" type="file" accept="image/*" hidden />
+                    </div>
+                  </div>
+                  <video id="agQrVideo" class="ag-qr-video" autoplay playsinline muted hidden></video>
+                </div>
+                <div class="ag-share-node" id="agShareNodeBox" hidden>
+                  <div class="ag-field">
+                    <label>Share Active Node (to Android / Sidebar)</label>
+                    <div class="ag-share-row">
+                      <button type="button" class="ag-btn ag-btn-primary" id="agShareShortBtn">6-Char Code</button>
+                      <button type="button" class="ag-btn" id="agShareCodeBtn">Copy agpair://</button>
+                      <button type="button" class="ag-btn" id="agShareUrlBtn">Copy /pair#</button>
+                      <button type="button" class="ag-btn" id="agShareQrBtn">Show QR</button>
+                    </div>
+                  </div>
+                  <div class="ag-short-box" id="agShareShortBox" hidden>
+                    <span class="ag-short-code" id="agShareShortCode" title="Click to copy 6-char code"></span>
+                    <span class="ag-short-url" id="agShareShortUrl" title="Click to copy short link"></span>
+                    <span class="ag-share-qr-hint">Click code or link to copy · valid 15 min</span>
+                  </div>
+                  <div class="ag-share-qr-wrap" id="agShareQrWrap" hidden>
+                    <canvas id="agShareQrCanvas" class="ag-share-qr"></canvas>
+                    <button type="button" class="ag-btn" id="agShareQrDownloadBtn">Download QR PNG</button>
+                    <span class="ag-share-qr-hint">Scan with another Android Node or upload in another Slide-Out</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="ag-settings-cat" data-cat-pane="backend" hidden>
+                <div class="ag-field">
+                  <label for="agAdapterSelect">Backend</label>
+                  <select id="agAdapterSelect">
+                    <option value="http">Antigravity Node / Custom HTTP</option>
+                    <option value="gemini">Google Gemini API</option>
+                    <option value="demo">Demo</option>
+                  </select>
+                </div>
+                <div class="ag-field" id="agEndpointField">
+                  <label for="agEndpointInput">Bridge / Endpoint URL</label>
+                  <input id="agEndpointInput" type="url" placeholder="http://127.0.0.1:8766/chat" />
+                </div>
+                <div class="ag-field" id="agModelField">
+                  <label for="agModelInput">Custom Model ID</label>
+                  <input id="agModelInput" type="text" placeholder="gemini-2.5-flash" />
+                </div>
+                <div class="ag-field" id="agApiKeyField">
+                  <label for="agApiKeyInput">API Key</label>
+                  <input id="agApiKeyInput" type="password" placeholder="Paste your Gemini API key" />
+                </div>
+              </div>
+
+              <div class="ag-settings-cat" data-cat-pane="theme" hidden>
+                <div class="ag-field">
+                  <label>Color Theme</label>
+                  <div class="ag-theme-grid" id="agThemeGrid"></div>
+                </div>
+                <div class="ag-field">
+                  <label>Bubble Style</label>
+                  <div class="ag-seg-row" data-theme-group="bubbleStyle">
+                    <button type="button" class="ag-seg-btn" data-theme-val="gradient">Gradient</button>
+                    <button type="button" class="ag-seg-btn" data-theme-val="solid">Solid</button>
+                    <button type="button" class="ag-seg-btn" data-theme-val="minimal">Minimal</button>
+                    <button type="button" class="ag-seg-btn" data-theme-val="glass">Glass</button>
+                  </div>
+                </div>
+                <div class="ag-field">
+                  <label>Bubble Shape</label>
+                  <div class="ag-seg-row" data-theme-group="shape">
+                    <button type="button" class="ag-seg-btn" data-theme-val="pill">Pill</button>
+                    <button type="button" class="ag-seg-btn" data-theme-val="rounded">Rounded</button>
+                    <button type="button" class="ag-seg-btn" data-theme-val="sharp">Sharp</button>
+                  </div>
+                </div>
+                <div class="ag-field">
+                  <label>Chat Backdrop</label>
+                  <div class="ag-seg-row" data-theme-group="backdrop">
+                    <button type="button" class="ag-seg-btn" data-theme-val="clean">Clean</button>
+                    <button type="button" class="ag-seg-btn" data-theme-val="ambient">Ambient</button>
+                    <button type="button" class="ag-seg-btn" data-theme-val="oled">OLED</button>
+                  </div>
+                </div>
+                <div class="ag-field">
+                  <label>Message Density</label>
+                  <div class="ag-seg-row" data-theme-group="density">
+                    <button type="button" class="ag-seg-btn" data-theme-val="cozy">Cozy</button>
+                    <button type="button" class="ag-seg-btn" data-theme-val="compact">Compact</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="ag-settings-cat" data-cat-pane="tools" hidden>
+                <div class="ag-toggles" id="agToolsSection">
+                  <label class="ag-check">
+                    <input type="checkbox" id="agBrowserToolsCheck" />
+                    <span>Browser tools (read, DOM inspect/edit, CSS, click, type)</span>
+                  </label>
+                  <label class="ag-check">
+                    <input type="checkbox" id="agLocalToolsCheck" />
+                    <span>Local file editing &amp; code execution (companion server)</span>
+                  </label>
+                  <label class="ag-check">
+                    <input type="checkbox" id="agCodeExecCheck" />
+                    <span>Gemini cloud Python execution (when function tools off)</span>
+                  </label>
+                  <label class="ag-check">
+                    <input type="checkbox" id="agAutoApproveCheck" />
+                    <span>Auto-approve tool actions without confirmation</span>
+                  </label>
+                </div>
+                <div class="ag-field" id="agToolServerUrlField">
+                  <label for="agToolServerUrlInput">Local Tool Server URL</label>
+                  <input id="agToolServerUrlInput" type="url" placeholder="http://127.0.0.1:8765" />
+                </div>
+                <div class="ag-field" id="agToolServerTokenField">
+                  <label for="agToolServerTokenInput">Local Tool Server Token</label>
+                  <input id="agToolServerTokenInput" type="password" placeholder="Token printed by server/tool_server.py" />
+                </div>
+              </div>
+
+              <div class="ag-settings-cat" data-cat-pane="about" hidden>
+                <div class="ag-update-row">
+                  <span id="agVersionLabel">v${escapeHtml(version)}</span>
+                  <button type="button" class="ag-btn" id="agCheckUpdateBtn">Check for updates</button>
+                </div>
               </div>
             </div>
-            <video id="agQrVideo" class="ag-qr-video" autoplay playsinline muted hidden></video>
-          </div>
-          <div class="ag-share-node" id="agShareNodeBox" hidden>
-            <div class="ag-field">
-              <label>Share Active Node (to Android / Sidebar)</label>
-              <div class="ag-share-row">
-                <button type="button" class="ag-btn ag-btn-primary" id="agShareShortBtn">6-Char Code</button>
-                <button type="button" class="ag-btn" id="agShareCodeBtn">Copy agpair://</button>
-                <button type="button" class="ag-btn" id="agShareUrlBtn">Copy /pair#</button>
-                <button type="button" class="ag-btn" id="agShareQrBtn">Show QR</button>
-              </div>
+
+            <div class="ag-settings-footer">
+              <span class="ag-status-text" id="agSettingsStatus"></span>
+              <button type="button" class="ag-btn ag-btn-primary" id="agSaveSettingsBtn">Save</button>
             </div>
-            <div class="ag-short-box" id="agShareShortBox" hidden>
-              <span class="ag-short-code" id="agShareShortCode" title="Click to copy 6-char code"></span>
-              <span class="ag-short-url" id="agShareShortUrl" title="Click to copy short link"></span>
-              <span class="ag-share-qr-hint">Click code or link to copy · valid 15 min</span>
-            </div>
-            <div class="ag-share-qr-wrap" id="agShareQrWrap" hidden>
-              <canvas id="agShareQrCanvas" class="ag-share-qr"></canvas>
-              <button type="button" class="ag-btn" id="agShareQrDownloadBtn">Download QR PNG</button>
-              <span class="ag-share-qr-hint">Scan with another Android Node or upload in another Slide-Out</span>
-            </div>
-          </div>
-          <div class="ag-field">
-            <label for="agAdapterSelect">Backend</label>
-            <select id="agAdapterSelect">
-              <option value="http">Antigravity Node / Custom HTTP</option>
-              <option value="gemini">Google Gemini API</option>
-              <option value="demo">Demo</option>
-            </select>
-          </div>
-          <div class="ag-field" id="agEndpointField">
-            <label for="agEndpointInput">Bridge / Endpoint URL</label>
-            <input id="agEndpointInput" type="url" placeholder="http://127.0.0.1:8766/chat" />
-          </div>
-          <div class="ag-field" id="agModelField">
-            <label for="agModelInput">Custom Model ID</label>
-            <input id="agModelInput" type="text" placeholder="gemini-2.5-flash" />
-          </div>
-          <div class="ag-field" id="agApiKeyField">
-            <label for="agApiKeyInput">API Key</label>
-            <input id="agApiKeyInput" type="password" placeholder="Paste your Gemini API key" />
-          </div>
-
-          <div class="ag-toggles" id="agToolsSection">
-            <label class="ag-check">
-              <input type="checkbox" id="agBrowserToolsCheck" />
-              <span>Browser tools (read, click, type, scroll, navigate)</span>
-            </label>
-            <label class="ag-check">
-              <input type="checkbox" id="agLocalToolsCheck" />
-              <span>Local file editing &amp; code execution (companion server)</span>
-            </label>
-            <label class="ag-check">
-              <input type="checkbox" id="agCodeExecCheck" />
-              <span>Gemini cloud Python execution (when function tools off)</span>
-            </label>
-            <label class="ag-check">
-              <input type="checkbox" id="agAutoApproveCheck" />
-              <span>Auto-approve tool actions without confirmation</span>
-            </label>
-          </div>
-
-          <div class="ag-field" id="agToolServerUrlField">
-            <label for="agToolServerUrlInput">Local Tool Server URL</label>
-            <input id="agToolServerUrlInput" type="url" placeholder="http://127.0.0.1:8765" />
-          </div>
-          <div class="ag-field" id="agToolServerTokenField">
-            <label for="agToolServerTokenInput">Local Tool Server Token</label>
-            <input id="agToolServerTokenInput" type="password" placeholder="Token printed by server/tool_server.py" />
-          </div>
-
-          <div class="ag-settings-footer">
-            <span class="ag-status-text" id="agSettingsStatus"></span>
-            <button type="button" class="ag-btn ag-btn-primary" id="agSaveSettingsBtn">Save</button>
-          </div>
-
-          <div class="ag-update-row">
-            <span id="agVersionLabel">v${escapeHtml(version)}</span>
-            <button type="button" class="ag-btn" id="agCheckUpdateBtn">Check for updates</button>
-          </div>
-        </section>
+          </section>
+        </div>
 
         <div class="ag-update-banner" id="agUpdateBanner" hidden>
           <span id="agUpdateBannerText"></span>
@@ -795,7 +1051,16 @@
         expandBtn: $("#agExpandBtn"),
         settingsBtn: $("#agSettingsBtn"),
         closeBtn: $("#agCloseBtn"),
+        settingsLayer: $("#agSettingsLayer"),
+        settingsBackdrop: $("#agSettingsBackdrop"),
         settingsPanel: $("#agSettingsPanel"),
+        settingsBackBtn: $("#agSettingsBackBtn"),
+        settingsHeadTitle: $("#agSettingsHeadTitle"),
+        settingsCloseBtn: $("#agSettingsCloseBtn"),
+        settingsHome: $("#agSettingsHome"),
+        themeGrid: $("#agThemeGrid"),
+        subBackend: $("#agSubBackend"),
+        subTheme: $("#agSubTheme"),
         quickPairBox: $("#agQuickPairBox"),
         quickPairInput: $("#agQuickPairInput"),
         quickPairBtn: $("#agQuickPairBtn"),
@@ -976,19 +1241,30 @@
       });
 
       this.rootEl.addEventListener("keydown", (e) => {
-        if (e.key === "Escape" && this.drawerOpen) {
-          this.closeDrawer();
+        if (e.key === "Escape") {
+          if (this.settingsOpen) {
+            if (this.settingsCat) this._openSettingsCategory(null);
+            else this.closeSettings();
+            return;
+          }
+          if (this.drawerOpen) {
+            this.closeDrawer();
+          }
         }
       });
 
-      const toggleSettings = () => {
-        const opening = els.settingsPanel.hidden;
-        els.settingsPanel.hidden = !opening;
-        els.settingsBtn.classList.toggle("ag-active", opening);
-        els.settingsStatus.textContent = "";
-      };
+      els.settingsBtn.addEventListener("click", () => this.toggleSettings());
+      els.settingsBackdrop?.addEventListener("click", () => this.closeSettings());
+      els.settingsCloseBtn?.addEventListener("click", () => this.closeSettings());
+      els.settingsBackBtn?.addEventListener("click", () => this._openSettingsCategory(null));
 
-      els.settingsBtn.addEventListener("click", toggleSettings);
+      els.settingsHome?.addEventListener("click", (e) => {
+        const row = e.target.closest("[data-settings-cat]");
+        if (!row) return;
+        this._openSettingsCategory(row.dataset.settingsCat, row.dataset.settingsTitle);
+      });
+
+      this._bindThemeEvents();
 
       els.adapterSelect.addEventListener("change", () => this._updateFieldVisibility());
       els.localToolsCheck.addEventListener("change", () => this._updateFieldVisibility());
@@ -1134,6 +1410,22 @@
       });
 
       els.input.addEventListener("input", () => {
+        const val = els.input.value;
+        if (val.includes(":")) {
+          const pos = els.input.selectionStart ?? val.length;
+          const before = val.slice(0, pos);
+          const replacedBefore = replaceEmojiShortcodes(before);
+          if (replacedBefore !== before) {
+            const after = val.slice(pos);
+            els.input.value = replacedBefore + after;
+            const nextPos = replacedBefore.length;
+            try {
+              els.input.setSelectionRange(nextPos, nextPos);
+            } catch {
+              // ignore
+            }
+          }
+        }
         els.input.style.height = "auto";
         els.input.style.height = `${Math.min(160, els.input.scrollHeight)}px`;
       });
@@ -2042,6 +2334,146 @@
 
       this._populateModelSelect();
       this._updateFieldVisibility();
+      this._applyTheme();
+      if (this.els?.subBackend) {
+        this.els.subBackend.textContent = `${config.adapter.toUpperCase()} · ${config.model || "default"}`;
+      }
+    }
+
+    openSettings(cat = null, title = "Settings") {
+      if (!this.els?.settingsLayer) return;
+      this.closeDrawer();
+      this.settingsOpen = true;
+      this.els.settingsLayer.classList.add("ag-settings-open");
+      this.els.settingsLayer.setAttribute("aria-hidden", "false");
+      this.els.settingsBtn?.classList.add("ag-active");
+      this.els.settingsStatus.textContent = "";
+      this._openSettingsCategory(cat, title);
+    }
+
+    closeSettings() {
+      if (!this.els?.settingsLayer) return;
+      this.settingsOpen = false;
+      this.settingsCat = null;
+      this.els.settingsLayer.classList.remove("ag-settings-open");
+      this.els.settingsLayer.setAttribute("aria-hidden", "true");
+      this.els.settingsBtn?.classList.remove("ag-active");
+      this._stopQrScanner?.();
+    }
+
+    toggleSettings() {
+      if (this.settingsOpen) this.closeSettings();
+      else this.openSettings();
+    }
+
+    _openSettingsCategory(cat, title = "Settings") {
+      const { els } = this;
+      if (!els?.settingsHome) return;
+      this.settingsCat = cat || null;
+      els.settingsHome.hidden = Boolean(cat);
+      els.settingsBackBtn.hidden = !cat;
+      els.settingsHeadTitle.textContent = cat ? (title || "Settings") : "Settings";
+      els.settingsPanel.querySelectorAll("[data-cat-pane]").forEach((pane) => {
+        pane.hidden = pane.dataset.catPane !== cat;
+      });
+    }
+
+    _getThemeConfig() {
+      return { ...DEFAULT_THEME, ...(this.config.theme || {}) };
+    }
+
+    _bindThemeEvents() {
+      const { els } = this;
+      if (!els?.themeGrid) return;
+      els.themeGrid.innerHTML = THEME_PRESETS.map(
+        (p) =>
+          `<button type="button" class="ag-theme-card" data-theme-preset="${escapeHtml(p.id)}">` +
+          `<span class="ag-theme-swatch" style="background:${p.swatch}"></span>` +
+          `<span class="ag-theme-meta"><span class="ag-theme-name">${escapeHtml(p.name)}</span>` +
+          `<span class="ag-theme-sub">${escapeHtml(p.sub)}</span></span></button>`
+      ).join("");
+
+      els.themeGrid.addEventListener("click", async (e) => {
+        const card = e.target.closest("[data-theme-preset]");
+        if (!card) return;
+        this.config.theme = { ...this._getThemeConfig(), preset: card.dataset.themePreset };
+        this._applyTheme();
+        await this.storage.set({ agConfig: this.config });
+      });
+
+      els.settingsPanel.querySelectorAll("[data-theme-group]").forEach((group) => {
+        group.addEventListener("click", async (e) => {
+          const btn = e.target.closest("[data-theme-val]");
+          if (!btn) return;
+          const key = group.dataset.themeGroup;
+          this.config.theme = { ...this._getThemeConfig(), [key]: btn.dataset.themeVal };
+          this._applyTheme();
+          await this.storage.set({ agConfig: this.config });
+        });
+      });
+    }
+
+    _applyTheme() {
+      const root = this.rootEl;
+      if (!root) return;
+      const t = this._getThemeConfig();
+      const preset = THEME_PRESETS.find((p) => p.id === t.preset) || THEME_PRESETS[0];
+
+      const varNames = [
+        "--ag-bg", "--ag-surface", "--ag-surface-2", "--ag-composer-bg",
+        "--ag-user-bg", "--ag-user-bg-2", "--ag-user-fg", "--ag-border",
+        "--ag-border-strong", "--ag-text", "--ag-muted", "--ag-accent",
+        "--ag-accent-2", "--ag-accent-fg", "--ag-code-bg",
+      ];
+      if (preset.isSystem || !preset.colors) {
+        varNames.forEach((v) => root.style.removeProperty(v));
+      } else {
+        const c = preset.colors;
+        root.style.setProperty("--ag-bg", c.bg);
+        root.style.setProperty("--ag-surface", c.surface);
+        root.style.setProperty("--ag-surface-2", c.surface2);
+        root.style.setProperty("--ag-composer-bg", c.surface);
+        root.style.setProperty("--ag-user-bg", c.userBg);
+        root.style.setProperty("--ag-user-bg-2", c.userBg2);
+        root.style.setProperty("--ag-user-fg", c.userFg);
+        root.style.setProperty("--ag-border", c.border);
+        root.style.setProperty("--ag-border-strong", c.border);
+        root.style.setProperty("--ag-text", c.text);
+        root.style.setProperty("--ag-muted", c.muted);
+        root.style.setProperty("--ag-accent", c.accent);
+        root.style.setProperty("--ag-accent-2", c.accent2);
+        root.style.setProperty("--ag-accent-fg", c.accentFg);
+        root.style.setProperty("--ag-code-bg", c.surface2);
+      }
+
+      const radiusMap = { pill: "18px", rounded: "12px", sharp: "6px" };
+      root.style.setProperty("--ag-bubble-radius", radiusMap[t.shape] || "12px");
+
+      root.classList.remove(
+        "ag-style-gradient", "ag-style-solid", "ag-style-minimal", "ag-style-glass",
+        "ag-bg-clean", "ag-bg-ambient", "ag-bg-oled",
+        "ag-density-cozy", "ag-density-compact"
+      );
+      root.classList.add(`ag-style-${t.bubbleStyle || "minimal"}`);
+      root.classList.add(`ag-bg-${t.backdrop || "clean"}`);
+      root.classList.add(`ag-density-${t.density || "cozy"}`);
+
+      if (this.els?.themeGrid) {
+        this.els.themeGrid.querySelectorAll("[data-theme-preset]").forEach((el) => {
+          el.classList.toggle("ag-active", el.dataset.themePreset === preset.id);
+        });
+      }
+      if (this.els?.settingsPanel) {
+        this.els.settingsPanel.querySelectorAll("[data-theme-group]").forEach((group) => {
+          const key = group.dataset.themeGroup;
+          group.querySelectorAll("[data-theme-val]").forEach((btn) => {
+            btn.classList.toggle("ag-active", btn.dataset.themeVal === t[key]);
+          });
+        });
+      }
+      if (this.els?.subTheme) {
+        this.els.subTheme.textContent = `${preset.name} · ${t.bubbleStyle} · ${t.backdrop}`;
+      }
     }
 
     _updateFieldVisibility() {
@@ -2104,6 +2536,8 @@
     closeDrawer() {
       if (!this.els?.drawerLayer) return;
       this.drawerOpen = false;
+      this.settingsOpen = false;
+      this.settingsCat = null;
       this.els.drawerLayer.classList.remove("ag-drawer-open");
       this.els.drawerLayer.setAttribute("aria-hidden", "true");
       this.els.menuBtn.classList.remove("ag-active");
@@ -2523,6 +2957,7 @@
     close(opts = {}) {
       if (!this.rootEl || this.fullPage) return;
       this.closeDrawer();
+      this.closeSettings();
       this._stopRemoteSyncPoll();
       this.isOpen = false;
       this.rootEl.classList.remove("ag-open");
