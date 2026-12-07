@@ -1065,6 +1065,7 @@
         "agConversations",
         "agCustomTitles",
         "agActiveChatId",
+        "agComposerDraft",
       ]);
       if (saved.agConfig) {
         const merged = { ...this.config, ...saved.agConfig };
@@ -1152,6 +1153,10 @@
       this.rootEl = wrapper;
 
       this._bindElements();
+      this._lastSavedDraft = typeof saved.agComposerDraft === "string" ? saved.agComposerDraft : "";
+      if (this._lastSavedDraft) {
+        this._setComposerDraftLocal(this._lastSavedDraft);
+      }
       this._bindEvents();
       this._syncSettingsUI();
       this._renderAuthUI();
@@ -1816,18 +1821,84 @@
         );
       }
 
-      // Live-sync custom conversation titles across tabs
+      // Live-sync sidebar state across tabs (composer draft, titles, messages, width/theme)
       if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
         chrome.storage.onChanged.addListener((changes, areaName) => {
-          if (areaName !== "local" || !changes.agCustomTitles) return;
-          const next = changes.agCustomTitles.newValue;
-          if (next && typeof next === "object") {
-            this.customTitles = { ...next };
+          if (areaName === "sync" && changes.agConfig?.newValue) {
+            const nextCfg = changes.agConfig.newValue;
+            if (nextCfg && typeof nextCfg === "object") {
+              this.config = { ...this.config, ...nextCfg };
+              if (this.rootEl && !this.fullPage && this.config.width) {
+                this.rootEl.style.setProperty("--ag-width", `${this.config.width}px`);
+                if (this.isOpen) {
+                  this._syncPagePush(true);
+                  requestAnimationFrame(() => {
+                    if (this.isOpen) document.documentElement?.classList.remove("ag-slideout-resizing");
+                  });
+                }
+              }
+              this._syncSettingsUI();
+            }
+            return;
+          }
+          if (areaName !== "local") return;
+          if (changes.agComposerDraft) {
+            const nextDraft =
+              typeof changes.agComposerDraft.newValue === "string"
+                ? changes.agComposerDraft.newValue
+                : "";
+            this._lastSavedDraft = nextDraft;
+            if (
+              this.els?.input &&
+              this.els.input.value !== nextDraft &&
+              (document.hidden || this.shadow?.activeElement !== this.els.input)
+            ) {
+              this._setComposerDraftLocal(nextDraft);
+            }
+          }
+          if (changes.agCustomTitles?.newValue && typeof changes.agCustomTitles.newValue === "object") {
+            this.customTitles = { ...changes.agCustomTitles.newValue };
             this._updateHeaderTitle();
             this._renderChatList();
           }
+          if (!this.abortController) {
+            let chatChanged = false;
+            if (Array.isArray(changes.agConversations?.newValue)) {
+              this.conversations = changes.agConversations.newValue;
+              chatChanged = true;
+            }
+            if (changes.agActiveChatId) {
+              this.activeChatId = changes.agActiveChatId.newValue || null;
+              chatChanged = true;
+            }
+            if (changes.agConversationId) {
+              this.conversationId = changes.agConversationId.newValue || null;
+              chatChanged = true;
+            }
+            if (Array.isArray(changes.agMessages?.newValue)) {
+              const prevJson = JSON.stringify(this.messages);
+              const nextJson = JSON.stringify(changes.agMessages.newValue);
+              if (prevJson !== nextJson) {
+                this.messages = changes.agMessages.newValue;
+                this._renderMessages();
+                chatChanged = true;
+              }
+            }
+            if (chatChanged) {
+              this._updateHeaderTitle();
+              this._renderChatList();
+            }
+          }
         });
       }
+
+      // Flush composer draft immediately when switching away from or leaving this tab
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) this._persistComposerDraft(true);
+      });
+      window.addEventListener("pagehide", () => {
+        this._persistComposerDraft(true);
+      });
 
       // Immediate stop from the bottom-center operating indicator pill
       window.addEventListener("ag-stop-operating", () => {
@@ -2103,8 +2174,12 @@
             }
           }
         }
-        els.input.style.height = "auto";
-        els.input.style.height = `${Math.min(160, els.input.scrollHeight)}px`;
+        this._syncComposerHeight();
+        this._persistComposerDraft(false);
+      });
+
+      els.input.addEventListener("blur", () => {
+        this._persistComposerDraft(true);
       });
 
       els.input.addEventListener("keydown", (e) => {
@@ -4762,8 +4837,18 @@
       this._scrollToBottom();
       if (!this.abortController) {
         this.storage
-          .get(["agMessages", "agConversationId", "agConversations", "agCustomTitles", "agActiveChatId"])
+          .get(["agMessages", "agConversationId", "agConversations", "agCustomTitles", "agActiveChatId", "agComposerDraft"])
           .then((saved) => {
+            if (typeof saved.agComposerDraft === "string") {
+              this._lastSavedDraft = saved.agComposerDraft;
+              if (
+                this.els?.input &&
+                this.els.input.value !== saved.agComposerDraft &&
+                this.shadow?.activeElement !== this.els.input
+              ) {
+                this._setComposerDraftLocal(saved.agComposerDraft);
+              }
+            }
             if (saved.agCustomTitles && typeof saved.agCustomTitles === "object") {
               this.customTitles = { ...saved.agCustomTitles };
             }
@@ -4839,8 +4924,8 @@
         selection: cleaned.slice(0, 4000),
       };
       this.els.input.value = formatted;
-      this.els.input.style.height = "auto";
-      this.els.input.style.height = `${Math.min(160, this.els.input.scrollHeight)}px`;
+      this._syncComposerHeight();
+      this._persistComposerDraft(true);
       if (!this.abortController) {
         await this.send();
       } else {
@@ -5659,6 +5744,41 @@
         : `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="5 12 12 5 19 12"></polyline></svg>`;
     }
 
+    _syncComposerHeight() {
+      const input = this.els?.input;
+      if (!input) return;
+      input.style.height = "auto";
+      input.style.height = `${Math.min(160, input.scrollHeight)}px`;
+    }
+
+    _setComposerDraftLocal(text) {
+      const input = this.els?.input;
+      if (!input) return;
+      input.value = String(text ?? "");
+      this._syncComposerHeight();
+    }
+
+    _persistComposerDraft(immediate = false) {
+      if (this._draftSaveTimer) {
+        clearTimeout(this._draftSaveTimer);
+        this._draftSaveTimer = null;
+      }
+      const saveNow = () => {
+        const val = this.els?.input ? String(this.els.input.value || "") : "";
+        if (val === this._lastSavedDraft) return;
+        this._lastSavedDraft = val;
+        this.storage.set({ agComposerDraft: val }).catch(() => {});
+      };
+      if (immediate) {
+        saveNow();
+      } else {
+        this._draftSaveTimer = setTimeout(() => {
+          this._draftSaveTimer = null;
+          saveNow();
+        }, 100);
+      }
+    }
+
     async send() {
       const text = this.els.input.value.trim();
       const outboundAttachments = this.pendingAttachments.slice();
@@ -5668,6 +5788,7 @@
 
       this.els.input.value = "";
       this.els.input.style.height = "auto";
+      this._persistComposerDraft(true);
       this.pendingAttachments = [];
       this._renderPendingAttachments();
 
