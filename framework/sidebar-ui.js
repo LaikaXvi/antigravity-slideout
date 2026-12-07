@@ -1017,6 +1017,7 @@
         enableLocalTools: false,
         enableCodeExecution: false,
         autoApproveTools: false,
+        closeOnOutsideClick: true,
         toolServerUrl: "http://127.0.0.1:8765",
         toolServerToken: "",
         theme: { ...DEFAULT_THEME },
@@ -1532,6 +1533,12 @@
                     <button type="button" class="ag-seg-btn" data-theme-val="compact">Compact</button>
                   </div>
                 </div>
+                <div class="ag-toggles">
+                  <label class="ag-check">
+                    <input type="checkbox" id="agCloseOnOutsideClickCheck" />
+                    <span>Close sidebar when clicking page content</span>
+                  </label>
+                </div>
               </div>
 
               <div class="ag-settings-cat" data-cat-pane="tools" hidden>
@@ -1671,6 +1678,7 @@
         themeGrid: $("#agThemeGrid"),
         transparencySlider: $("#agTransparencySlider"),
         transparencyVal: $("#agTransparencyVal"),
+        closeOnOutsideClickCheck: $("#agCloseOnOutsideClickCheck"),
         subProfile: $("#agSubProfile"),
         subBackend: $("#agSubBackend"),
         subTheme: $("#agSubTheme"),
@@ -1795,6 +1803,7 @@
           "pointerdown",
           (e) => {
             if (!this.isOpen) return;
+            if (this.config.closeOnOutsideClick === false) return;
             if (typeof e.button === "number" && e.button !== 0) return;
             const path = typeof e.composedPath === "function" ? e.composedPath() : [];
             if (path.includes(this.hostEl)) return;
@@ -1987,6 +1996,9 @@
         this.config.enableLocalTools = els.localToolsCheck.checked;
         this.config.enableCodeExecution = els.codeExecCheck.checked;
         this.config.autoApproveTools = els.autoApproveCheck.checked;
+        if (els.closeOnOutsideClickCheck) {
+          this.config.closeOnOutsideClick = els.closeOnOutsideClickCheck.checked;
+        }
         this.config.toolServerUrl = els.toolServerUrlInput.value.trim() || "http://127.0.0.1:8765";
         this.config.toolServerToken = els.toolServerTokenInput.value.trim();
         await this.storage.set({ agConfig: this.config });
@@ -3161,6 +3173,9 @@
       els.localToolsCheck.checked = Boolean(config.enableLocalTools);
       els.codeExecCheck.checked = Boolean(config.enableCodeExecution);
       els.autoApproveCheck.checked = Boolean(config.autoApproveTools);
+      if (els.closeOnOutsideClickCheck) {
+        els.closeOnOutsideClickCheck.checked = config.closeOnOutsideClick !== false;
+      }
       els.toolServerUrlInput.value = config.toolServerUrl;
       els.toolServerTokenInput.value = config.toolServerToken;
 
@@ -3909,6 +3924,13 @@
           const val = Math.min(100, Math.max(0, Number(els.transparencySlider.value) || 0));
           this.config.theme = { ...this._getThemeConfig(), transparency: val };
           this._applyTheme();
+          await this.storage.set({ agConfig: this.config });
+        });
+      }
+
+      if (els.closeOnOutsideClickCheck) {
+        els.closeOnOutsideClickCheck.addEventListener("change", async () => {
+          this.config.closeOnOutsideClick = els.closeOnOutsideClickCheck.checked;
           await this.storage.set({ agConfig: this.config });
         });
       }
