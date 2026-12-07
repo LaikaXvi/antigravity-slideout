@@ -3917,43 +3917,66 @@
     _ensurePagePushStyle() {
       if (this.fullPage) return;
       const STYLE_ID = "ag-slideout-push-style";
-      if (document.getElementById(STYLE_ID)) return;
-      const style = document.createElement("style");
-      style.id = STYLE_ID;
-      style.setAttribute("data-darkreader-ignore", "true");
+      let style = document.getElementById(STYLE_ID);
+      if (!style) {
+        style = document.createElement("style");
+        style.id = STYLE_ID;
+        style.setAttribute("data-darkreader-ignore", "true");
+        (document.head || document.documentElement).appendChild(style);
+      }
       style.textContent = `
         html.ag-slideout-pushed {
-          width: calc(100% - var(--ag-pushed-w, 440px)) !important;
-          max-width: calc(100% - var(--ag-pushed-w, 440px)) !important;
+          width: calc(100vw - var(--ag-pushed-w, 440px)) !important;
+          max-width: calc(100vw - var(--ag-pushed-w, 440px)) !important;
+          min-width: 0 !important;
+          height: 100vh !important;
+          overflow: hidden !important;
+          margin: 0 !important;
+          padding: 0 !important;
           box-sizing: border-box !important;
-          overflow-x: hidden;
           transition: width 0.2s cubic-bezier(0.22, 1, 0.36, 1), max-width 0.2s cubic-bezier(0.22, 1, 0.36, 1);
         }
         html.ag-slideout-pushed.ag-slideout-resizing {
           transition: none !important;
         }
-        html.ag-slideout-pushed body {
+        html.ag-slideout-pushed > body {
+          width: 100% !important;
           max-width: 100% !important;
+          min-width: 0 !important;
+          height: 100vh !important;
+          margin-right: 0 !important;
+          overflow-y: auto !important;
+          overflow-x: auto !important;
           box-sizing: border-box !important;
+          transform: translate3d(0, 0, 0) !important;
         }
       `;
-      (document.head || document.documentElement).appendChild(style);
     }
 
     _syncPagePush(resizing = false) {
       if (this.fullPage) return;
       const html = document.documentElement;
+      const body = document.body;
       if (!html) return;
       this._ensurePagePushStyle();
+      const wasPushed = html.classList.contains("ag-slideout-pushed");
       if (this.isOpen) {
+        const prevScrollY = !wasPushed ? window.scrollY || html.scrollTop || 0 : null;
         const maxW = Math.max(240, Math.round(window.innerWidth * 0.94));
         const effW = Math.min(Number(this.config?.width) || 440, maxW);
         html.style.setProperty("--ag-pushed-w", `${effW}px`);
         html.classList.add("ag-slideout-pushed");
         html.classList.toggle("ag-slideout-resizing", Boolean(resizing));
+        if (prevScrollY !== null && body && prevScrollY > 0) {
+          body.scrollTop = prevScrollY;
+        }
       } else {
+        const prevBodyScroll = wasPushed && body ? body.scrollTop || 0 : null;
         html.classList.remove("ag-slideout-pushed", "ag-slideout-resizing");
         html.style.removeProperty("--ag-pushed-w");
+        if (prevBodyScroll !== null && prevBodyScroll > 0) {
+          window.scrollTo(0, prevBodyScroll);
+        }
       }
     }
 
