@@ -766,12 +766,33 @@
     },
   ];
 
+  const PROHIBITED_DOM_EDIT_HOSTS = [
+    "engage.ringcentral.com",
+    "agent-os.prod.portal.charter.com",
+  ];
+  const DOM_EDIT_TOOLS = new Set(["edit_dom", "undo_dom", "inject_css"]);
+
+  function isDomEditProhibitedHost(
+    hostname = typeof location !== "undefined" ? location.hostname : ""
+  ) {
+    const host = String(hostname || "").toLowerCase();
+    if (!host) return false;
+    return PROHIBITED_DOM_EDIT_HOSTS.some((h) => host === h || host.endsWith(`.${h}`));
+  }
+
   async function executeBrowserTool(name, args) {
     if (pageInteractionStopped) {
       return {
         ok: false,
         stopped: true,
         error: "Page interaction was stopped by the user. Send a new message to resume.",
+      };
+    }
+    if (DOM_EDIT_TOOLS.has(name) && isDomEditProhibitedHost()) {
+      return {
+        ok: false,
+        prohibited: true,
+        error: `Blocked: page editing (${name}) is prohibited on ${location.hostname}.`,
       };
     }
     showOperatingIndicator(3000);
@@ -811,6 +832,9 @@
     BROWSER_TOOL_NAMES,
     LOCAL_TOOL_NAMES,
     SENSITIVE_TOOLS,
+    PROHIBITED_DOM_EDIT_HOSTS,
+    DOM_EDIT_TOOLS,
+    isDomEditProhibitedHost,
     executeBrowserTool,
     stopPageInteraction,
     resumePageInteraction,

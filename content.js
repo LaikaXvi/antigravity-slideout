@@ -1,15 +1,6 @@
 (function () {
   "use strict";
 
-  const IGNORED_HOSTS = [
-    "engage.ringcentral.com",
-    "agent-os.prod.portal.charter.com",
-  ];
-  const currentHost = (location.hostname || "").toLowerCase();
-  if (IGNORED_HOSTS.some((h) => currentHost === h || currentHost.endsWith(`.${h}`))) {
-    return;
-  }
-
   if (window.__agSlideOutInitialized) return;
   window.__agSlideOutInitialized = true;
 

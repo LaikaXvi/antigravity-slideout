@@ -8,10 +8,11 @@
 
 .ag-root {
   --ag-bg: #ffffff;
+  --ag-sidebar-bg: rgba(255, 255, 255, 0.78);
   --ag-surface: #f6f7f9;
   --ag-surface-2: #eceff4;
-  --ag-composer-bg: #f4f5f8;
-  --ag-user-bg: #eef1f6;
+  --ag-composer-bg: rgba(244, 245, 248, 0.74);
+  --ag-user-bg: rgba(238, 241, 246, 0.84);
   --ag-border: #e2e5ec;
   --ag-border-strong: #cdd3df;
   --ag-text: #181b20;
@@ -33,7 +34,9 @@
   z-index: 2147483647;
   display: flex;
   flex-direction: column;
-  background: var(--ag-bg);
+  background: var(--ag-sidebar-bg);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
   color: var(--ag-text);
   border-left: 1px solid var(--ag-border);
   box-shadow: var(--ag-shadow);
@@ -54,10 +57,11 @@
 @media (prefers-color-scheme: dark) {
   .ag-root {
     --ag-bg: #0f1115;
+    --ag-sidebar-bg: rgba(15, 17, 21, 0.78);
     --ag-surface: #161920;
     --ag-surface-2: #1f242e;
-    --ag-composer-bg: #171a21;
-    --ag-user-bg: #1c2029;
+    --ag-composer-bg: rgba(23, 26, 33, 0.74);
+    --ag-user-bg: rgba(28, 32, 41, 0.84);
     --ag-border: #252a35;
     --ag-border-strong: #353c4b;
     --ag-text: #e6e8ec;
@@ -123,7 +127,7 @@
   justify-content: space-between;
   gap: 8px;
   padding: 0 10px 0 14px;
-  background: var(--ag-bg);
+  background: transparent;
   border-bottom: 1px solid var(--ag-border);
   user-select: none;
 }
@@ -752,22 +756,33 @@
 }
 
 .ag-work-shimmer,
+.ag-work-text.ag-work-shimmer,
+.ag-work-label.ag-work-shimmer,
 .ag-live-text {
   display: inline-block;
-  background: linear-gradient(
+  color: var(--ag-text);
+  -webkit-mask-image: linear-gradient(
     90deg,
-    var(--ag-muted) 0%,
-    var(--ag-muted) 38%,
-    var(--ag-text) 50%,
-    var(--ag-muted) 62%,
-    var(--ag-muted) 100%
+    rgba(0, 0, 0, 0.55) 0%,
+    rgba(0, 0, 0, 0.55) 38%,
+    rgba(0, 0, 0, 1) 50%,
+    rgba(0, 0, 0, 0.55) 62%,
+    rgba(0, 0, 0, 0.55) 100%
   );
-  background-size: 250% 100%;
-  background-position: 100% 0;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  -webkit-text-fill-color: transparent;
+  mask-image: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 0.55) 0%,
+    rgba(0, 0, 0, 0.55) 38%,
+    rgba(0, 0, 0, 1) 50%,
+    rgba(0, 0, 0, 0.55) 62%,
+    rgba(0, 0, 0, 0.55) 100%
+  );
+  -webkit-mask-size: 250% 100%;
+  mask-size: 250% 100%;
+  -webkit-mask-position: 100% 0;
+  mask-position: 100% 0;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
   animation: agShimmer 1.6s ease-in-out infinite;
 }
 
@@ -882,8 +897,14 @@
 }
 
 @keyframes agShimmer {
-  0% { background-position: 100% 0; }
-  100% { background-position: 0% 0; }
+  0% {
+    -webkit-mask-position: 100% 0;
+    mask-position: 100% 0;
+  }
+  100% {
+    -webkit-mask-position: 0% 0;
+    mask-position: 0% 0;
+  }
 }
 
 .ag-msg-meta {
@@ -1125,7 +1146,7 @@
 .ag-composer-wrap {
   flex: 0 0 auto;
   padding: 8px 12px 12px;
-  background: var(--ag-bg);
+  background: transparent;
 }
 
 .ag-composer-card {
@@ -1778,6 +1799,9 @@
 .ag-root.ag-fullpage {
   --ag-rail-w: 272px;
   --ag-settings-w: 340px;
+  background: var(--ag-bg);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   position: fixed;
   inset: 0;
   width: 100vw;
@@ -2254,8 +2278,7 @@
 
 .ag-root.ag-bg-ambient .ag-messages {
   background: radial-gradient(circle at 20% 10%, rgba(138, 180, 248, 0.08), transparent 45%),
-              radial-gradient(circle at 85% 80%, rgba(197, 138, 249, 0.07), transparent 45%),
-              var(--ag-bg);
+              radial-gradient(circle at 85% 80%, rgba(197, 138, 249, 0.07), transparent 45%);
 }
 
 .ag-root.ag-density-compact .ag-messages {
@@ -2809,12 +2832,19 @@
   position: absolute;
   inset: 0;
   z-index: 60;
-  background: var(--ag-bg);
+  background: var(--ag-sidebar-bg);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 20px;
   overflow-y: auto;
+}
+.ag-root.ag-fullpage .ag-auth-gate {
+  background: var(--ag-bg);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 .ag-auth-gate.ag-unlocked {
   display: none;

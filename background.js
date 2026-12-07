@@ -2,16 +2,21 @@ const VERSION_URL =
   "https://github.com/LaikaXvi/antigravity-slideout/releases/download/latest/version.json";
 const UPDATE_ALARM = "ag-check-updates";
 const MENU_SEARCH_SELECTION = "ag-search-selection";
-const IGNORED_HOSTS = [
+const PROHIBITED_DOM_EDIT_HOSTS = [
   "engage.ringcentral.com",
   "agent-os.prod.portal.charter.com",
 ];
+const DOM_EDIT_TOOLS = new Set(["edit_dom", "undo_dom", "inject_css"]);
 
-function isIgnoredUrl(rawUrl) {
-  if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return true;
+function isSupportedUrl(rawUrl) {
+  return Boolean(rawUrl && /^https?:\/\//i.test(rawUrl));
+}
+
+function isDomEditProhibitedUrl(rawUrl) {
+  if (!isSupportedUrl(rawUrl)) return true;
   try {
     const host = new URL(rawUrl).hostname.toLowerCase();
-    return IGNORED_HOSTS.some((h) => host === h || host.endsWith(`.${h}`));
+    return PROHIBITED_DOM_EDIT_HOSTS.some((h) => host === h || host.endsWith(`.${h}`));
   } catch {
     return true;
   }
@@ -130,8 +135,8 @@ async function sendToTabWithInject(tabId, message) {
   if (!tabId) return null;
   try {
     const tab = await chrome.tabs.get(tabId);
-    if (!tab || isIgnoredUrl(tab.url)) {
-      return { ok: false, ignored: true, error: "Tab is on an ignored or unsupported URL." };
+    if (!tab || !isSupportedUrl(tab.url)) {
+      return { ok: false, unsupported: true, error: "Tab is on an unsupported URL." };
     }
   } catch {
     return { ok: false, error: "Tab not found." };
@@ -264,17 +269,18 @@ async function ntfyPublish(topic, body) {
   });
 }
 
-async function listNonIgnoredTabs() {
+async function listSupportedTabs() {
   try {
     const tabs = await chrome.tabs.query({});
     return tabs
-      .filter((t) => t?.id && !isIgnoredUrl(t.url))
+      .filter((t) => t?.id && isSupportedUrl(t.url))
       .map((t) => ({
         tabId: t.id,
         windowId: t.windowId,
         active: Boolean(t.active),
         title: t.title || "",
         url: t.url || "",
+        domEditProhibited: isDomEditProhibitedUrl(t.url),
       }));
   } catch {
     return [];
@@ -285,20 +291,20 @@ async function getTargetTabId(explicitTabId = null) {
   if (explicitTabId) {
     try {
       const t = await chrome.tabs.get(Number(explicitTabId));
-      if (!t) return { ignored: false, tabId: null };
-      if (isIgnoredUrl(t.url)) return { ignored: true, tabId: null };
-      return { ignored: false, tabId: t.id };
+      if (!t || !isSupportedUrl(t.url)) {
+        return { domEditProhibited: false, tabId: null };
+      }
+      return { domEditProhibited: isDomEditProhibitedUrl(t.url), tabId: t.id };
     } catch {
-      return { ignored: false, tabId: null };
+      return { domEditProhibited: false, tabId: null };
     }
   }
-  // Prefer the pinned non-ignored slide-out tabId first if it still exists,
-  // unless the currently active tab is also a valid non-ignored tab.
+  // Prefer the currently active supported tab, otherwise fall back to the pinned tabId.
   try {
     const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    if (active?.id && !isIgnoredUrl(active.url)) {
+    if (active?.id && isSupportedUrl(active.url)) {
       relayState.tabId = active.id;
-      return { ignored: false, tabId: active.id };
+      return { domEditProhibited: isDomEditProhibitedUrl(active.url), tabId: active.id };
     }
   } catch {
     // fallback to pinned relayState.tabId
@@ -306,12 +312,14 @@ async function getTargetTabId(explicitTabId = null) {
   if (relayState.tabId) {
     try {
       const t = await chrome.tabs.get(relayState.tabId);
-      if (t && !isIgnoredUrl(t.url)) return { ignored: false, tabId: t.id };
+      if (t && isSupportedUrl(t.url)) {
+        return { domEditProhibited: isDomEditProhibitedUrl(t.url), tabId: t.id };
+      }
     } catch {
       relayState.tabId = null;
     }
   }
-  return { ignored: false, tabId: null };
+  return { domEditProhibited: false, tabId: null };
 }
 
 async function executeRelayCommand(cryptoKey, resTopic, cmd) {
@@ -319,15 +327,19 @@ async function executeRelayCommand(cryptoKey, resTopic, cmd) {
   let result;
   try {
     if (cmd.name === "list_tabs") {
-      const tabs = await listNonIgnoredTabs();
+      const tabs = await listSupportedTabs();
       result = { ok: true, pinnedTabId: relayState.tabId, tabs };
     } else {
       const explicitTabId = cmd.args?.tab_id ?? cmd.args?.tabId ?? null;
       const target = await getTargetTabId(explicitTabId);
-      if (target.ignored) {
-        result = { ok: false, error: "Blocked: target tab is on an ignored domain." };
-      } else if (!target.tabId) {
-        result = { ok: false, error: "No non-ignored http(s) browser tab found." };
+      if (!target.tabId) {
+        result = { ok: false, error: "No supported http(s) browser tab found." };
+      } else if (DOM_EDIT_TOOLS.has(cmd.name) && target.domEditProhibited) {
+        result = {
+          ok: false,
+          prohibited: true,
+          error: `Blocked: page editing (${cmd.name}) is prohibited on this domain.`,
+        };
       } else {
         result = await sendToTabWithInject(target.tabId, {
           type: "AG_EXEC_BROWSER_TOOL",
@@ -436,7 +448,7 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
   } catch {
     return;
   }
-  if (!tab || isIgnoredUrl(tab.url)) {
+  if (!tab || !isSupportedUrl(tab.url)) {
     return;
   }
   relayState.tabId = tabId;
