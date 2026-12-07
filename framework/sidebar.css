@@ -8,11 +8,13 @@
 
 .ag-root {
   --ag-bg: #ffffff;
-  --ag-sidebar-bg: rgba(255, 255, 255, 0.78);
+  --ag-sidebar-opacity: 76%;
+  --ag-sidebar-blur: 20px;
+  --ag-sidebar-bg: color-mix(in srgb, var(--ag-bg) var(--ag-sidebar-opacity), transparent);
   --ag-surface: #f6f7f9;
   --ag-surface-2: #eceff4;
-  --ag-composer-bg: rgba(244, 245, 248, 0.74);
-  --ag-user-bg: rgba(238, 241, 246, 0.84);
+  --ag-composer-bg: #f4f5f8;
+  --ag-user-bg: #eef1f6;
   --ag-border: #e2e5ec;
   --ag-border-strong: #cdd3df;
   --ag-text: #181b20;
@@ -35,8 +37,8 @@
   display: flex;
   flex-direction: column;
   background: var(--ag-sidebar-bg);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(var(--ag-sidebar-blur)) saturate(145%);
+  -webkit-backdrop-filter: blur(var(--ag-sidebar-blur)) saturate(145%);
   color: var(--ag-text);
   border-left: 1px solid var(--ag-border);
   box-shadow: var(--ag-shadow);
@@ -57,11 +59,10 @@
 @media (prefers-color-scheme: dark) {
   .ag-root {
     --ag-bg: #0f1115;
-    --ag-sidebar-bg: rgba(15, 17, 21, 0.78);
     --ag-surface: #161920;
     --ag-surface-2: #1f242e;
-    --ag-composer-bg: rgba(23, 26, 33, 0.74);
-    --ag-user-bg: rgba(28, 32, 41, 0.84);
+    --ag-composer-bg: #171a21;
+    --ag-user-bg: #1c2029;
     --ag-border: #252a35;
     --ag-border-strong: #353c4b;
     --ag-text: #e6e8ec;
@@ -1156,7 +1157,7 @@
   padding: 10px 10px 8px 12px;
   border-radius: 14px;
   border: 1px solid var(--ag-border);
-  background: var(--ag-composer-bg);
+  background: color-mix(in srgb, var(--ag-composer-bg) 82%, transparent);
   transition: border-color 0.14s ease, box-shadow 0.14s ease;
 }
 
@@ -1532,7 +1533,9 @@
   left: 0;
   bottom: 0;
   width: min(272px, 82%);
-  background: var(--ag-surface);
+  background: color-mix(in srgb, var(--ag-surface) 90%, transparent);
+  backdrop-filter: blur(var(--ag-sidebar-blur));
+  -webkit-backdrop-filter: blur(var(--ag-sidebar-blur));
   border-right: 1px solid var(--ag-border);
   box-shadow: none;
   display: flex;
@@ -2024,7 +2027,9 @@
   left: 0;
   bottom: 0;
   width: min(340px, 92%);
-  background: var(--ag-surface);
+  background: color-mix(in srgb, var(--ag-surface) 90%, transparent);
+  backdrop-filter: blur(var(--ag-sidebar-blur));
+  -webkit-backdrop-filter: blur(var(--ag-sidebar-blur));
   border-right: 1px solid var(--ag-border);
   box-shadow: 8px 0 28px rgba(0, 0, 0, 0.28);
   display: flex;
@@ -2273,6 +2278,9 @@
 }
 
 .ag-root.ag-bg-oled .ag-messages {
+  background: color-mix(in srgb, #000000 var(--ag-sidebar-opacity), transparent);
+}
+.ag-root.ag-fullpage.ag-bg-oled .ag-messages {
   background: #000000;
 }
 
@@ -2833,8 +2841,8 @@
   inset: 0;
   z-index: 60;
   background: var(--ag-sidebar-bg);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(var(--ag-sidebar-blur)) saturate(145%);
+  -webkit-backdrop-filter: blur(var(--ag-sidebar-blur)) saturate(145%);
   display: flex;
   align-items: center;
   justify-content: center;

@@ -21,6 +21,7 @@
   }
 
   const OPERATING_HOST_ID = "antigravity-operating-host";
+  let operatingShadow = null;
   let operatingHideTimer = null;
   let pageInteractionStopped = false;
 
@@ -31,6 +32,7 @@
     }
     const cur = document.getElementById(OPERATING_HOST_ID);
     if (cur) cur.remove();
+    operatingShadow = null;
   }
 
   function stopPageInteraction() {
@@ -53,9 +55,11 @@
       if (!host) {
         host = document.createElement("div");
         host.id = OPERATING_HOST_ID;
+        host.setAttribute("data-darkreader-ignore", "true");
         host.style.cssText =
           "position:fixed;inset:0;pointer-events:none;z-index:2147483644;";
-        const shadow = host.attachShadow({ mode: "open" });
+        const shadow = host.attachShadow({ mode: "closed" });
+        operatingShadow = shadow;
         shadow.innerHTML = `
           <style>
             .ag-op-wrap {
@@ -145,20 +149,20 @@
         });
         document.documentElement.appendChild(host);
       }
-      const wrap = host.shadowRoot?.getElementById("agOpWrap");
+      const wrap = operatingShadow?.getElementById("agOpWrap");
       if (wrap) {
         requestAnimationFrame(() => wrap.classList.add("ag-op-visible"));
       }
       if (operatingHideTimer) clearTimeout(operatingHideTimer);
       operatingHideTimer = setTimeout(() => {
-        const cur = document.getElementById(OPERATING_HOST_ID);
-        const w = cur?.shadowRoot?.getElementById("agOpWrap");
+        const w = operatingShadow?.getElementById("agOpWrap");
         if (w) w.classList.remove("ag-op-visible");
         setTimeout(() => {
           const still = document.getElementById(OPERATING_HOST_ID);
-          const sw = still?.shadowRoot?.getElementById("agOpWrap");
+          const sw = operatingShadow?.getElementById("agOpWrap");
           if (still && sw && !sw.classList.contains("ag-op-visible")) {
             still.remove();
+            operatingShadow = null;
           }
         }, 260);
       }, holdMs);

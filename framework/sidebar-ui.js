@@ -183,6 +183,7 @@
     bubbleStyle: "minimal",
     shape: "rounded",
     backdrop: "clean",
+    transparency: "translucent",
     density: "cozy",
   };
 
@@ -1028,7 +1029,8 @@
 
       this.hostEl = document.createElement("div");
       this.hostEl.id = "antigravity-slideout-host";
-      this.shadow = this.hostEl.attachShadow({ mode: "open" });
+      this.hostEl.setAttribute("data-darkreader-ignore", "true");
+      this.shadow = this.hostEl.attachShadow({ mode: "closed" });
 
       if (this.cssUrl) {
         const link = document.createElement("link");
@@ -1407,6 +1409,15 @@
                     <button type="button" class="ag-seg-btn" data-theme-val="clean">Clean</button>
                     <button type="button" class="ag-seg-btn" data-theme-val="ambient">Ambient</button>
                     <button type="button" class="ag-seg-btn" data-theme-val="oled">OLED</button>
+                  </div>
+                </div>
+                <div class="ag-field">
+                  <label>Sidebar Transparency</label>
+                  <div class="ag-seg-row" data-theme-group="transparency">
+                    <button type="button" class="ag-seg-btn" data-theme-val="solid">Solid</button>
+                    <button type="button" class="ag-seg-btn" data-theme-val="subtle">Subtle</button>
+                    <button type="button" class="ag-seg-btn" data-theme-val="translucent">Translucent</button>
+                    <button type="button" class="ag-seg-btn" data-theme-val="glass">Glass</button>
                   </div>
                 </div>
                 <div class="ag-field">
@@ -3810,6 +3821,17 @@
 
       const radiusMap = { pill: "18px", rounded: "12px", sharp: "6px" };
       root.style.setProperty("--ag-bubble-radius", radiusMap[t.shape] || "12px");
+
+      const transparencyMap = {
+        solid: { opacity: "100%", blur: "0px" },
+        subtle: { opacity: "88%", blur: "14px" },
+        translucent: { opacity: "76%", blur: "20px" },
+        glass: { opacity: "60%", blur: "26px" },
+      };
+      const tr = transparencyMap[t.transparency] || transparencyMap.translucent;
+      root.style.setProperty("--ag-sidebar-opacity", tr.opacity);
+      root.style.setProperty("--ag-sidebar-blur", tr.blur);
+      root.style.colorScheme = preset.isSystem ? "light dark" : preset.isLight ? "light" : "dark";
 
       root.classList.remove(
         "ag-style-gradient", "ag-style-solid", "ag-style-minimal", "ag-style-glass",
