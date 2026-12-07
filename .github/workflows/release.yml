@@ -138,9 +138,11 @@ jobs:
           EOF
 
       - name: Upload build artifact
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: antigravity-slideout-${{ steps.ver.outputs.version }}
+          retention-days: 5
           path: |
             antigravity-slideout.zip
             version.json
