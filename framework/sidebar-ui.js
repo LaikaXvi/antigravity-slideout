@@ -183,7 +183,7 @@
     bubbleStyle: "minimal",
     shape: "rounded",
     backdrop: "clean",
-    transparency: "translucent",
+    transparency: 24,
     density: "cozy",
   };
 
@@ -1412,13 +1412,19 @@
                   </div>
                 </div>
                 <div class="ag-field">
-                  <label>Sidebar Transparency</label>
-                  <div class="ag-seg-row" data-theme-group="transparency">
-                    <button type="button" class="ag-seg-btn" data-theme-val="solid">Solid</button>
-                    <button type="button" class="ag-seg-btn" data-theme-val="subtle">Subtle</button>
-                    <button type="button" class="ag-seg-btn" data-theme-val="translucent">Translucent</button>
-                    <button type="button" class="ag-seg-btn" data-theme-val="glass">Glass</button>
+                  <div class="ag-slider-head">
+                    <label for="agTransparencySlider">Sidebar Transparency</label>
+                    <span class="ag-slider-val" id="agTransparencyVal">24%</span>
                   </div>
+                  <input
+                    type="range"
+                    id="agTransparencySlider"
+                    class="ag-range"
+                    min="0"
+                    max="75"
+                    step="1"
+                    value="24"
+                  />
                 </div>
                 <div class="ag-field">
                   <label>Message Density</label>
@@ -1564,6 +1570,8 @@
         railResizer: $("#agRailResizer"),
         settingsResizer: $("#agSettingsResizer"),
         themeGrid: $("#agThemeGrid"),
+        transparencySlider: $("#agTransparencySlider"),
+        transparencyVal: $("#agTransparencyVal"),
         subProfile: $("#agSubProfile"),
         subBackend: $("#agSubBackend"),
         subTheme: $("#agSubTheme"),
@@ -3784,6 +3792,20 @@
           await this.storage.set({ agConfig: this.config });
         });
       });
+
+      if (els.transparencySlider) {
+        els.transparencySlider.addEventListener("input", () => {
+          const val = Math.min(75, Math.max(0, Number(els.transparencySlider.value) || 0));
+          this.config.theme = { ...this._getThemeConfig(), transparency: val };
+          this._applyTheme();
+        });
+        els.transparencySlider.addEventListener("change", async () => {
+          const val = Math.min(75, Math.max(0, Number(els.transparencySlider.value) || 0));
+          this.config.theme = { ...this._getThemeConfig(), transparency: val };
+          this._applyTheme();
+          await this.storage.set({ agConfig: this.config });
+        });
+      }
     }
 
     _applyTheme() {
@@ -3822,16 +3844,27 @@
       const radiusMap = { pill: "18px", rounded: "12px", sharp: "6px" };
       root.style.setProperty("--ag-bubble-radius", radiusMap[t.shape] || "12px");
 
-      const transparencyMap = {
-        solid: { opacity: "100%", blur: "0px" },
-        subtle: { opacity: "88%", blur: "14px" },
-        translucent: { opacity: "76%", blur: "20px" },
-        glass: { opacity: "60%", blur: "26px" },
-      };
-      const tr = transparencyMap[t.transparency] || transparencyMap.translucent;
-      root.style.setProperty("--ag-sidebar-opacity", tr.opacity);
-      root.style.setProperty("--ag-sidebar-blur", tr.blur);
+      const legacyTransparency = { solid: 0, subtle: 12, translucent: 24, glass: 40 };
+      const rawTr =
+        typeof t.transparency === "number"
+          ? t.transparency
+          : typeof t.transparency === "string" && t.transparency in legacyTransparency
+          ? legacyTransparency[t.transparency]
+          : Number.isFinite(Number(t.transparency))
+          ? Number(t.transparency)
+          : DEFAULT_THEME.transparency;
+      const transparencyPct = Math.min(75, Math.max(0, Math.round(rawTr)));
+      const opacityPct = 100 - transparencyPct;
+      const blurPx = transparencyPct === 0 ? 0 : Math.round(Math.min(28, 8 + transparencyPct * 0.45));
+      root.style.setProperty("--ag-sidebar-opacity", `${opacityPct}%`);
+      root.style.setProperty("--ag-sidebar-blur", `${blurPx}px`);
       root.style.colorScheme = preset.isSystem ? "light dark" : preset.isLight ? "light" : "dark";
+      if (this.els?.transparencySlider) {
+        this.els.transparencySlider.value = String(transparencyPct);
+      }
+      if (this.els?.transparencyVal) {
+        this.els.transparencyVal.textContent = `${transparencyPct}%`;
+      }
 
       root.classList.remove(
         "ag-style-gradient", "ag-style-solid", "ag-style-minimal", "ag-style-glass",
