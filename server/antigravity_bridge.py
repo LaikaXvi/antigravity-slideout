@@ -68,21 +68,76 @@ def format_tool_action(name: str, args: dict) -> str:
         return f"Writing {base}…" if base else "Writing file…"
     if n in ("replace_file_content", "multi_replace_file_content", "edit_file", "sed_file"):
         return f"Editing {base}…" if base else "Editing file…"
+    if n == "run_python":
+        return "Running Python…"
     if n == "run_command":
         summary = args.get("toolSummary") or args.get("CommandLine") or args.get("command") or ""
         short = str(summary).strip().splitlines()[0][:42] if summary else ""
         return f"Running {short}…" if short else "Running command…"
-    if n in ("list_dir", "find_by_name", "grep_search"):
-        return f"Searching {base}" if base else "Searching workspace…"
-    if n == "search_web":
+    if n == "list_dir":
+        return f"Listing {base}…" if base else "Listing workspace…"
+    if n in ("find_by_name", "grep_search", "search_files"):
+        q = str(args.get("query") or args.get("Query") or args.get("Pattern") or "").strip()[:30]
+        if q:
+            return f"Searching {q}…"
+        return f"Searching {base}…" if base else "Searching workspace…"
+    if n in ("search_web", "web_search"):
         q = str(args.get("query") or "").strip()[:36]
         return f'Searching "{q}"…' if q else "Searching the web…"
-    if n == "read_url_content":
+    if n in ("read_url_content", "fetch_url"):
         return "Reading web page…"
+    if n == "invoke_subagent":
+        tn = str(args.get("TypeName") or "").strip().lower()
+        if tn == "research":
+            return "Exploring codebase…"
+        if tn == "browser":
+            return "Operating browser…"
+        role = str(args.get("Role") or "").strip()
+        return f"Running {role}…" if role else "Running subagent…"
+    if n == "device_info":
+        return "Checking device info…"
+    if n == "read_skill":
+        skill = str(args.get("name") or "").strip()
+        return f"Reading skill {skill}…" if skill else "Reading skill…"
+    if n == "write_skill":
+        skill = str(args.get("name") or "").strip()
+        return f"Writing skill {skill}…" if skill else "Writing skill…"
+    if n == "propose_learning":
+        return "Creating learning proposal…"
+    if n in ("update_steps", "update_plan"):
+        return "Planning approach…"
+    if n == "exit_plan_mode":
+        return "Planning approach…"
     if n.startswith("browser_") or n in ("open_browser_url", "read_browser_page"):
         return "Operating browser…"
     label = n.replace("_", " ").strip()
     return f"Working on {label}…" if label else "Working…"
+
+
+def normalize_plan_steps(raw_steps) -> list[dict]:
+    if not isinstance(raw_steps, list):
+        return []
+    out: list[dict] = []
+    for item in raw_steps[:12]:
+        if isinstance(item, str):
+            title = item.strip()
+            if title:
+                out.append({"title": title, "status": "in_progress" if not out else "pending"})
+        elif isinstance(item, dict):
+            title = str(item.get("title") or item.get("label") or "").strip()
+            if not title:
+                continue
+            raw_st = str(item.get("status") or "pending").strip().lower()
+            if raw_st in ("in_progress", "running", "active"):
+                st = "in_progress"
+            elif raw_st in ("done", "completed", "skipped"):
+                st = "done"
+            elif raw_st in ("failed", "error"):
+                st = "failed"
+            else:
+                st = "pending"
+            out.append({"title": title, "status": st})
+    return out
 
 
 def format_prior_history(messages: list[dict], max_messages: int = 24, max_chars: int = 12000) -> str:
@@ -381,14 +436,25 @@ class PersistentAgyBridge:
         conversation_id: str | None = None,
         prior_messages: list[dict] | None = None,
     ):
-        """Async generator yielding dict events: delta, tool, ping, done, error."""
+        """Async generator yielding dict events: status, phase, steps, delta, tool, ping, done, error."""
         async with self.lock:
             deltas: list[str] = []
             tools_done: list[dict] = []
+            phases_done: list[dict] = []
+            latest_steps: list[dict] = []
             final_response = ""
             result_error = ""
             usage = None
             drop_conversation = False
+
+            def record_phase(phase_obj: dict):
+                pid = phase_obj.get("id") or ""
+                if pid:
+                    for idx, existing in enumerate(phases_done):
+                        if existing.get("id") == pid:
+                            phases_done[idx] = phase_obj
+                            return
+                phases_done.append(phase_obj)
 
             for attempt in range(2):
                 if attempt > 0:
@@ -471,20 +537,62 @@ class PersistentAgyBridge:
                         if su.get("step_type") == "tool":
                             tinfo = su.get("tool_info") or {}
                             tname = su.get("tool_name") or tinfo.get("name") or "tool"
+                            tname_low = str(tname).lower()
                             targs = tinfo.get("parameters") or {}
                             state = (su.get("state") or "").upper()
+                            if tname_low == "update_focus":
+                                if state == "ACTIVE":
+                                    focus = str(targs.get("focus") or "").strip()
+                                    if focus:
+                                        focus_status = focus if focus.endswith(("…", "...")) else f"{focus}…"
+                                        yield {"status": focus_status}
+                                        fl = focus.lower()
+                                        if fl.startswith(("explor", "inspect", "research")):
+                                            ph = {"id": "explore", "status": "done", "label": focus}
+                                            record_phase(ph)
+                                            yield {"phase": ph}
+                                        elif fl.startswith("re-plan"):
+                                            ph = {"id": "replan", "status": "done", "label": focus}
+                                            record_phase(ph)
+                                            yield {"phase": ph}
+                                        elif fl.startswith("plan"):
+                                            ph = {"id": "plan", "status": "done", "label": focus}
+                                            record_phase(ph)
+                                            yield {"phase": ph}
+                                continue
+                            if tname_low in ("update_steps", "update_plan"):
+                                norm_steps = normalize_plan_steps(targs.get("steps"))
+                                if norm_steps:
+                                    latest_steps = norm_steps
+                                    yield {"steps": latest_steps}
+                                if state == "ACTIVE":
+                                    yield {"status": "Planning approach…"}
+                                else:
+                                    yield {"status": "Working…"}
+                                continue
+                            if tname_low == "exit_plan_mode":
+                                if state == "ACTIVE":
+                                    yield {"status": "Planning approach…"}
+                                elif state in ("DONE", "FAILED", "ERROR", "CANCELLED"):
+                                    st_p = "error" if state in ("FAILED", "ERROR", "CANCELLED") else "done"
+                                    ph = {"id": "plan", "status": st_p, "label": "Completed execution plan"}
+                                    record_phase(ph)
+                                    yield {"phase": ph}
+                                    yield {"status": "Working…"}
+                                continue
                             if state == "ACTIVE":
                                 action_label = format_tool_action(tname, targs)
                                 yield {"status": action_label}
                                 yield {"tool": {"name": tname, "label": action_label, "args": targs, "status": "running"}}
-                            elif state == "DONE":
+                            elif state in ("DONE", "FAILED", "ERROR", "CANCELLED"):
                                 toutput = str(tinfo.get("output") or "")
+                                tstatus = "error" if state in ("FAILED", "ERROR", "CANCELLED") else "done"
                                 tool_obj = {
                                     "name": tname,
                                     "label": format_tool_action(tname, targs),
                                     "args": targs,
                                     "output": toutput[:2000],
-                                    "status": "done",
+                                    "status": tstatus,
                                 }
                                 tools_done.append(tool_obj)
                                 yield {"tool": tool_obj}
@@ -530,6 +638,8 @@ class PersistentAgyBridge:
                 "done": True,
                 "reply": reply,
                 "tools": tools_done,
+                "phases": phases_done,
+                "steps": latest_steps,
                 "conversationId": self.conversation_id,
                 "usage": usage,
             }
@@ -694,7 +804,15 @@ def build_app(state: PersistentAgyBridge) -> Starlette:
                         yield "data: [DONE]\n\n"
                         return
                     if item.get("done"):
-                        yield f"data: {json.dumps({'reply': item['reply'], 'conversationId': item['conversationId']})}\n\n"
+                        done_payload = {
+                            "reply": item["reply"],
+                            "conversationId": item["conversationId"],
+                        }
+                        if item.get("phases"):
+                            done_payload["phases"] = item["phases"]
+                        if item.get("steps"):
+                            done_payload["steps"] = item["steps"]
+                        yield f"data: {json.dumps(done_payload)}\n\n"
                         yield "data: [DONE]\n\n"
                         return
                     yield f"data: {json.dumps(item)}\n\n"
@@ -723,6 +841,8 @@ def build_app(state: PersistentAgyBridge) -> Starlette:
                 "ok": True,
                 "reply": final_item["reply"],
                 "tools": final_item["tools"],
+                "phases": final_item.get("phases") or [],
+                "steps": final_item.get("steps") or [],
                 "conversationId": final_item["conversationId"],
                 "usage": final_item["usage"],
             }

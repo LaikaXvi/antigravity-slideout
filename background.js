@@ -670,3 +670,103 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   return false;
 });
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port?.name !== "ag-sse-stream") return;
+  let ctrl = null;
+  let disconnected = false;
+  const safePost = (msg) => {
+    if (disconnected) return;
+    try {
+      port.postMessage(msg);
+    } catch {
+      disconnected = true;
+    }
+  };
+  port.onDisconnect.addListener(() => {
+    disconnected = true;
+    if (ctrl) {
+      try {
+        ctrl.abort();
+      } catch {
+        // ignore
+      }
+      ctrl = null;
+    }
+  });
+  port.onMessage.addListener(async (msg) => {
+    if (msg?.type === "abort") {
+      if (ctrl) {
+        try {
+          ctrl.abort();
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
+    if (msg?.type !== "start" || !msg.url) return;
+    ctrl = new AbortController();
+    try {
+      let response = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (attempt > 0) {
+          safePost({ type: "retry" });
+          await new Promise((r) => setTimeout(r, 1500));
+          if (disconnected || ctrl.signal.aborted) {
+            const abortErr = new Error("Aborted");
+            abortErr.name = "AbortError";
+            throw abortErr;
+          }
+        }
+        const res = await fetch(msg.url, {
+          method: msg.method || "POST",
+          headers: msg.headers || {},
+          body: msg.body || undefined,
+          signal: ctrl.signal,
+        });
+        if (!res.ok) {
+          const transient = res.status === 502 || res.status === 503 || res.status === 504;
+          if (transient && attempt === 0) continue;
+          const errText = await res.text().catch(() => "");
+          safePost({
+            type: "error",
+            status: res.status,
+            error: `HTTP ${res.status}: ${errText.slice(0, 240)}`,
+          });
+          return;
+        }
+        response = res;
+        break;
+      }
+      if (!response) return;
+      const contentType = response.headers.get("content-type") || "";
+      safePost({ type: "meta", status: response.status, contentType });
+      if (response.body) {
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        while (!disconnected) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (value && value.length) {
+            safePost({ type: "chunk", chunk: decoder.decode(value, { stream: true }) });
+          }
+        }
+        const tail = decoder.decode();
+        if (tail) safePost({ type: "chunk", chunk: tail });
+      } else {
+        const text = await response.text();
+        if (text) safePost({ type: "chunk", chunk: text });
+      }
+      safePost({ type: "end" });
+    } catch (err) {
+      if (err?.name === "AbortError") {
+        safePost({ type: "aborted" });
+      } else {
+        safePost({ type: "error", status: 0, error: err?.message || String(err) });
+      }
+    } finally {
+      ctrl = null;
+    }
+  });
+});

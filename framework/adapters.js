@@ -91,28 +91,155 @@
   }
 
   function formatActionLabel(name, args = {}) {
+    const custom = String(args?.toolAction || "").trim();
+    if (custom) {
+      return custom.endsWith("…") || custom.endsWith("...") ? custom : `${custom}…`;
+    }
     const n = String(name || "").toLowerCase();
-    const rawPath = args.path || args.Path || args.TargetFile || "";
+    const rawPath = args.path || args.Path || args.TargetFile || args.AbsolutePath || args.DirectoryPath || "";
     const base = rawPath ? String(rawPath).split(/[\\/]/).pop() : "";
+    if (n === "web_search" || n === "search_web") {
+      const q = String(args.query || "").trim().slice(0, 34);
+      return q ? `Searching "${q}"…` : "Searching the web…";
+    }
+    if (n === "fetch_url" || n === "read_url_content") {
+      const rawUrl = String(args.url || args.Url || "").trim();
+      if (/^https?:\/\//i.test(rawUrl)) {
+        try {
+          const host = new URL(rawUrl).hostname.replace(/^www\./i, "");
+          if (host) return `Reading ${host}…`;
+        } catch {}
+      }
+      return "Reading web page…";
+    }
     if (n === "read_page") return "Reading current page…";
+    if (n === "query_dom") {
+      const sel = String(args.selector || "").trim().slice(0, 28);
+      return sel ? `Querying ${sel}…` : "Querying page DOM…";
+    }
+    if (n === "inspect_dom") {
+      const sel = String(args.selector || "").trim().slice(0, 28);
+      return sel ? `Inspecting ${sel}…` : "Inspecting page element…";
+    }
+    if (n === "edit_dom") return "Editing page DOM…";
+    if (n === "undo_dom") return "Undoing page edit…";
+    if (n === "inject_css") return "Applying page CSS…";
     if (n === "click_element") return `Clicking ${args.text || args.selector || "element"}…`;
     if (n === "type_text") return "Typing into page…";
     if (n === "scroll_page") return `Scrolling ${args.direction || "page"}…`;
     if (n === "navigate") return "Navigating…";
-    if (n === "read_file" || n === "view_file") return base ? `Reading ${base}…` : "Reading file…";
-    if (n === "write_file" || n === "write_to_file") return base ? `Writing ${base}…` : "Writing file…";
-    if (n === "edit_file" || n === "replace_file_content") return base ? `Editing ${base}…` : "Editing file…";
+    if (n === "read_file" || n === "view_file" || n === "read_resource") {
+      return base ? `Reading ${base}…` : "Reading file…";
+    }
+    if (n === "write_file" || n === "write_to_file" || n === "create_file") {
+      return base ? `Writing ${base}…` : "Writing file…";
+    }
+    if (
+      n === "edit_file" ||
+      n === "replace_file_content" ||
+      n === "multi_replace_file_content" ||
+      n === "sed_file"
+    ) {
+      return base ? `Editing ${base}…` : "Editing file…";
+    }
     if (n === "list_dir") return base ? `Listing ${base}…` : "Listing workspace…";
+    if (n === "search_files" || n === "grep_search" || n === "find_by_name") {
+      const q = String(args.query || args.Query || "").trim().slice(0, 28);
+      if (q) return `Searching ${q}…`;
+      return base ? `Searching ${base}…` : "Searching workspace…";
+    }
+    if (n === "run_python") return "Running Python…";
     if (n === "run_command") {
-      const cmd = String(args.command || args.CommandLine || "").trim().slice(0, 36);
+      const rawCmd = String(args.toolSummary || args.command || args.CommandLine || "").trim();
+      const cmd = (rawCmd.split(/\r?\n/)[0] || "").trim().slice(0, 36);
       return cmd ? `Running ${cmd}…` : "Running command…";
     }
+    if (n === "device_info") return "Checking device info…";
+    if (n === "read_skill") {
+      const skill = String(args.name || "").trim();
+      return skill ? `Reading skill ${skill}…` : "Reading skill…";
+    }
+    if (n === "write_skill") {
+      const skill = String(args.name || "").trim();
+      return skill ? `Writing skill ${skill}…` : "Writing skill…";
+    }
+    if (n === "propose_learning") return "Creating learning proposal…";
+    if (n === "update_plan" || n === "update_steps") return "Planning approach…";
     return n ? `Working on ${n.replace(/_/g, " ")}…` : "Working…";
+  }
+
+  function normalizeStepStatus(raw) {
+    const s = String(raw || "pending").trim().toLowerCase();
+    if (s === "in_progress" || s === "running" || s === "active") return "in_progress";
+    if (s === "done" || s === "completed" || s === "skipped") return "done";
+    if (s === "failed" || s === "error") return "failed";
+    return "pending";
+  }
+
+  function normalizePlanSteps(rawSteps) {
+    if (!Array.isArray(rawSteps)) return [];
+    const out = [];
+    for (const item of rawSteps.slice(0, 12)) {
+      if (typeof item === "string") {
+        const title = item.trim();
+        if (title) out.push({ title, status: out.length === 0 ? "in_progress" : "pending" });
+      } else if (item && typeof item === "object") {
+        const title = String(item.title || item.label || "").trim();
+        if (title) out.push({ title, status: normalizeStepStatus(item.status) });
+      }
+    }
+    return out;
+  }
+
+  const DISCOVERY_TOOLS = new Set([
+    "read_page",
+    "query_dom",
+    "inspect_dom",
+    "list_dir",
+    "read_file",
+    "view_file",
+    "search_files",
+    "grep_search",
+    "find_by_name",
+    "device_info",
+    "read_skill",
+  ]);
+
+  function stepTitleFromAction(name, args = {}) {
+    const lbl = formatActionLabel(name, args).replace(/(?:\.\.\.|…)+$/, "").trim();
+    return lbl
+      .replace(/^Reading\b/i, "Read")
+      .replace(/^Writing\b/i, "Write")
+      .replace(/^Editing\b/i, "Edit")
+      .replace(/^Listing\b/i, "List")
+      .replace(/^Searching\b/i, "Search")
+      .replace(/^Querying\b/i, "Query")
+      .replace(/^Inspecting\b/i, "Inspect")
+      .replace(/^Checking\b/i, "Check")
+      .replace(/^Running\b/i, "Run")
+      .replace(/^Clicking\b/i, "Click")
+      .replace(/^Typing\b/i, "Type")
+      .replace(/^Scrolling\b/i, "Scroll")
+      .replace(/^Navigating\b/i, "Navigate")
+      .replace(/^Applying\b/i, "Apply")
+      .replace(/^Undoing\b/i, "Undo")
+      .replace(/^Creating\b/i, "Create");
   }
 
   // 1. Google Gemini API adapter with multi-step tool calling
   register("gemini", {
-    async send({ messages, context, attachments, config, signal, onToolEvent, onStatus, confirmTool }) {
+    async send({
+      messages,
+      context,
+      attachments,
+      config,
+      signal,
+      onToolEvent,
+      onPhaseEvent,
+      onStepsEvent,
+      onStatus,
+      confirmTool,
+    }) {
       if (!config.apiKey) {
         throw new Error("Enter your Gemini API key in Settings (gear icon).");
       }
@@ -133,6 +260,9 @@
 
       const tools = [];
       if (functionDeclarations.length) {
+        if (toolsLib?.PLAN_TOOL_DECLARATIONS) {
+          functionDeclarations.push(...toolsLib.PLAN_TOOL_DECLARATIONS);
+        }
         tools.push({ functionDeclarations });
       } else if (config.enableCodeExecution) {
         tools.push({ codeExecution: {} });
@@ -201,6 +331,25 @@
         };
       });
 
+      let hasExplicitPlan = false;
+      let autoSteps = [];
+      let exploreStartedAt = 0;
+      let didDiscovery = false;
+      let didMutation = false;
+
+      const finishExplorePhaseIfOpen = () => {
+        if (exploreStartedAt > 0 && didDiscovery) {
+          const dur = Math.max(0, Date.now() - exploreStartedAt);
+          onPhaseEvent?.({
+            id: "explore",
+            status: "done",
+            label: "Assessed tools & context",
+            durationMs: dur,
+          });
+          exploreStartedAt = 0;
+        }
+      };
+
       const maxSteps = 8;
       for (let step = 0; step < maxSteps; step++) {
         if (signal?.aborted) {
@@ -209,9 +358,19 @@
           throw err;
         }
 
-        onStatus?.(step === 0 ? "Thinking…" : "Working…");
+        onStatus?.(step === 0 ? "Thinking…" : "Analyzing…");
         const body = { contents };
         if (tools.length) body.tools = tools;
+        if (functionDeclarations.length) {
+          body.systemInstruction = {
+            parts: [
+              {
+                text:
+                  "Follow systematic problem solving: inspect or explore unfamiliar pages/workspaces before editing, and for multi-step tasks (2+ actions) call update_plan to track progress across steps (pending, in_progress, done, failed) and verify changes before summarizing.",
+              },
+            ],
+          };
+        }
 
         const res = await crossOriginFetch(
           url,
@@ -229,6 +388,13 @@
         const functionCalls = parts.filter((p) => p.functionCall);
 
         if (!functionCalls.length) {
+          finishExplorePhaseIfOpen();
+          if (!hasExplicitPlan && autoSteps.length >= 2) {
+            autoSteps = autoSteps.map((s) =>
+              s.status === "in_progress" || s.status === "pending" ? { ...s, status: "done" } : s
+            );
+            onStepsEvent?.(autoSteps);
+          }
           const reply = formatGeminiParts(parts);
           if (!reply) {
             throw new Error(data.error?.message || "Empty response from Gemini API.");
@@ -242,18 +408,76 @@
         const responseParts = [];
         for (const callPart of functionCalls) {
           const { name, args = {} } = callPart.functionCall;
+          if (toolsLib?.PLAN_TOOL_NAMES?.has(name) || name === "update_plan") {
+            const norm = normalizePlanSteps(args.steps);
+            if (norm.length) {
+              hasExplicitPlan = true;
+              onStatus?.("Planning approach…");
+              onStepsEvent?.(norm);
+              onPhaseEvent?.({
+                id: "plan",
+                status: "done",
+                label: `Planned ${norm.length} steps`,
+                durationMs: 0,
+              });
+            }
+            responseParts.push({
+              functionResponse: { name, response: { ok: true, stepsUpdated: norm.length } },
+            });
+            continue;
+          }
+
+          const isDiscovery = DISCOVERY_TOOLS.has(String(name || "").toLowerCase());
+          if (isDiscovery && !didMutation && step === 0) {
+            didDiscovery = true;
+            if (!exploreStartedAt) {
+              exploreStartedAt = Date.now();
+              onStatus?.("Exploring options…");
+              onPhaseEvent?.({
+                id: "explore",
+                status: "running",
+                label: "Exploring context and options…",
+                startedAt: exploreStartedAt,
+              });
+            }
+          } else if (!isDiscovery) {
+            didMutation = true;
+            finishExplorePhaseIfOpen();
+          }
+
           const isSensitive = toolsLib?.SENSITIVE_TOOLS?.has(name);
           const label = formatActionLabel(name, args);
 
           onStatus?.(label);
           onToolEvent?.({ status: "running", name, label, args });
 
+          if (!hasExplicitPlan) {
+            const sTitle = stepTitleFromAction(name, args);
+            if (autoSteps.length === 1) {
+              autoSteps.push({ title: sTitle, status: "in_progress" });
+              autoSteps.push({ title: "Summarize result", status: "pending" });
+              onStepsEvent?.(autoSteps.map((s) => ({ ...s })));
+            } else if (autoSteps.length >= 2) {
+              const sumIdx = autoSteps.findIndex((s) => /^Summarize/i.test(s.title));
+              const insertAt = sumIdx >= 0 ? sumIdx : autoSteps.length;
+              autoSteps.splice(insertAt, 0, { title: sTitle, status: "in_progress" });
+              onStepsEvent?.(autoSteps.map((s) => ({ ...s })));
+            } else {
+              autoSteps.push({ title: sTitle, status: "done" });
+            }
+          }
+
           let result;
           if (isSensitive && !config.autoApproveTools && typeof confirmTool === "function") {
             const approved = await confirmTool({ name, args });
             if (!approved) {
               result = { ok: false, error: "User denied this tool call." };
-              onToolEvent?.({ status: "denied", name, args, result });
+              onToolEvent?.({ status: "denied", name, label, args, result });
+              if (!hasExplicitPlan && autoSteps.length >= 2) {
+                const cur = autoSteps.find((s) => s.status === "in_progress");
+                if (cur) cur.status = "failed";
+                onStepsEvent?.(autoSteps.map((s) => ({ ...s })));
+              }
               responseParts.push({ functionResponse: { name, response: result } });
               continue;
             }
@@ -271,18 +495,28 @@
             result = { ok: false, error: err.message || String(err) };
           }
 
+          const stepStatus = result?.ok === false ? "error" : "done";
           onToolEvent?.({
-            status: result?.ok === false ? "error" : "done",
+            status: stepStatus,
             name,
+            label,
             args,
             result,
           });
+          if (!hasExplicitPlan && autoSteps.length >= 2) {
+            const cur = autoSteps.find((s) => s.status === "in_progress");
+            if (cur) {
+              cur.status = stepStatus === "error" ? "failed" : "done";
+              onStepsEvent?.(autoSteps.map((s) => ({ ...s })));
+            }
+          }
           responseParts.push({ functionResponse: { name, response: result } });
         }
 
         contents.push({ role: "user", parts: responseParts });
       }
 
+      finishExplorePhaseIfOpen();
       return "Reached maximum tool steps (8) for a single turn. Ask me to continue if needed.";
     },
   });
@@ -342,6 +576,104 @@
     }
   }
 
+  async function proxySseStream(url, init, signal, onChunk, onRetry) {
+    if (
+      typeof chrome === "undefined" ||
+      !chrome.runtime ||
+      typeof chrome.runtime.connect !== "function" ||
+      location.protocol === "chrome-extension:"
+    ) {
+      throw new Error("PORT_STREAM_UNAVAILABLE");
+    }
+    if (signal?.aborted) {
+      const err = new Error("Aborted");
+      err.name = "AbortError";
+      throw err;
+    }
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let meta = { status: 200, contentType: "" };
+      let fullText = "";
+      let port;
+      try {
+        port = chrome.runtime.connect({ name: "ag-sse-stream" });
+      } catch (err) {
+        reject(err);
+        return;
+      }
+      const cleanup = () => {
+        if (signal && onAbort) {
+          signal.removeEventListener("abort", onAbort);
+        }
+        try {
+          port.disconnect();
+        } catch {}
+      };
+      const finishOk = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve({ ...meta, text: fullText });
+      };
+      const finishErr = (err) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(err);
+      };
+      const onAbort = () => {
+        try {
+          port.postMessage({ type: "abort" });
+        } catch {}
+        const err = new Error("Aborted");
+        err.name = "AbortError";
+        finishErr(err);
+      };
+      if (signal) {
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+      port.onMessage.addListener((msg) => {
+        if (settled || !msg) return;
+        if (msg.type === "retry") {
+          onRetry?.();
+        } else if (msg.type === "meta") {
+          meta = { status: msg.status || 200, contentType: msg.contentType || "" };
+        } else if (msg.type === "chunk" && msg.chunk) {
+          fullText += msg.chunk;
+          if (meta.contentType.includes("text/event-stream")) {
+            onChunk?.(msg.chunk);
+          }
+        } else if (msg.type === "end") {
+          finishOk();
+        } else if (msg.type === "aborted") {
+          const err = new Error("Aborted");
+          err.name = "AbortError";
+          finishErr(err);
+        } else if (msg.type === "error") {
+          finishErr(new Error(msg.error || `HTTP ${msg.status || "error"}`));
+        }
+      });
+      port.onDisconnect.addListener(() => {
+        if (!settled) {
+          if (signal?.aborted) {
+            const err = new Error("Aborted");
+            err.name = "AbortError";
+            finishErr(err);
+          } else {
+            finishErr(new Error("Stream port disconnected"));
+          }
+        }
+      });
+      port.postMessage({
+        type: "start",
+        url,
+        method: init.method || "POST",
+        headers: init.headers || {},
+        body: init.body || null,
+      });
+    });
+  }
+
   // 2. Custom HTTP JSON / SSE Endpoint adapter (streams SSE live when supported)
   register("http", {
     async send({
@@ -357,6 +689,8 @@
       onConversationId,
       onToken,
       onToolEvent,
+      onPhaseEvent,
+      onStepsEvent,
       onStatus,
     }) {
       if (!config.endpointUrl) {
@@ -431,11 +765,109 @@
         }
       };
 
+      let acc = "";
+      let finalReply = "";
+      let sseBuf = "";
+      let sawToolEvent = false;
+
+      const processSseChunk = (chunkText) => {
+        sseBuf += chunkText;
+        const lines = sseBuf.split(/\r?\n/);
+        sseBuf = lines.pop() || "";
+        for (const line of lines) {
+          if (!line.startsWith("data:")) continue;
+          const raw = line.slice(5).trim();
+          if (!raw || raw === "[DONE]") continue;
+          try {
+            const parsed = JSON.parse(raw);
+            if (parsed.conversationId || parsed.conversation_id) {
+              reportCid(parsed.conversationId || parsed.conversation_id);
+            }
+            if (parsed.status && typeof onStatus === "function") {
+              onStatus(parsed.status);
+            }
+            if (Array.isArray(parsed.steps) && typeof onStepsEvent === "function") {
+              onStepsEvent(normalizePlanSteps(parsed.steps));
+            }
+            if (parsed.phase && typeof parsed.phase === "object" && typeof onPhaseEvent === "function") {
+              onPhaseEvent(parsed.phase);
+            }
+            if (Array.isArray(parsed.phases) && typeof onPhaseEvent === "function") {
+              for (const p of parsed.phases) {
+                if (p && typeof p === "object") onPhaseEvent(p);
+              }
+            }
+            if (parsed.tool && typeof parsed.tool === "object" && typeof onToolEvent === "function") {
+              sawToolEvent = true;
+              const tObj = parsed.tool;
+              onToolEvent({
+                ...tObj,
+                label: tObj.label || formatActionLabel(tObj.name, tObj.args || {}),
+              });
+            }
+            const delta =
+              parsed.delta || parsed.text || parsed.choices?.[0]?.delta?.content || "";
+            if (delta) {
+              acc += delta;
+              onToken?.(delta);
+            }
+            if (parsed.reply) {
+              finalReply = parsed.reply;
+            }
+          } catch {
+            acc += raw;
+            onToken?.(raw);
+          }
+        }
+      };
+
+      const applyJsonPayload = async (rawText) => {
+        try {
+          const data = JSON.parse(rawText);
+          if (data.conversationId || data.conversation_id) {
+            reportCid(data.conversationId || data.conversation_id);
+          }
+          if (Array.isArray(data.steps) && typeof onStepsEvent === "function") {
+            onStepsEvent(normalizePlanSteps(data.steps));
+          }
+          if (Array.isArray(data.phases) && typeof onPhaseEvent === "function") {
+            for (const p of data.phases) {
+              if (p && typeof p === "object") onPhaseEvent(p);
+            }
+          }
+          if (!sawToolEvent && Array.isArray(data.tools) && typeof onToolEvent === "function") {
+            for (const t of data.tools) {
+              onToolEvent({
+                status: t.status || "done",
+                name: t.name || "tool",
+                label: t.label || formatActionLabel(t.name, t.args || {}),
+                args: t.args || {},
+                durationMs: typeof t.durationMs === "number" ? t.durationMs : undefined,
+                output: t.output || undefined,
+                result: t.result !== undefined ? t.result : t.output || undefined,
+              });
+            }
+          }
+          await finalizeCid();
+          if (data.skippedAgent) return "";
+          return (
+            data.reply ||
+            data.content ||
+            data.text ||
+            data.choices?.[0]?.message?.content ||
+            JSON.stringify(data, null, 2)
+          );
+        } catch {
+          await finalizeCid();
+          return rawText;
+        }
+      };
+
       // Prefer direct streaming fetch (bridge sends Access-Control-Allow-Origin: *)
       // so tokens and tool cards render live in real time without waiting for EOF.
       // Skip direct fetch immediately on https -> http mixed content (browsers always block it),
-      // and only retry with "Reconnecting to node…" on transient 502-504 responses — deterministic
-      // TypeError blocks (CSP / PNA / Mixed Content) should fall through to crossOriginFetch right away.
+      // and use background extension streaming port (`ag-sse-stream`) when available so
+      // exploring/planning statuses, phase events, and checklists still stream in real time.
       try {
         const isMixedContent =
           typeof window !== "undefined" &&
@@ -473,8 +905,6 @@
             break;
           } catch (attemptErr) {
             if (attemptErr.name === "AbortError") throw attemptErr;
-            // Let CSP / Mixed Content / PNA TypeErrors fall straight through to crossOriginFetch
-            // instead of flashing "Reconnecting to node…" and sleeping 1.5s on every message.
             throw attemptErr;
           }
         }
@@ -483,114 +913,43 @@
         if (ct.includes("text/event-stream") && response.body) {
           const reader = response.body.getReader();
           const decoder = new TextDecoder();
-          let buf = "";
-          let acc = "";
-          let finalReply = "";
-
           while (true) {
             const { value, done } = await reader.read();
             if (done) break;
-            buf += decoder.decode(value, { stream: true });
-            const lines = buf.split(/\r?\n/);
-            buf = lines.pop() || "";
-            for (const line of lines) {
-              if (!line.startsWith("data:")) continue;
-              const raw = line.slice(5).trim();
-              if (!raw || raw === "[DONE]") continue;
-              try {
-                const parsed = JSON.parse(raw);
-                if (parsed.conversationId) {
-                  reportCid(parsed.conversationId);
-                }
-                if (parsed.status && typeof onStatus === "function") {
-                  onStatus(parsed.status);
-                }
-                if (parsed.tool && typeof onToolEvent === "function") {
-                  onToolEvent(parsed.tool);
-                }
-                const delta =
-                  parsed.delta || parsed.text || parsed.choices?.[0]?.delta?.content || "";
-                if (delta) {
-                  acc += delta;
-                  onToken?.(delta);
-                }
-                if (parsed.reply) {
-                  finalReply = parsed.reply;
-                }
-              } catch {
-                acc += raw;
-                onToken?.(raw);
-              }
-            }
+            processSseChunk(decoder.decode(value, { stream: true }));
           }
+          const tail = decoder.decode();
+          if (tail) processSseChunk(tail + "\n");
           await finalizeCid();
           return acc || finalReply || "(No response)";
         }
 
         const text = await response.text();
-        try {
-          const data = JSON.parse(text);
-          if (data.conversationId) {
-            reportCid(data.conversationId);
-          }
-          if (Array.isArray(data.tools) && typeof onToolEvent === "function") {
-            for (const t of data.tools) {
-              onToolEvent({
-                status: t.status || "done",
-                name: t.name || "tool",
-                args: t.args || {},
-                result: t.output || undefined,
-              });
-            }
-          }
-          await finalizeCid();
-          if (data.skippedAgent) return "";
-          return (
-            data.reply ||
-            data.content ||
-            data.text ||
-            data.choices?.[0]?.message?.content ||
-            JSON.stringify(data, null, 2)
-          );
-        } catch {
-          await finalizeCid();
-          return text;
-        }
+        return applyJsonPayload(text);
       } catch (directErr) {
         if (directErr.name === "AbortError") throw directErr;
-        // Fallback to background proxy fetch if host page CSP blocks direct fetch
-        const res = await crossOriginFetch(
-          config.endpointUrl,
-          { method: "POST", headers: { ...headers, Accept: "application/json" }, body: payload },
-          signal
-        );
         try {
-          const data = JSON.parse(res.text);
-          if (data.conversationId) {
-            reportCid(data.conversationId);
-          }
-          if (Array.isArray(data.tools) && typeof onToolEvent === "function") {
-            for (const t of data.tools) {
-              onToolEvent({
-                status: t.status || "done",
-                name: t.name || "tool",
-                args: t.args || {},
-                result: t.output || undefined,
-              });
-            }
-          }
-          await finalizeCid();
-          if (data.skippedAgent) return "";
-          return (
-            data.reply ||
-            data.content ||
-            data.text ||
-            data.choices?.[0]?.message?.content ||
-            JSON.stringify(data, null, 2)
+          const streamed = await proxySseStream(
+            config.endpointUrl,
+            { method: "POST", headers, body: payload },
+            signal,
+            processSseChunk,
+            () => onStatus?.("Reconnecting to node…")
           );
-        } catch {
-          await finalizeCid();
-          return res.text;
+          if ((streamed.contentType || "").includes("text/event-stream")) {
+            if (sseBuf.trim()) processSseChunk("\n");
+            await finalizeCid();
+            return acc || finalReply || "(No response)";
+          }
+          return applyJsonPayload(streamed.text || "");
+        } catch (portErr) {
+          if (portErr.name === "AbortError") throw portErr;
+          const res = await crossOriginFetch(
+            config.endpointUrl,
+            { method: "POST", headers: { ...headers, Accept: "application/json" }, body: payload },
+            signal
+          );
+          return applyJsonPayload(res.text);
         }
       }
     },
@@ -662,6 +1021,8 @@
   global.AntigravityAdapters = {
     register,
     get,
+    formatActionLabel,
+    normalizePlanSteps,
     listGeminiModels,
     listBridgeModels,
     resetBridgeSession,

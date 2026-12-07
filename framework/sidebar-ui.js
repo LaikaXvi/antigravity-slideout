@@ -41,6 +41,21 @@
       .replace(/^Running\b/i, "Ran")
       .replace(/^Searching\b/i, "Searched")
       .replace(/^Listing\b/i, "Listed")
+      .replace(/^Checking\b/i, "Checked")
+      .replace(/^Exploring\b/i, "Explored")
+      .replace(/^Planning\b/i, "Planned")
+      .replace(/^Re-planning\b/i, "Re-planned")
+      .replace(/^Researching\b/i, "Researched")
+      .replace(/^Fetching\b/i, "Fetched")
+      .replace(/^Installing\b/i, "Installed")
+      .replace(/^Inspecting\b/i, "Inspected")
+      .replace(/^Querying\b/i, "Queried")
+      .replace(/^Applying\b/i, "Applied")
+      .replace(/^Undoing\b/i, "Undid")
+      .replace(/^Creating\b/i, "Created")
+      .replace(/^Updating\b/i, "Updated")
+      .replace(/^Analyzing\b/i, "Analyzed")
+      .replace(/^Verifying\b/i, "Verified")
       .replace(/^Clicking\b/i, "Clicked")
       .replace(/^Typing\b/i, "Typed")
       .replace(/^Scrolling\b/i, "Scrolled")
@@ -50,37 +65,114 @@
   }
 
   function formatPlaintextStep(t) {
-    const raw = String(t.label || t.name || "Working").trim();
-    if (t.status === "running") {
+    const fallback = t?.name
+      ? global.AntigravityAdapters?.formatActionLabel?.(t.name, t.args || {}) || t.name
+      : "Working";
+    const raw = String(t?.label || fallback).trim();
+    if (t?.status === "running") {
       return raw.endsWith("…") || raw.endsWith("...") ? raw : `${raw}…`;
     }
     return toPastAction(raw);
   }
 
-  function summarizeWorkGroup(tools) {
-    const running = tools.find((t) => t.status === "running");
+  function summarizeWorkGroup(tools, phases = []) {
+    const list = Array.isArray(tools) ? tools : [];
+    const phaseList = Array.isArray(phases) ? phases : [];
+    const running = list.find((t) => t.status === "running");
     if (running) {
       return { title: formatPlaintextStep(running), isRunning: true };
     }
-    if (tools.length === 1) {
-      return { title: formatPlaintextStep(tools[0]), isRunning: false };
+    const runningPhase = phaseList.find((p) => p.status === "running");
+    if (runningPhase) {
+      const pLbl = String(runningPhase.label || "Working…").trim();
+      return { title: pLbl.endsWith("…") || pLbl.endsWith("...") ? pLbl : `${pLbl}…`, isRunning: true };
     }
-    let cmds = 0, reads = 0, edits = 0, searches = 0, other = 0;
-    for (const t of tools) {
-      const n = String(t.name || t.label || "").toLowerCase();
-      if (n.includes("command")) cmds++;
-      else if (n.includes("read") || n.includes("view")) reads++;
-      else if (n.includes("edit") || n.includes("write") || n.includes("replace")) edits++;
-      else if (n.includes("search") || n.includes("find") || n.includes("list")) searches++;
-      else other++;
+    if (!list.length && phaseList.length) {
+      const lastP = phaseList[phaseList.length - 1];
+      const cleaned = String(lastP.label || "Completed").trim().replace(/(?:\.\.\.|…)+$/, "").trim();
+      if (lastP.status === "error") {
+        return { title: `Failed: ${cleaned || "phase"}`, isRunning: false };
+      }
+      return { title: toPastAction(cleaned || "Completed"), isRunning: false };
+    }
+    if (list.length === 1) {
+      const t0 = list[0];
+      if (t0.status === "error" || t0.status === "denied") {
+        const cleaned = String(
+          t0.label || global.AntigravityAdapters?.formatActionLabel?.(t0.name, t0.args || {}) || t0.name || "action"
+        )
+          .trim()
+          .replace(/(?:\.\.\.|…)+$/, "")
+          .trim();
+        return { title: `Failed: ${cleaned || "action"}`, isRunning: false };
+      }
+      return { title: formatPlaintextStep(t0), isRunning: false };
+    }
+    let cmds = 0,
+      reads = 0,
+      edits = 0,
+      searches = 0,
+      webSearches = 0,
+      webReads = 0,
+      pageOps = 0,
+      other = 0,
+      failed = 0;
+    for (const t of list) {
+      if (t.status === "error" || t.status === "denied") {
+        failed++;
+        continue;
+      }
+      const n = String(t.name || "").toLowerCase();
+      const lbl = String(t.label || n).toLowerCase();
+      if (n === "web_search" || n === "search_web" || lbl.startsWith("searching the web")) {
+        webSearches++;
+      } else if (n === "fetch_url" || n === "read_url_content" || lbl.startsWith("reading web page")) {
+        webReads++;
+      } else if (
+        [
+          "read_page",
+          "query_dom",
+          "inspect_dom",
+          "edit_dom",
+          "undo_dom",
+          "inject_css",
+          "click_element",
+          "type_text",
+          "scroll_page",
+          "navigate",
+        ].includes(n)
+      ) {
+        pageOps++;
+      } else if (n === "run_command" || n === "run_python" || n.includes("command") || n.includes("python")) {
+        cmds++;
+      } else if (
+        n.includes("edit") ||
+        n.includes("write") ||
+        n.includes("replace") ||
+        n === "create_file" ||
+        n === "patch_file" ||
+        n === "sed_file"
+      ) {
+        edits++;
+      } else if (n.includes("read") || n.includes("view") || lbl.startsWith("reading ")) {
+        reads++;
+      } else if (n.includes("search") || n.includes("find") || n.includes("list") || n.includes("grep")) {
+        searches++;
+      } else {
+        other++;
+      }
     }
     const parts = [];
+    if (webSearches) parts.push(webSearches === 1 ? "searched the web" : `searched the web (${webSearches}x)`);
+    if (webReads) parts.push(`read ${webReads} web ${webReads === 1 ? "page" : "pages"}`);
     if (reads) parts.push(`read ${reads} ${reads === 1 ? "file" : "files"}`);
     if (edits) parts.push(`edited ${edits} ${edits === 1 ? "file" : "files"}`);
     if (cmds) parts.push(`ran ${cmds} ${cmds === 1 ? "command" : "commands"}`);
     if (searches) parts.push(`${searches} ${searches === 1 ? "search" : "searches"}`);
+    if (pageOps) parts.push(`${pageOps} page ${pageOps === 1 ? "action" : "actions"}`);
     if (other) parts.push(`${other} ${other === 1 ? "action" : "actions"}`);
-    const joined = parts.length ? parts.join(", ") : `completed ${tools.length} steps`;
+    if (failed) parts.push(`failed ${failed} ${failed === 1 ? "step" : "steps"}`);
+    const joined = parts.length ? parts.join(", ") : `completed ${list.length} steps`;
     return {
       title: joined.charAt(0).toUpperCase() + joined.slice(1),
       isRunning: false,
@@ -656,6 +748,7 @@
   }
 
   function normalizeToolEdit(t) {
+    if (!t || t.status === "error" || t.status === "denied" || t.status === "running") return null;
     const n = String(t.name || "").toLowerCase();
     const args = t.args || {};
     const rawPath = t.filePath || pickArgKey(args, ["AbsolutePath", "Path", "TargetFile", "path", "file_path", "filePath", "target_file", "file"]);
@@ -704,12 +797,18 @@
         added = Number(pm[1]) || 0;
         removed = Number(pm[2]) || 0;
       } else {
-        let a = 0, r = 0;
-        for (const ln of outStr.split("\n")) {
-          if (ln.startsWith("+") && !ln.startsWith("+++")) a++;
-          else if (ln.startsWith("-") && !ln.startsWith("---")) r++;
+        const id = outStr.match(/(\d+)\s+insertions?\(\+\).*?(\d+)\s+deletions?\(-\)/i);
+        if (id) {
+          added = Number(id[1]) || 0;
+          removed = Number(id[2]) || 0;
+        } else {
+          let a = 0, r = 0;
+          for (const ln of outStr.split("\n")) {
+            if (ln.startsWith("+") && !ln.startsWith("+++")) a++;
+            else if (ln.startsWith("-") && !ln.startsWith("---")) r++;
+          }
+          if (a || r) { added = a; removed = r; diff = diff || outStr; }
         }
-        if (a || r) { added = a; removed = r; diff = diff || outStr; }
       }
     }
     return { filePath: rawPath, relPath, added, removed, diff };
@@ -1879,7 +1978,13 @@
               const prevJson = JSON.stringify(this.messages);
               const nextJson = JSON.stringify(changes.agMessages.newValue);
               if (prevJson !== nextJson) {
-                this.messages = changes.agMessages.newValue;
+                const prevOpen = new Map();
+                this.messages.forEach((m, i) => {
+                  if (m && m._workOpen) prevOpen.set(i, true);
+                });
+                this.messages = changes.agMessages.newValue.map((m, i) =>
+                  prevOpen.get(i) ? { ...m, _workOpen: true } : m
+                );
                 this._renderMessages();
                 chatChanged = true;
               }
@@ -4520,7 +4625,15 @@
 
     async _applyServerConversation(conv, cidFallback) {
       const resolvedCid = conv.conversationId || conv.id || cidFallback;
-      const loadedMsgs = Array.isArray(conv.messages) ? conv.messages.map((m) => ({ ...m })) : [];
+      const prevOpenMap = new Map();
+      if (this.conversationId === resolvedCid || this.activeChatId === resolvedCid) {
+        this.messages.forEach((m, i) => {
+          if (m && m._workOpen) prevOpenMap.set(i, true);
+        });
+      }
+      const loadedMsgs = Array.isArray(conv.messages)
+        ? conv.messages.map((m, i) => (prevOpenMap.get(i) ? { ...m, _workOpen: true } : { ...m }))
+        : [];
       let localMatch = this.conversations.find((c) => c.conversationId === resolvedCid || c.id === resolvedCid);
       const existingCustom = this._getCustomTitle(resolvedCid, localMatch?.id || null);
       if (!localMatch) {
@@ -4590,6 +4703,10 @@
             (lastServer &&
               (!lastLocal ||
                 (lastServer.content || "") !== (lastLocal.content || "") ||
+                (lastServer.status || "") !== (lastLocal.status || "") ||
+                (lastServer.tools?.length || 0) !== (lastLocal.tools?.length || 0) ||
+                (lastServer.phases?.length || 0) !== (lastLocal.phases?.length || 0) ||
+                JSON.stringify(lastServer.steps || []) !== JSON.stringify(lastLocal.steps || []) ||
                 lastServer.role !== lastLocal.role));
 
           if (changed) {
@@ -5416,6 +5533,7 @@
           const textHtml = msg.content ? `<div>${replaceEmojiShortcodes(escapeHtml(msg.content))}</div>` : "";
           bubble.innerHTML = attHtml + textHtml;
         } else {
+          const planHtml = this._renderPlanCard(msg.steps);
           const workHtml = this._renderWorkBlock(msg, idx);
           const isPending = msg.content === "…" || !msg.content;
           const isWorking = Boolean(msg.status);
@@ -5467,7 +5585,7 @@
               `<button class="ag-review-btn" type="button" data-review-msg="${idx}" data-review-idx="0">Review</button>` +
               `</div><div class="ag-edits-list">${rowsHtml}</div></div>`;
           }
-          bubble.innerHTML = workHtml + bodyHtml + editsHtml;
+          bubble.innerHTML = planHtml + workHtml + bodyHtml + editsHtml;
         }
         row.appendChild(bubble);
 
@@ -5528,10 +5646,44 @@
       }
     }
 
+    _renderPlanCard(steps) {
+      if (!Array.isArray(steps) || !steps.length) return "";
+      const rows = steps
+        .map((st) => {
+          const rawStatus = String(st?.status || "pending").trim().toLowerCase();
+          const status =
+            rawStatus === "running" || rawStatus === "active" || rawStatus === "in_progress"
+              ? "in_progress"
+              : rawStatus === "completed" || rawStatus === "skipped" || rawStatus === "done"
+              ? "done"
+              : rawStatus === "error" || rawStatus === "failed"
+              ? "failed"
+              : "pending";
+          const title = String(st?.title || st?.label || "").trim();
+          if (!title) return "";
+          let iconHtml;
+          if (status === "in_progress") {
+            iconHtml = `<svg class="ag-plan-dots" viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><circle cx="5" cy="5" r="1.6"></circle><circle cx="11" cy="5" r="1.6"></circle><circle cx="5" cy="11" r="1.6"></circle><circle cx="11" cy="11" r="1.6"></circle></svg>`;
+          } else if (status === "done") {
+            iconHtml = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6" opacity="0.55"></circle><polyline points="5.3 8.2 7.2 10.1 10.9 6.2"></polyline></svg>`;
+          } else if (status === "failed") {
+            iconHtml = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6" opacity="0.65"></circle><line x1="5.8" y1="5.8" x2="10.2" y2="10.2"></line><line x1="10.2" y1="5.8" x2="5.8" y2="10.2"></line></svg>`;
+          } else {
+            iconHtml = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true"><circle cx="8" cy="8" r="6"></circle></svg>`;
+          }
+          const cls = status === "done" ? " ag-done" : status === "failed" ? " ag-failed" : "";
+          return `<div class="ag-plan-row${cls}"><span class="ag-plan-icon">${iconHtml}</span><span class="ag-plan-title">${escapeHtml(title)}</span></div>`;
+        })
+        .join("");
+      return rows ? `<div class="ag-plan-card">${rows}</div>` : "";
+    }
+
     _renderWorkBlock(msg, msgIdx) {
       const tools = Array.isArray(msg.tools) ? msg.tools : [];
+      const phases = Array.isArray(msg.phases) ? msg.phases : [];
       const hasTools = tools.length > 0;
-      const summary = hasTools ? summarizeWorkGroup(tools) : null;
+      const hasPhases = phases.length > 0;
+      const summary = hasTools || hasPhases ? summarizeWorkGroup(tools, phases) : null;
       const isWorking = Boolean(msg.status) || Boolean(summary?.isRunning);
       const durMs =
         typeof msg.durationMs === "number"
@@ -5540,7 +5692,7 @@
           ? Math.max(0, Date.now() - msg.startedAt)
           : 0;
 
-      if (!isWorking && !hasTools) {
+      if (!isWorking && !hasTools && !hasPhases) {
         if (durMs >= 1000 && !msg.isError && msg.content && msg.content !== "…") {
           return `<div class="ag-work-status-only"><span class="ag-work-text">Thought for ${escapeHtml(
             formatElapsed(durMs)
@@ -5553,25 +5705,55 @@
         ? summary?.isRunning
           ? summary.title
           : msg.status || "Working…"
-        : summary.title;
+        : hasTools || hasPhases
+        ? summary.title
+        : durMs >= 1000
+        ? `Thought for ${formatElapsed(durMs)}`
+        : "Completed";
 
+      const showTopDur = isWorking || hasTools || hasPhases;
       const durSpan = isWorking && msg.startedAt
         ? `<span class="ag-work-dur" data-work-start="${msg.startedAt}">${escapeHtml(
             formatElapsed(Date.now() - msg.startedAt)
           )}</span>`
-        : !isWorking && durMs >= 500
+        : showTopDur && !isWorking && durMs >= 500
         ? `<span class="ag-work-dur">${escapeHtml(formatElapsed(durMs))}</span>`
         : "";
 
       const shimmerStyle = ` style="animation-delay:${-((Date.now() % 1800) / 1000).toFixed(3)}s"`;
 
-      if (!hasTools) {
+      if (!hasTools && !hasPhases) {
         return `<div class="ag-work-status-only" aria-live="polite"><span class="ag-work-shimmer"${shimmerStyle}>${escapeHtml(
           headingText
         )}</span>${durSpan}</div>`;
       }
 
-      const stepsHtml = tools
+      const phasesHtml = phases
+        .map((p) => {
+          const pRun = p.status === "running";
+          const pErr = p.status === "error";
+          const mark = pRun ? "•" : pErr ? "✕" : "✓";
+          const labelCls = pRun ? "ag-work-label ag-work-shimmer" : "ag-work-label";
+          const stepStyle = pRun ? shimmerStyle : "";
+          const pDur =
+            pRun && p.startedAt
+              ? `<span class="ag-work-step-dur" data-work-start="${p.startedAt}">${escapeHtml(
+                  formatElapsed(Date.now() - p.startedAt)
+                )}</span>`
+              : typeof p.durationMs === "number"
+              ? `<span class="ag-work-step-dur">${escapeHtml(formatStepElapsed(p.durationMs))}</span>`
+              : "";
+          return (
+            `<div class="ag-work-step"><div class="ag-work-step-plain">` +
+            `<span class="ag-work-mark${pErr ? " ag-err" : ""}">${mark}</span>` +
+            `<span class="${labelCls}"${stepStyle}>${escapeHtml(p.label || "Working…")}</span>` +
+            pDur +
+            `</div></div>`
+          );
+        })
+        .join("");
+
+      const toolsHtml = tools
         .map((t) => {
           const label = formatPlaintextStep(t);
           const isRunning = t.status === "running";
@@ -5621,7 +5803,8 @@
         })
         .join("");
 
-      const openAttr = msg._workOpen ? " open" : "";
+      const stepsHtml = phasesHtml + toolsHtml;
+      const openAttr = msg._workOpen === true ? " open" : "";
       const textCls = isWorking ? "ag-work-text ag-work-shimmer" : "ag-work-text";
       const headStyle = isWorking ? shimmerStyle : "";
       const doneCls = isWorking ? "" : " ag-work-done";
@@ -5838,7 +6021,9 @@
           role: "assistant",
           content: "…",
           tools: [],
-          status: "Thinking…",
+          phases: [],
+          steps: [],
+          status: text.startsWith("/agy") ? "Running agy CLI…" : "Thinking…",
           createdAt: nowMs,
           startedAt: nowMs,
         };
@@ -5852,6 +6037,18 @@
       this.abortController = controller;
       this._setStreaming(true);
 
+      let livePersistTimer = null;
+      const scheduleLivePersist = () => {
+        if (livePersistTimer || this.abortController !== controller) return;
+        livePersistTimer = setTimeout(() => {
+          livePersistTimer = null;
+          if (this.abortController !== controller) return;
+          this._saveCurrentChatToHistory();
+          this._persistChatState().catch(() => {});
+        }, 450);
+      };
+
+      let wasAborted = false;
       try {
         const adapter = this.adapters.get(this.config.adapter);
         let started = false;
@@ -5859,6 +6056,25 @@
         const outboundMessages = historySlice.map((m, idx, arr) => ({
           role: m.role,
           content: idx === arr.length - 1 ? effectiveText : (m.content || ""),
+          tools:
+            Array.isArray(m.tools) && m.tools.length
+              ? m.tools
+                  .filter((t) => t && t.name && t.status !== "running")
+                  .map((t) => {
+                    const outVal = t.output !== undefined ? t.output : t.result;
+                    const outStr =
+                      typeof outVal === "string"
+                        ? outVal
+                        : outVal !== undefined
+                        ? JSON.stringify(outVal)
+                        : "";
+                    return {
+                      name: t.name,
+                      args: t.args || {},
+                      output: outStr.slice(0, 500),
+                    };
+                  })
+              : undefined,
           senderId: m.senderId,
           senderName: m.senderName,
           senderColor: m.senderColor,
@@ -5898,11 +6114,52 @@
             }
             assistantMsg.content += chunk;
             this._renderMessages();
+            scheduleLivePersist();
           },
           onStatus: (statusText) => {
             if (this.abortController !== controller || !assistantMsg) return;
             assistantMsg.status = statusText;
             this._renderMessages();
+            scheduleLivePersist();
+          },
+          onPhaseEvent: (ev) => {
+            if (this.abortController !== controller || !assistantMsg || !ev) return;
+            if (!Array.isArray(assistantMsg.phases)) assistantMsg.phases = [];
+            const pNow = Date.now();
+            const pid = ev.id || "";
+            const pidx = pid ? assistantMsg.phases.findIndex((p) => p.id === pid) : -1;
+            if (pidx !== -1) {
+              const prevStart = assistantMsg.phases[pidx].startedAt || pNow;
+              assistantMsg.phases[pidx] = {
+                ...ev,
+                startedAt: prevStart,
+                durationMs:
+                  typeof ev.durationMs === "number"
+                    ? ev.durationMs
+                    : ev.status === "running"
+                    ? undefined
+                    : Math.max(0, pNow - prevStart),
+              };
+            } else {
+              assistantMsg.phases.push({
+                ...ev,
+                startedAt: ev.startedAt || pNow,
+                durationMs:
+                  typeof ev.durationMs === "number"
+                    ? ev.durationMs
+                    : ev.status === "running"
+                    ? undefined
+                    : 0,
+              });
+            }
+            this._renderMessages();
+            scheduleLivePersist();
+          },
+          onStepsEvent: (steps) => {
+            if (this.abortController !== controller || !assistantMsg) return;
+            assistantMsg.steps = Array.isArray(steps) ? steps.map((s) => ({ ...s })) : [];
+            this._renderMessages();
+            scheduleLivePersist();
           },
           onToolEvent: (ev) => {
             if (this.abortController !== controller || !assistantMsg) return;
@@ -5915,7 +6172,8 @@
               assistantMsg.tools[idx] = {
                 ...ev,
                 startedAt: prevStart,
-                durationMs: Math.max(0, tNow - prevStart),
+                durationMs:
+                  typeof ev.durationMs === "number" ? ev.durationMs : Math.max(0, tNow - prevStart),
               };
             } else {
               assistantMsg.tools.push({
@@ -5925,6 +6183,7 @@
               });
             }
             this._renderMessages();
+            scheduleLivePersist();
           },
           confirmTool: (call) => this._confirmTool(call),
         });
@@ -5934,6 +6193,7 @@
       } catch (err) {
         if (this.abortController === controller && assistantMsg) {
           if (err.name === "AbortError") {
+            wasAborted = true;
             assistantMsg.content = assistantMsg.content === "…" ? "(Stopped)" : assistantMsg.content;
           } else {
             assistantMsg.content = `Error: ${err.message || String(err)}`;
@@ -5941,17 +6201,38 @@
           }
         }
       } finally {
+        if (livePersistTimer) {
+          clearTimeout(livePersistTimer);
+          livePersistTimer = null;
+        }
         if (this.abortController === controller) {
           const endMs = Date.now();
           if (assistantMsg) {
             assistantMsg.status = "";
             assistantMsg.completedAt = endMs;
             assistantMsg.durationMs = Math.max(0, endMs - (assistantMsg.startedAt || endMs));
+            if (Array.isArray(assistantMsg.phases)) {
+              for (const p of assistantMsg.phases) {
+                if (p.status === "running") {
+                  p.status = "done";
+                  if (p.startedAt && typeof p.durationMs !== "number") {
+                    p.durationMs = Math.max(0, endMs - p.startedAt);
+                  }
+                }
+              }
+            }
             for (const t of assistantMsg.tools) {
               if (t.status === "running") {
                 t.status = "done";
                 if (t.startedAt && typeof t.durationMs !== "number") {
                   t.durationMs = Math.max(0, endMs - t.startedAt);
+                }
+              }
+            }
+            if (!wasAborted && !assistantMsg.isError && Array.isArray(assistantMsg.steps)) {
+              for (const s of assistantMsg.steps) {
+                if (s && s.status === "in_progress") {
+                  s.status = "done";
                 }
               }
             }

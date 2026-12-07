@@ -826,15 +826,47 @@
     }
   }
 
+  const PLAN_TOOL_DECLARATIONS = [
+    {
+      name: "update_plan",
+      description:
+        "Create or update the live multi-step operation checklist for tasks requiring 2 or more steps (explore, research, edit, verify). Mark the active step in_progress, finished steps done, failed steps failed, and upcoming steps pending.",
+      parameters: {
+        type: "OBJECT",
+        properties: {
+          steps: {
+            type: "ARRAY",
+            description: "Ordered checklist steps (2 to 10 items).",
+            items: {
+              type: "OBJECT",
+              properties: {
+                title: { type: "STRING", description: "Concise imperative step title (2-8 words)." },
+                status: {
+                  type: "STRING",
+                  description: "One of pending, in_progress, done, or failed.",
+                },
+              },
+              required: ["title", "status"],
+            },
+          },
+        },
+        required: ["steps"],
+      },
+    },
+  ];
+
   const BROWSER_TOOL_NAMES = new Set(BROWSER_TOOL_DECLARATIONS.map((d) => d.name));
   const LOCAL_TOOL_NAMES = new Set(LOCAL_TOOL_DECLARATIONS.map((d) => d.name));
+  const PLAN_TOOL_NAMES = new Set(PLAN_TOOL_DECLARATIONS.map((d) => d.name));
   const SENSITIVE_TOOLS = new Set(["write_file", "edit_file", "run_command", "click_element", "type_text", "navigate", "edit_dom", "inject_css"]);
 
   global.AntigravityTools = {
     BROWSER_TOOL_DECLARATIONS,
     LOCAL_TOOL_DECLARATIONS,
+    PLAN_TOOL_DECLARATIONS,
     BROWSER_TOOL_NAMES,
     LOCAL_TOOL_NAMES,
+    PLAN_TOOL_NAMES,
     SENSITIVE_TOOLS,
     PROHIBITED_DOM_EDIT_HOSTS,
     DOM_EDIT_TOOLS,
