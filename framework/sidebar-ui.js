@@ -96,11 +96,110 @@
     });
   }
 
+  function parseCssColor(str) {
+    if (!str || typeof str !== "string") return null;
+    const s = str.trim().toLowerCase();
+    if (!s || s === "transparent" || s === "none") return null;
+    const m = s.match(/^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[\s,/]+([\d.]+%?))?\s*\)$/);
+    if (m) {
+      let a = 1;
+      if (m[4] !== undefined) {
+        a = m[4].endsWith("%") ? parseFloat(m[4]) / 100 : parseFloat(m[4]);
+      }
+      if (!Number.isFinite(a) || a <= 0.02) return null;
+      return {
+        r: Math.round(Number(m[1])),
+        g: Math.round(Number(m[2])),
+        b: Math.round(Number(m[3])),
+        a: Math.min(1, Math.max(0, a)),
+      };
+    }
+    const hex = s.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/);
+    if (hex) {
+      const h = hex[1];
+      const full = h.length === 3 ? h.split("").map((c) => c + c).join("") : h;
+      return {
+        r: parseInt(full.slice(0, 2), 16),
+        g: parseInt(full.slice(2, 4), 16),
+        b: parseInt(full.slice(4, 6), 16),
+        a: 1,
+      };
+    }
+    return null;
+  }
+
+  function rgbToHsl({ r, g, b }) {
+    const rn = r / 255;
+    const gn = g / 255;
+    const bn = b / 255;
+    const max = Math.max(rn, gn, bn);
+    const min = Math.min(rn, gn, bn);
+    const l = (max + min) / 2;
+    let h = 0;
+    let s = 0;
+    if (max !== min) {
+      const d = max - min;
+      s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      if (max === rn) h = (gn - bn) / d + (gn < bn ? 6 : 0);
+      else if (max === gn) h = (bn - rn) / d + 2;
+      else h = (rn - gn) / d + 4;
+      h /= 6;
+    }
+    return { h: h * 360, s, l };
+  }
+
+  function hslToRgb(h, s, l) {
+    const hn = (((h % 360) + 360) % 360) / 360;
+    if (s === 0) {
+      const v = Math.round(l * 255);
+      return { r: v, g: v, b: v, a: 1 };
+    }
+    const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+    const p = 2 * l - q;
+    const hue2rgb = (t) => {
+      let tt = t;
+      if (tt < 0) tt += 1;
+      if (tt > 1) tt -= 1;
+      if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+      if (tt < 1 / 2) return q;
+      if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+      return p;
+    };
+    return {
+      r: Math.round(hue2rgb(hn + 1 / 3) * 255),
+      g: Math.round(hue2rgb(hn) * 255),
+      b: Math.round(hue2rgb(hn - 1 / 3) * 255),
+      a: 1,
+    };
+  }
+
+  function mixRgb(c1, c2, weight2) {
+    const w = Math.min(1, Math.max(0, weight2));
+    return {
+      r: Math.round(c1.r * (1 - w) + c2.r * w),
+      g: Math.round(c1.g * (1 - w) + c2.g * w),
+      b: Math.round(c1.b * (1 - w) + c2.b * w),
+      a: 1,
+    };
+  }
+
+  function relLuminance({ r, g, b }) {
+    const ch = [r, g, b].map((v) => {
+      const x = v / 255;
+      return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+  }
+
+  function rgbCss({ r, g, b }) {
+    return `rgb(${r}, ${g}, ${b})`;
+  }
+
   const THEME_PRESETS = [
     {
       id: "system",
-      name: "System",
-      sub: "Auto light / dark",
+      name: "Page Adaptive",
+      sub: "Inherits page colors",
       swatch: "linear-gradient(135deg, #1a73e8 0%, #8ab4f8 50%, #0f1115 100%)",
       isSystem: true,
     },
@@ -2065,19 +2164,26 @@
       els.resizeHandle.addEventListener("mousedown", (e) => {
         e.preventDefault();
         this.rootEl.classList.add("ag-resizing");
+        this._syncPagePush(true);
         const onMove = (ev) => {
           const nextWidth = Math.max(320, Math.min(780, window.innerWidth - ev.clientX));
           this.config.width = nextWidth;
           this.rootEl.style.setProperty("--ag-width", `${nextWidth}px`);
+          this._syncPagePush(true);
         };
         const onUp = () => {
           this.rootEl.classList.remove("ag-resizing");
+          this._syncPagePush(false);
           window.removeEventListener("mousemove", onMove);
           window.removeEventListener("mouseup", onUp);
           this.storage.set({ agConfig: this.config });
         };
         window.addEventListener("mousemove", onMove);
         window.addEventListener("mouseup", onUp);
+      });
+
+      window.addEventListener("resize", () => {
+        if (this.isOpen && !this.fullPage) this._syncPagePush(false);
       });
     }
 
@@ -3808,6 +3914,195 @@
       }
     }
 
+    _ensurePagePushStyle() {
+      if (this.fullPage) return;
+      const STYLE_ID = "ag-slideout-push-style";
+      if (document.getElementById(STYLE_ID)) return;
+      const style = document.createElement("style");
+      style.id = STYLE_ID;
+      style.setAttribute("data-darkreader-ignore", "true");
+      style.textContent = `
+        html.ag-slideout-pushed {
+          width: calc(100% - var(--ag-pushed-w, 440px)) !important;
+          max-width: calc(100% - var(--ag-pushed-w, 440px)) !important;
+          box-sizing: border-box !important;
+          overflow-x: hidden;
+          transition: width 0.2s cubic-bezier(0.22, 1, 0.36, 1), max-width 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        html.ag-slideout-pushed.ag-slideout-resizing {
+          transition: none !important;
+        }
+        html.ag-slideout-pushed body {
+          max-width: 100% !important;
+          box-sizing: border-box !important;
+        }
+      `;
+      (document.head || document.documentElement).appendChild(style);
+    }
+
+    _syncPagePush(resizing = false) {
+      if (this.fullPage) return;
+      const html = document.documentElement;
+      if (!html) return;
+      this._ensurePagePushStyle();
+      if (this.isOpen) {
+        const maxW = Math.max(240, Math.round(window.innerWidth * 0.94));
+        const effW = Math.min(Number(this.config?.width) || 440, maxW);
+        html.style.setProperty("--ag-pushed-w", `${effW}px`);
+        html.classList.add("ag-slideout-pushed");
+        html.classList.toggle("ag-slideout-resizing", Boolean(resizing));
+      } else {
+        html.classList.remove("ag-slideout-pushed", "ag-slideout-resizing");
+        html.style.removeProperty("--ag-pushed-w");
+      }
+    }
+
+    _samplePageColors() {
+      try {
+        const isDarkSystem =
+          typeof window !== "undefined" &&
+          window.matchMedia?.("(prefers-color-scheme: dark)")?.matches;
+        let pageBg = null;
+        const bgCandidates = [
+          document.body,
+          document.documentElement,
+          document.querySelector("main, #app, #root, [role='main']"),
+        ].filter(Boolean);
+        for (const el of bgCandidates) {
+          const parsed = parseCssColor(getComputedStyle(el).backgroundColor);
+          if (parsed && parsed.a > 0.35) {
+            pageBg = parsed;
+            break;
+          }
+        }
+        if (!pageBg) {
+          pageBg = isDarkSystem ? { r: 15, g: 17, b: 21, a: 1 } : { r: 255, g: 255, b: 255, a: 1 };
+        }
+
+        const isLight = relLuminance(pageBg) > 0.42;
+        const candidates = [];
+
+        const metaTheme = document.querySelector('meta[name="theme-color"]')?.getAttribute("content");
+        const metaParsed = parseCssColor(metaTheme);
+        if (metaParsed) candidates.push({ color: metaParsed, weight: 3 });
+
+        const sampleNodes = document.querySelectorAll(
+          "header, nav, a, button, [role='button'], h1, h2"
+        );
+        let inspected = 0;
+        for (const el of sampleNodes) {
+          if (inspected >= 48) break;
+          if (el.id === "antigravity-slideout-host" || el.id === "antigravity-operating-host") continue;
+          inspected++;
+          const cs = getComputedStyle(el);
+          for (const prop of ["backgroundColor", "color", "borderColor"]) {
+            const c = parseCssColor(cs[prop]);
+            if (!c) continue;
+            const hsl = rgbToHsl(c);
+            if (hsl.s < 0.22 || hsl.l < 0.12 || hsl.l > 0.9) continue;
+            const score = hsl.s * (1 - Math.abs(hsl.l - 0.52)) * (prop === "backgroundColor" ? 1.5 : 1);
+            candidates.push({ color: c, hsl, weight: score });
+          }
+        }
+        candidates.sort((a, b) => (b.weight || 0) - (a.weight || 0));
+
+        let accentRgb = candidates[0]?.color || (isLight ? { r: 26, g: 115, b: 232, a: 1 } : { r: 138, g: 180, b: 248, a: 1 });
+        let accent2Rgb = null;
+        const a1Hsl = rgbToHsl(accentRgb);
+        for (const cand of candidates.slice(1)) {
+          const h2 = cand.hsl || rgbToHsl(cand.color);
+          const hueDiff = Math.min(Math.abs(h2.h - a1Hsl.h), 360 - Math.abs(h2.h - a1Hsl.h));
+          if (hueDiff >= 28) {
+            accent2Rgb = cand.color;
+            break;
+          }
+        }
+        if (!accent2Rgb) {
+          accent2Rgb = hslToRgb(a1Hsl.h + 38, Math.max(0.45, a1Hsl.s), isLight ? 0.52 : 0.66);
+        }
+
+        // Ensure accents are readable on the sampled page background
+        const adjAccent1 = hslToRgb(
+          a1Hsl.h,
+          Math.max(0.42, Math.min(0.88, a1Hsl.s)),
+          isLight ? Math.min(0.46, Math.max(0.32, a1Hsl.l)) : Math.max(0.64, Math.min(0.78, a1Hsl.l))
+        );
+        const a2Hsl = rgbToHsl(accent2Rgb);
+        const adjAccent2 = hslToRgb(
+          a2Hsl.h,
+          Math.max(0.42, Math.min(0.88, a2Hsl.s)),
+          isLight ? Math.min(0.5, Math.max(0.36, a2Hsl.l)) : Math.max(0.62, Math.min(0.76, a2Hsl.l))
+        );
+
+        const white = { r: 255, g: 255, b: 255, a: 1 };
+        const black = { r: 10, g: 12, b: 16, a: 1 };
+        const textRgb = isLight ? { r: 24, g: 27, b: 32, a: 1 } : { r: 232, g: 234, b: 239, a: 1 };
+        const mutedRgb = isLight ? { r: 94, g: 102, b: 115, a: 1 } : { r: 152, g: 160, b: 175, a: 1 };
+        const surfaceRgb = isLight ? mixRgb(pageBg, black, 0.04) : mixRgb(pageBg, white, 0.06);
+        const surface2Rgb = isLight ? mixRgb(pageBg, black, 0.08) : mixRgb(pageBg, white, 0.11);
+        const borderRgb = mixRgb(pageBg, textRgb, isLight ? 0.14 : 0.16);
+        const borderStrongRgb = mixRgb(pageBg, textRgb, isLight ? 0.24 : 0.28);
+        const codeBgRgb = isLight ? mixRgb(pageBg, black, 0.06) : mixRgb(pageBg, black, 0.35);
+        const userBgRgb = mixRgb(pageBg, adjAccent1, isLight ? 0.14 : 0.24);
+        const userBg2Rgb = mixRgb(pageBg, adjAccent2, isLight ? 0.18 : 0.3);
+
+        return {
+          isLight,
+          pageBg: rgbCss(pageBg),
+          pageAccent: rgbCss(adjAccent1),
+          pageAccent2: rgbCss(adjAccent2),
+          colors: {
+            bg: rgbCss(pageBg),
+            surface: rgbCss(surfaceRgb),
+            surface2: rgbCss(surface2Rgb),
+            border: rgbCss(borderRgb),
+            borderStrong: rgbCss(borderStrongRgb),
+            text: rgbCss(textRgb),
+            muted: rgbCss(mutedRgb),
+            accent: rgbCss(adjAccent1),
+            accent2: rgbCss(adjAccent2),
+            accentFg: isLight ? "#ffffff" : "#0f1115",
+            codeBg: rgbCss(codeBgRgb),
+            userBg: rgbCss(userBgRgb),
+            userBg2: rgbCss(userBg2Rgb),
+            userFg: isLight ? "#181b20" : "#ffffff",
+          },
+        };
+      } catch {
+        return null;
+      }
+    }
+
+    _startPageThemeObserver() {
+      if (this.fullPage || this._pageThemeObserver) return;
+      let timer = null;
+      const schedule = () => {
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => {
+          timer = null;
+          if (this.isOpen) this._applyTheme();
+        }, 180);
+      };
+      this._pageThemeObserver = new MutationObserver(schedule);
+      const opts = {
+        attributes: true,
+        attributeFilter: ["class", "style", "data-theme", "data-color-mode", "data-darkreader-scheme"],
+      };
+      try {
+        this._pageThemeObserver.observe(document.documentElement, opts);
+        if (document.body) this._pageThemeObserver.observe(document.body, opts);
+      } catch {
+        // ignore
+      }
+    }
+
+    _stopPageThemeObserver() {
+      if (this._pageThemeObserver) {
+        this._pageThemeObserver.disconnect();
+        this._pageThemeObserver = null;
+      }
+    }
+
     _applyTheme() {
       const root = this.rootEl;
       if (!root) return;
@@ -3820,9 +4115,39 @@
         "--ag-border-strong", "--ag-text", "--ag-muted", "--ag-accent",
         "--ag-accent-2", "--ag-accent-fg", "--ag-code-bg",
       ];
-      if (preset.isSystem || !preset.colors) {
-        varNames.forEach((v) => root.style.removeProperty(v));
+      const pagePalette = !this.fullPage ? this._samplePageColors() : null;
+      if (pagePalette) {
+        root.style.setProperty("--ag-page-bg", pagePalette.pageBg);
+        root.style.setProperty("--ag-page-accent", pagePalette.pageAccent);
+        root.style.setProperty("--ag-page-accent-2", pagePalette.pageAccent2);
       } else {
+        root.style.removeProperty("--ag-page-bg");
+        root.style.removeProperty("--ag-page-accent");
+        root.style.removeProperty("--ag-page-accent-2");
+      }
+
+      if (preset.isSystem) {
+        if (pagePalette) {
+          const c = pagePalette.colors;
+          root.style.setProperty("--ag-bg", c.bg);
+          root.style.setProperty("--ag-surface", c.surface);
+          root.style.setProperty("--ag-surface-2", c.surface2);
+          root.style.setProperty("--ag-composer-bg", c.surface);
+          root.style.setProperty("--ag-user-bg", c.userBg);
+          root.style.setProperty("--ag-user-bg-2", c.userBg2);
+          root.style.setProperty("--ag-user-fg", c.userFg);
+          root.style.setProperty("--ag-border", c.border);
+          root.style.setProperty("--ag-border-strong", c.borderStrong);
+          root.style.setProperty("--ag-text", c.text);
+          root.style.setProperty("--ag-muted", c.muted);
+          root.style.setProperty("--ag-accent", c.accent);
+          root.style.setProperty("--ag-accent-2", c.accent2);
+          root.style.setProperty("--ag-accent-fg", c.accentFg);
+          root.style.setProperty("--ag-code-bg", c.codeBg);
+        } else {
+          varNames.forEach((v) => root.style.removeProperty(v));
+        }
+      } else if (preset.colors) {
         const c = preset.colors;
         root.style.setProperty("--ag-bg", c.bg);
         root.style.setProperty("--ag-surface", c.surface);
@@ -3858,7 +4183,15 @@
       const blurPx = transparencyPct === 0 ? 0 : Math.round(Math.min(28, 8 + transparencyPct * 0.45));
       root.style.setProperty("--ag-sidebar-opacity", `${opacityPct}%`);
       root.style.setProperty("--ag-sidebar-blur", `${blurPx}px`);
-      root.style.colorScheme = preset.isSystem ? "light dark" : preset.isLight ? "light" : "dark";
+      root.style.colorScheme = preset.isSystem
+        ? pagePalette
+          ? pagePalette.isLight
+            ? "light"
+            : "dark"
+          : "light dark"
+        : preset.isLight
+        ? "light"
+        : "dark";
       if (this.els?.transparencySlider) {
         this.els.transparencySlider.value = String(transparencyPct);
       }
@@ -4332,7 +4665,10 @@
     open(opts = {}) {
       if (!this.rootEl) return;
       this.isOpen = true;
+      this._applyTheme();
       this.rootEl.classList.add("ag-open");
+      this._syncPagePush(false);
+      this._startPageThemeObserver();
       this._syncBrowserRelay();
       this._startRemoteSyncPoll();
       if (!opts?.silent) {
@@ -4382,8 +4718,10 @@
       this.closeDrawer();
       this.closeSettings();
       this._stopRemoteSyncPoll();
+      this._stopPageThemeObserver();
       this.isOpen = false;
       this.rootEl.classList.remove("ag-open");
+      this._syncPagePush(false);
       if (!opts?.silent) this._notifySlideoutState(false);
     }
 
