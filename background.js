@@ -22,28 +22,49 @@ function isDomEditProhibitedUrl(rawUrl) {
   }
 }
 
-let slideoutOpenGlobally = false;
-let lastSlideoutTabId = null;
+let slideoutWindows = {};
 
-async function setSlideoutGlobalState(isOpen, tabId = null) {
-  slideoutOpenGlobally = Boolean(isOpen);
-  if (isOpen && tabId) lastSlideoutTabId = tabId;
+async function loadSlideoutWindowState() {
   try {
-    await chrome.storage.local.set({ agSlideoutOpen: slideoutOpenGlobally });
+    const data = await chrome.storage.local.get("agSlideoutWindows");
+    if (data?.agSlideoutWindows && typeof data.agSlideoutWindows === "object") {
+      slideoutWindows = { ...data.agSlideoutWindows };
+    }
   } catch {
     // ignore
   }
 }
 
-async function loadSlideoutGlobalState() {
+async function saveSlideoutWindowState() {
   try {
-    const data = await chrome.storage.local.get("agSlideoutOpen");
-    slideoutOpenGlobally = Boolean(data?.agSlideoutOpen);
+    await chrome.storage.local.set({ agSlideoutWindows: slideoutWindows });
   } catch {
     // ignore
   }
 }
-loadSlideoutGlobalState();
+
+async function setSlideoutWindowState(isOpen, tabId = null, windowId = null) {
+  await loadSlideoutWindowState();
+  let winId = windowId;
+  if (winId == null && tabId) {
+    try {
+      const tab = await chrome.tabs.get(tabId);
+      winId = tab?.windowId ?? null;
+    } catch {
+      winId = null;
+    }
+  }
+  if (winId == null) return;
+  const key = String(winId);
+  if (isOpen) {
+    slideoutWindows[key] = { open: true, tabId: tabId || slideoutWindows[key]?.tabId || null };
+  } else {
+    delete slideoutWindows[key];
+  }
+  await saveSlideoutWindowState();
+}
+
+loadSlideoutWindowState();
 
 const CONTENT_SCRIPT_FILES = [
   "framework/local-config.js",
@@ -441,7 +462,8 @@ function startRelay(token, tabId) {
 
 chrome.tabs.onActivated.addListener(async (activeInfo) => {
   const tabId = activeInfo?.tabId;
-  if (!tabId) return;
+  const windowId = activeInfo?.windowId;
+  if (!tabId || windowId == null) return;
   let tab;
   try {
     tab = await chrome.tabs.get(tabId);
@@ -453,17 +475,43 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
   }
   relayState.tabId = tabId;
 
-  await loadSlideoutGlobalState();
-  if (!slideoutOpenGlobally) return;
+  await loadSlideoutWindowState();
+  const winKey = String(windowId);
+  const winState = slideoutWindows[winKey];
+  if (!winState?.open) return;
 
-  if (lastSlideoutTabId && lastSlideoutTabId !== tabId) {
+  if (winState.tabId && winState.tabId !== tabId) {
     chrome.tabs
-      .sendMessage(lastSlideoutTabId, { type: "AG_CLOSE_SLIDEOUT_SILENT" })
+      .sendMessage(winState.tabId, { type: "AG_CLOSE_SLIDEOUT_SILENT" })
       .catch(() => {});
   }
-  lastSlideoutTabId = tabId;
+  slideoutWindows[winKey] = { open: true, tabId };
+  await saveSlideoutWindowState();
   sendToTabWithInject(tabId, { type: "AG_OPEN_SLIDEOUT" }).catch(() => {});
 });
+
+chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  if (changeInfo.status !== "complete" || !tab?.active || tab.windowId == null) return;
+  if (!isSupportedUrl(tab.url)) return;
+  await loadSlideoutWindowState();
+  const winKey = String(tab.windowId);
+  const winState = slideoutWindows[winKey];
+  if (!winState?.open) return;
+  slideoutWindows[winKey] = { open: true, tabId };
+  await saveSlideoutWindowState();
+  sendToTabWithInject(tabId, { type: "AG_OPEN_SLIDEOUT" }).catch(() => {});
+});
+
+if (chrome.windows?.onRemoved) {
+  chrome.windows.onRemoved.addListener(async (windowId) => {
+    await loadSlideoutWindowState();
+    const winKey = String(windowId);
+    if (winKey in slideoutWindows) {
+      delete slideoutWindows[winKey];
+      await saveSlideoutWindowState();
+    }
+  });
+}
 
 function stopRelay() {
   relayState.running = false;
@@ -512,7 +560,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg?.type === "AG_SLIDEOUT_STATE") {
-    setSlideoutGlobalState(Boolean(msg.open), sender?.tab?.id || null);
+    setSlideoutWindowState(
+      Boolean(msg.open),
+      sender?.tab?.id || null,
+      sender?.tab?.windowId ?? null
+    );
     sendResponse({ ok: true });
     return false;
   }

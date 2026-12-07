@@ -1816,6 +1816,19 @@
         );
       }
 
+      // Live-sync custom conversation titles across tabs
+      if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
+        chrome.storage.onChanged.addListener((changes, areaName) => {
+          if (areaName !== "local" || !changes.agCustomTitles) return;
+          const next = changes.agCustomTitles.newValue;
+          if (next && typeof next === "object") {
+            this.customTitles = { ...next };
+            this._updateHeaderTitle();
+            this._renderChatList();
+          }
+        });
+      }
+
       // Immediate stop from the bottom-center operating indicator pill
       window.addEventListener("ag-stop-operating", () => {
         if (this.abortController) {
@@ -4366,9 +4379,14 @@
       if (!this.activeChatId) {
         this.activeChatId = makeChatId();
       }
+      const existingCustom = this._getCustomTitle(this.conversationId, this.activeChatId);
+      if (existingCustom) {
+        this.customTitles[this.activeChatId] = existingCustom;
+        if (this.conversationId) this.customTitles[this.conversationId] = existingCustom;
+      }
       const snapshot = {
         id: this.activeChatId,
-        title: deriveChatTitle(this.messages),
+        title: existingCustom || deriveChatTitle(this.messages),
         messages: this.messages.slice(-50).map((m) => ({ ...m })),
         conversationId: this.conversationId || null,
         updatedAt: Date.now(),
@@ -4385,6 +4403,7 @@
         agActiveChatId: this.activeChatId,
         agMessages: this.messages.slice(-50),
         agConversationId: this.conversationId,
+        agCustomTitles: this.customTitles,
       });
     }
 
@@ -4428,26 +4447,32 @@
       const resolvedCid = conv.conversationId || conv.id || cidFallback;
       const loadedMsgs = Array.isArray(conv.messages) ? conv.messages.map((m) => ({ ...m })) : [];
       let localMatch = this.conversations.find((c) => c.conversationId === resolvedCid || c.id === resolvedCid);
+      const existingCustom = this._getCustomTitle(resolvedCid, localMatch?.id || null);
       if (!localMatch) {
         localMatch = {
           id: resolvedCid,
           conversationId: resolvedCid,
-          title: conv.title || "Resumed conversation",
+          title: existingCustom || conv.title || "Resumed conversation",
           messages: loadedMsgs,
           updatedAt: conv.updatedAt || Date.now(),
         };
         this.conversations.unshift(localMatch);
       } else {
-        localMatch.title = conv.title || localMatch.title;
+        localMatch.title = existingCustom || conv.title || localMatch.title;
         if (loadedMsgs.length) localMatch.messages = loadedMsgs;
         localMatch.conversationId = resolvedCid;
         localMatch.updatedAt = Math.max(localMatch.updatedAt || 0, conv.updatedAt || Date.now());
+      }
+      if (existingCustom) {
+        this.customTitles[resolvedCid] = existingCustom;
+        this.customTitles[localMatch.id] = existingCustom;
       }
       this.activeChatId = localMatch.id;
       this.conversationId = resolvedCid;
       this.messages = localMatch.messages.map((m) => ({ ...m }));
       await this._persistChatState();
       this._renderMessages();
+      this._updateHeaderTitle();
       this._renderChatList();
       return resolvedCid;
     }
@@ -4661,7 +4686,7 @@
             const meta = [time, count ? `${count} msg${count === 1 ? "" : "s"}` : ""]
               .filter(Boolean)
               .join(" · ");
-            const displayTitle = this._getDisplayTitle(chat.id, chat.title || "Conversation");
+            const displayTitle = this._getDisplayTitle(chat.id, chat.title || "Conversation", chat.conversationId);
             return (
               `<div class="ag-chat-item${isActive ? " ag-active" : ""}" role="button" tabindex="0" data-chat-id="${escapeHtml(
                 chat.id
@@ -4738,6 +4763,7 @@
             if (typeof saved.agConversationId === "string" || saved.agConversationId === null) {
               this.conversationId = saved.agConversationId || null;
             }
+            this._updateHeaderTitle();
             this._renderChatList();
             if (Array.isArray(saved.agMessages)) {
               const prevJson = JSON.stringify(this.messages);
@@ -5006,42 +5032,88 @@
         .join("");
     }
 
-    _getDisplayTitle(key, fallback = "Conversation") {
-      if (key && this.customTitles && this.customTitles[key]) {
-        return this.customTitles[key];
+    _getCustomTitle(cid, localId = null) {
+      if (!this.customTitles) return "";
+      if (cid && this.customTitles[cid]) return this.customTitles[cid];
+      if (localId && this.customTitles[localId]) return this.customTitles[localId];
+      if (cid || localId) {
+        const match = this.conversations.find(
+          (c) =>
+            (cid && (c.conversationId === cid || c.id === cid)) ||
+            (localId && (c.id === localId || c.conversationId === localId))
+        );
+        if (match) {
+          if (match.conversationId && this.customTitles[match.conversationId]) {
+            return this.customTitles[match.conversationId];
+          }
+          if (match.id && this.customTitles[match.id]) {
+            return this.customTitles[match.id];
+          }
+        }
       }
+      return "";
+    }
+
+    _getDisplayTitle(key, fallback = "Conversation", altKey = null) {
+      const custom = this._getCustomTitle(key, altKey);
+      if (custom) return custom;
       return fallback;
     }
 
     async renameConversation(key, newTitle, isNode = false) {
       if (!key) return;
       const cleaned = String(newTitle || "").replace(/\s+/g, " ").trim().slice(0, 80);
-      if (!cleaned) {
-        delete this.customTitles[key];
-      } else {
-        this.customTitles[key] = cleaned;
+      const linkedKeys = new Set([key]);
+      if (key === this.conversationId || key === this.activeChatId) {
+        if (this.conversationId) linkedKeys.add(this.conversationId);
+        if (this.activeChatId) linkedKeys.add(this.activeChatId);
       }
-      if (!isNode) {
-        const local = this.conversations.find((c) => c.id === key);
-        if (local && cleaned) local.title = cleaned;
-      } else {
-        const localMatch = this.conversations.find((c) => c.conversationId === key || c.id === key);
-        if (localMatch && cleaned) localMatch.title = cleaned;
+      const localMatch = this.conversations.find(
+        (c) => c.id === key || c.conversationId === key
+      );
+      if (localMatch) {
+        if (localMatch.id) linkedKeys.add(localMatch.id);
+        if (localMatch.conversationId) linkedKeys.add(localMatch.conversationId);
+        if (cleaned) {
+          localMatch.title = cleaned;
+        } else if (Array.isArray(localMatch.messages) && localMatch.messages.length) {
+          localMatch.title = deriveChatTitle(localMatch.messages);
+        }
+      }
+      if (Array.isArray(this.nodeConversations)) {
+        for (const nc of this.nodeConversations) {
+          const ncid = nc.conversationId || nc.id;
+          if (ncid && linkedKeys.has(ncid) && cleaned) {
+            nc.title = cleaned;
+          }
+        }
+      }
+      for (const k of linkedKeys) {
+        if (!cleaned) {
+          delete this.customTitles[k];
+        } else {
+          this.customTitles[k] = cleaned;
+        }
       }
       await this.storage.set({
         agCustomTitles: this.customTitles,
         agConversations: this.conversations,
+        agActiveChatId: this.activeChatId,
       });
       this._updateHeaderTitle();
       this._renderChatList();
     }
 
     _startInlineHeaderRename() {
+      if (!this.conversationId && !this.activeChatId) {
+        this.activeChatId = makeChatId();
+      }
       const key = this.conversationId || this.activeChatId;
       if (!key) return;
       const titleEl = this.els.convTitle;
       if (!titleEl || titleEl.querySelector("input")) return;
-      const current = titleEl.textContent || "";
+      const existingCustom = this._getCustomTitle(this.conversationId, this.activeChatId);
+      const current = existingCustom || (titleEl.textContent || "");
       const input = document.createElement("input");
       input.type = "text";
       input.className = "ag-rename-input ag-title-rename-input";
@@ -5057,7 +5129,8 @@
         if (done) return;
         done = true;
         if (save) {
-          this.renameConversation(key, input.value, Boolean(this.conversationId)).catch(() => {});
+          const activeKey = this.conversationId || this.activeChatId || key;
+          this.renameConversation(activeKey, input.value, Boolean(this.conversationId)).catch(() => {});
         } else {
           this._updateHeaderTitle();
         }
@@ -5079,7 +5152,7 @@
       if (!itemEl || !key) return;
       const titleEl = itemEl.querySelector(".ag-chat-item-title");
       if (!titleEl || titleEl.querySelector("input")) return;
-      const current = titleEl.textContent || "";
+      const current = this._getCustomTitle(key) || titleEl.textContent || "";
       const input = document.createElement("input");
       input.type = "text";
       input.className = "ag-rename-input";
@@ -5115,10 +5188,7 @@
     }
 
     _updateHeaderTitle() {
-      const custom =
-        (this.conversationId && this.customTitles?.[this.conversationId]) ||
-        (this.activeChatId && this.customTitles?.[this.activeChatId]) ||
-        "";
+      const custom = this._getCustomTitle(this.conversationId, this.activeChatId);
       if (custom) {
         this.els.convTitle.textContent = custom.length > 36 ? `${custom.slice(0, 36)}…` : custom;
         return;
@@ -5658,8 +5728,18 @@
           onConversationId: (cid) => {
             if (this.abortController !== controller) return;
             if (cid && cid !== this.conversationId) {
+              const prevCid = this.conversationId;
               this.conversationId = cid;
-              this.storage.set({ agConversationId: cid }).catch(() => {});
+              const existingCustom = this._getCustomTitle(prevCid, this.activeChatId);
+              if (existingCustom) {
+                this.customTitles[cid] = existingCustom;
+                this.storage
+                  .set({ agConversationId: cid, agCustomTitles: this.customTitles })
+                  .catch(() => {});
+              } else {
+                this.storage.set({ agConversationId: cid }).catch(() => {});
+              }
+              this._updateHeaderTitle();
             }
           },
           onToken: (chunk) => {
