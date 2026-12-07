@@ -107,6 +107,10 @@
   user-select: none;
 }
 
+.ag-root.ag-no-anim {
+  transition: none !important;
+}
+
 .ag-root:not(.ag-fullpage) {
   isolation: isolate;
 }

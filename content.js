@@ -70,7 +70,7 @@
     if (msg?.type === "AG_OPEN_SLIDEOUT") {
       ensureSidebar()
         .then((sb) => {
-          sb.open({ silent: true });
+          sb.open({ silent: true, instant: true });
           sendResponse({ open: sb.isOpen });
         })
         .catch((err) => {
@@ -82,7 +82,7 @@
 
     if (msg?.type === "AG_CLOSE_SLIDEOUT_SILENT") {
       if (sidebarInstance?.isOpen) {
-        sidebarInstance.close({ silent: true });
+        sidebarInstance.close({ silent: true, instant: true });
       }
       sendResponse({ open: false });
       return false;

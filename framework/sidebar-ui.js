@@ -4734,10 +4734,24 @@
 
     open(opts = {}) {
       if (!this.rootEl) return;
+      const instant = Boolean(opts?.instant);
+      const wasOpen = this.isOpen;
       this.isOpen = true;
       this._applyTheme();
+      if (instant && !wasOpen) {
+        this.rootEl.classList.add("ag-no-anim");
+      }
       this.rootEl.classList.add("ag-open");
-      this._syncPagePush(false);
+      this._syncPagePush(instant);
+      if (instant) {
+        void this.rootEl.offsetWidth;
+        requestAnimationFrame(() => {
+          this.rootEl?.classList.remove("ag-no-anim");
+          if (this.isOpen && !this.fullPage) {
+            document.documentElement?.classList.remove("ag-slideout-resizing");
+          }
+        });
+      }
       this._startPageThemeObserver();
       this._syncBrowserRelay();
       this._startRemoteSyncPoll();
@@ -4778,21 +4792,34 @@
           })
           .catch(() => {});
       }
-      setTimeout(() => {
-        this._scrollToBottom();
-        this.els.input.focus();
-      }, 180);
+      if (!opts?.silent) {
+        setTimeout(() => {
+          this._scrollToBottom();
+          this.els.input.focus();
+        }, 180);
+      }
     }
 
     close(opts = {}) {
       if (!this.rootEl || this.fullPage) return;
+      const instant = Boolean(opts?.instant);
       this.closeDrawer();
       this.closeSettings();
       this._stopRemoteSyncPoll();
       this._stopPageThemeObserver();
       this.isOpen = false;
+      if (instant) {
+        this.rootEl.classList.add("ag-no-anim");
+        document.documentElement?.classList.add("ag-slideout-resizing");
+      }
       this.rootEl.classList.remove("ag-open");
       this._syncPagePush(false);
+      if (instant) {
+        void this.rootEl.offsetWidth;
+        requestAnimationFrame(() => {
+          this.rootEl?.classList.remove("ag-no-anim");
+        });
+      }
       if (!opts?.silent) this._notifySlideoutState(false);
     }
 

@@ -60,6 +60,17 @@ async function setSlideoutWindowState(isOpen, tabId = null, windowId = null) {
     slideoutWindows[key] = { open: true, tabId: tabId || slideoutWindows[key]?.tabId || null };
   } else {
     delete slideoutWindows[key];
+    // Close any other tabs in this window that still had the slideout sitting open
+    try {
+      const winTabs = await chrome.tabs.query({ windowId: Number(winId) });
+      for (const t of winTabs) {
+        if (t?.id && t.id !== tabId && isSupportedUrl(t.url)) {
+          chrome.tabs.sendMessage(t.id, { type: "AG_CLOSE_SLIDEOUT_SILENT" }).catch(() => {});
+        }
+      }
+    } catch {
+      // ignore
+    }
   }
   await saveSlideoutWindowState();
 }
@@ -478,13 +489,11 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
   await loadSlideoutWindowState();
   const winKey = String(windowId);
   const winState = slideoutWindows[winKey];
-  if (!winState?.open) return;
-
-  if (winState.tabId && winState.tabId !== tabId) {
-    chrome.tabs
-      .sendMessage(winState.tabId, { type: "AG_CLOSE_SLIDEOUT_SILENT" })
-      .catch(() => {});
+  if (!winState?.open) {
+    chrome.tabs.sendMessage(tabId, { type: "AG_CLOSE_SLIDEOUT_SILENT" }).catch(() => {});
+    return;
   }
+
   slideoutWindows[winKey] = { open: true, tabId };
   await saveSlideoutWindowState();
   sendToTabWithInject(tabId, { type: "AG_OPEN_SLIDEOUT" }).catch(() => {});
