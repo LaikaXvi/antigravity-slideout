@@ -1421,7 +1421,7 @@
                     id="agTransparencySlider"
                     class="ag-range"
                     min="0"
-                    max="75"
+                    max="100"
                     step="1"
                     value="24"
                   />
@@ -3795,12 +3795,12 @@
 
       if (els.transparencySlider) {
         els.transparencySlider.addEventListener("input", () => {
-          const val = Math.min(75, Math.max(0, Number(els.transparencySlider.value) || 0));
+          const val = Math.min(100, Math.max(0, Number(els.transparencySlider.value) || 0));
           this.config.theme = { ...this._getThemeConfig(), transparency: val };
           this._applyTheme();
         });
         els.transparencySlider.addEventListener("change", async () => {
-          const val = Math.min(75, Math.max(0, Number(els.transparencySlider.value) || 0));
+          const val = Math.min(100, Math.max(0, Number(els.transparencySlider.value) || 0));
           this.config.theme = { ...this._getThemeConfig(), transparency: val };
           this._applyTheme();
           await this.storage.set({ agConfig: this.config });
@@ -3853,7 +3853,7 @@
           : Number.isFinite(Number(t.transparency))
           ? Number(t.transparency)
           : DEFAULT_THEME.transparency;
-      const transparencyPct = Math.min(75, Math.max(0, Math.round(rawTr)));
+      const transparencyPct = Math.min(100, Math.max(0, Math.round(rawTr)));
       const opacityPct = 100 - transparencyPct;
       const blurPx = transparencyPct === 0 ? 0 : Math.round(Math.min(28, 8 + transparencyPct * 0.45));
       root.style.setProperty("--ag-sidebar-opacity", `${opacityPct}%`);
