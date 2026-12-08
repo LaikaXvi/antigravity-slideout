@@ -3653,7 +3653,8 @@
       const { els } = this;
       const acc = this.authSession?.account;
       const signedIn = Boolean(this.authSession?.sessionToken && acc);
-      if (els?.authGate) els.authGate.classList.toggle("ag-unlocked", signedIn);
+      const isPairedNode = this.config?.adapter === "http" && Boolean(this._nodeBaseUrl()) && Boolean(this.config?.token);
+      if (els?.authGate) els.authGate.classList.toggle("ag-unlocked", signedIn || isPairedNode);
       if (els?.gateNodeStatus) {
         const base = this._nodeBaseUrl();
         els.gateNodeStatus.textContent =
