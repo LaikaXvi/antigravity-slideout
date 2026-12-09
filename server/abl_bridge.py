@@ -344,6 +344,72 @@ def execute_windows_tool(root: Path, name: str, args: dict[str, Any]) -> dict[st
                 "stderr": proc.stderr[-8000:],
             }
 
+        if name == "generate_image":
+            import base64
+            import urllib.parse
+            import urllib.request
+
+            prompt = str(args.get("prompt", "")).strip()
+            if not prompt:
+                return {"ok": False, "error": "Missing image prompt."}
+            width = max(256, min(1536, int(args.get("width", 1024) or 1024)))
+            height = max(256, min(1536, int(args.get("height", 1024) or 1024)))
+            raw_out = str(args.get("output_path", args.get("path", ""))).strip().replace("\\", "/")
+            if not raw_out:
+                raw_out = f"generated/img_{secrets.token_hex(4)}.png"
+            elif "." not in Path(raw_out).name:
+                raw_out = f"{raw_out}.png"
+            target = resolve_safe_path(root_res, raw_out)
+            target.parent.mkdir(parents=True, exist_ok=True)
+
+            img_bytes = None
+            bridge_url = os.environ.get("AG_IMAGE_BRIDGE_URL", "").strip().rstrip("/")
+            if bridge_url:
+                try:
+                    if bridge_url.endswith("/txt2img"):
+                        payload = json.dumps({"prompt": prompt, "width": width, "height": height, "steps": 24}).encode()
+                    elif bridge_url.endswith("/image/generate"):
+                        payload = json.dumps({"prompt": prompt, "width": width, "height": height}).encode()
+                    else:
+                        if not bridge_url.endswith("/images/generations"):
+                            bridge_url = f"{bridge_url}/images/generations"
+                        payload = json.dumps({"prompt": prompt, "n": 1, "size": f"{width}x{height}", "response_format": "b64_json"}).encode()
+                    req = urllib.request.Request(bridge_url, data=payload, headers={"Content-Type": "application/json"})
+                    with urllib.request.urlopen(req, timeout=90) as resp:
+                        data = json.loads(resp.read().decode("utf-8"))
+                    if "images" in data and data["images"]:
+                        img_bytes = base64.b64decode(data["images"][0].split(",")[-1])
+                    elif "data" in data and data["data"]:
+                        item = data["data"][0]
+                        if item.get("b64_json"):
+                            img_bytes = base64.b64decode(item["b64_json"])
+                        elif item.get("url"):
+                            with urllib.request.urlopen(item["url"], timeout=45) as r2:
+                                img_bytes = r2.read()
+                    elif data.get("base64"):
+                        img_bytes = base64.b64decode(data["base64"])
+                except Exception:
+                    img_bytes = None
+
+            if not img_bytes:
+                enc_p = urllib.parse.quote(prompt, safe="")
+                poll_url = f"https://image.pollinations.ai/prompt/{enc_p}?width={width}&height={height}&nologo=true&seed={secrets.randbelow(100000)}"
+                req = urllib.request.Request(poll_url, headers={"User-Agent": "AntigravityBridge/1.0"})
+                with urllib.request.urlopen(req, timeout=60) as resp:
+                    img_bytes = resp.read()
+
+            if not img_bytes:
+                return {"ok": False, "error": "Image generation returned empty bytes."}
+            target.write_bytes(img_bytes)
+            rel = str(target.relative_to(root_res)).replace("\\", "/")
+            return {
+                "ok": True,
+                "path": rel,
+                "url": f"/files/{rel}",
+                "bytes": len(img_bytes),
+                "markdown": f"![{prompt[:40]}]({rel})",
+            }
+
         return {"ok": False, "error": f"Unknown tool: {name}"}
     except subprocess.TimeoutExpired:
         return {"ok": False, "error": "Command timed out."}
@@ -522,6 +588,23 @@ TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            "name": "generate_image",
+            "description": "Generate an image from a text prompt via the image bridge and save it into the workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "prompt": {"type": "string"},
+                    "output_path": {"type": "string"},
+                    "width": {"type": "integer"},
+                    "height": {"type": "integer"},
+                },
+                "required": ["prompt"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "update_steps",
             "description": "Update the live multi-step task checklist.",
             "parameters": {
@@ -563,6 +646,10 @@ def canonical_tool_name(raw: str) -> str:
     cleaned = (raw or "").strip().split("(")[0].split(":")[-1].split(".")[-1].split("/")[-1].lower()
     aliases = {
         "view_file": "read_file",
+        "create_image": "generate_image",
+        "draw_image": "generate_image",
+        "make_image": "generate_image",
+        "text_to_image": "generate_image",
         "write_to_file": "write_file",
         "create_file": "write_file",
         "replace_file_content": "edit_file",
@@ -959,6 +1046,13 @@ def create_app(state: AblBridgeState, token: str) -> Starlette:
             state.conversations.clear()
         return JSONResponse({"ok": True})
 
+    async def image_generate(request: Request):
+        if not authorized(request):
+            return JSONResponse({"ok": False, "error": "Unauthorized"}, status_code=401)
+        body = await request.json()
+        res = execute_windows_tool(state.workspace, "generate_image", body if isinstance(body, dict) else {})
+        return JSONResponse(res, status_code=200 if res.get("ok") else 502)
+
     async def serve_file(request: Request):
         if not authorized(request):
             return JSONResponse({"ok": False, "error": "Unauthorized"}, status_code=401)
@@ -1018,6 +1112,7 @@ def create_app(state: AblBridgeState, token: str) -> Starlette:
             Route("/health", health, methods=["GET"]),
             Route("/models", models, methods=["GET"]),
             Route("/tools", tools_exec, methods=["POST"]),
+            Route("/image/generate", image_generate, methods=["POST"]),
             Route("/system-prompt", system_prompt_ep, methods=["GET", "POST"]),
             Route("/reset", reset, methods=["POST"]),
             Route("/files/{relpath:path}", serve_file, methods=["GET"]),
