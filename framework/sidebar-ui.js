@@ -591,10 +591,62 @@
       push(`${base}/file?path=${encodeURIComponent(clean)}${tokAmp}`);
     }
     const baseName = norm.split("/").pop();
-    if (baseName && /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i.test(baseName)) {
+    if (!/^(?:\/|[A-Za-z]:\/|https?:\/\/|data:|blob:)/i.test(norm) && norm.includes("/")) {
+      const relSub = norm.replace(/^\.\//, "").split("/").map(encodeURIComponent).join("/");
+      push(`${base}/files/${relSub}${tokQ}`);
+    }
+    if (baseName && /\.(png|jpe?g|gif|webp|avif|svg|bmp|mp3|wav|m4a|aac|ogg|opus|flac|weba)$/i.test(baseName)) {
       push(`${base}/files/${encodeURIComponent(baseName)}${tokQ}`);
     }
     return out;
+  }
+
+  function isAudioPath(str) {
+    return /\.(mp3|wav|m4a|aac|ogg|opus|flac|weba)(\?[^\s)]*)?$/i.test(String(str || "").trim());
+  }
+
+  function buildWaveformBarsHtml(seedStr, count = 32) {
+    let h = 2166136261;
+    const s = String(seedStr || "audio");
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    let bars = "";
+    for (let i = 0; i < count; i++) {
+      h ^= h << 13;
+      h ^= h >>> 17;
+      h ^= h << 5;
+      const pct = 24 + (Math.abs(h) % 74);
+      bars += `<span class="ag-audio-bar" style="height:${pct}%"></span>`;
+    }
+    return bars;
+  }
+
+  function renderAudioPillTag(rawSrc, labelText, opts = {}) {
+    const candidates = resolveImageCandidates(rawSrc, opts);
+    if (!candidates.length) return "";
+    const primary = candidates[0];
+    const fallbacks = candidates.slice(1);
+    const baseName = labelText || String(rawSrc || "").split(/[\\/]/).pop().split("?")[0] || "Audio";
+    const safeName = escapeHtml(baseName);
+    const safePrimary = escapeHtml(primary);
+    const fbAttr = fallbacks.length ? ` data-audio-fallbacks="${escapeHtml(JSON.stringify(fallbacks))}"` : "";
+    return (
+      `<span class="ag-audio-pill" data-audio-src="${safePrimary}"${fbAttr}>` +
+      `<button type="button" class="ag-audio-play" aria-label="Play audio" title="Play / Pause">` +
+      `<svg class="ag-audio-icon-play" viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><polygon points="6,4 20,12 6,20"></polygon></svg>` +
+      `<svg class="ag-audio-icon-pause" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" style="display:none"><rect x="6" y="4" width="4" height="16" rx="1"></rect><rect x="14" y="4" width="4" height="16" rx="1"></rect></svg>` +
+      `</button>` +
+      `<span class="ag-audio-main">` +
+      `<span class="ag-audio-meta"><span class="ag-audio-name">${safeName}</span><span class="ag-audio-time">0:00 / 0:00</span></span>` +
+      `<span class="ag-audio-track" role="slider" aria-label="Seek audio" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">` +
+      `<span class="ag-audio-bars">${buildWaveformBarsHtml(baseName)}</span>` +
+      `<span class="ag-audio-bulb"></span>` +
+      `</span>` +
+      `</span>` +
+      `</span>`
+    );
   }
 
   function resolveImageSrc(rawSrc, opts = {}) {
@@ -670,6 +722,14 @@
     svg:  { glyph: "SVG", color: "#fbbf24" },
     txt:  { glyph: "TXT", color: "#94a3b8" },
     log:  { glyph: "LOG", color: "#94a3b8" },
+    mp3:  { glyph: "AUD", color: "#38bdf8" },
+    wav:  { glyph: "AUD", color: "#38bdf8" },
+    m4a:  { glyph: "AUD", color: "#38bdf8" },
+    aac:  { glyph: "AUD", color: "#38bdf8" },
+    ogg:  { glyph: "AUD", color: "#38bdf8" },
+    opus: { glyph: "AUD", color: "#38bdf8" },
+    flac: { glyph: "AUD", color: "#38bdf8" },
+    weba: { glyph: "AUD", color: "#38bdf8" },
   };
 
   function fileTypeMeta(name) {
@@ -836,7 +896,10 @@
     const codeSpans = [];
     let out = escapeHtml(line).replace(/`([^`]+)`/g, (_, code) => {
       const idx = codeSpans.length;
-      if (looksLikeFile(code)) {
+      if (isAudioPath(code) && opts.nodeBase) {
+        const audioHtml = renderAudioPillTag(code, "", opts);
+        codeSpans.push(audioHtml || renderFilePill(code));
+      } else if (looksLikeFile(code)) {
         codeSpans.push(renderFilePill(code));
       } else {
         codeSpans.push(`<code>${code}</code>`);
@@ -860,9 +923,14 @@
       return stashHtml(imgHtml);
     });
 
-    // 2. Markdown links: [label](url) — render filetype pills for file:// links & inline previews for images
-    out = out.replace(/\[([^\]]+)\]\(((?:https?:\/\/|file:\/\/)[^\s)]+)\)/g, (match, label, rawUrl) => {
+    // 2. Markdown links: [label](url) — render filetype pills, audio pills, & inline previews for images
+    out = out.replace(/\[([^\]]+)\]\(([^\s)]+)\)/g, (match, label, rawUrl) => {
       const unesc = rawUrl.replace(/&amp;/g, "&");
+      if (isAudioPath(unesc)) {
+        const audioHtml = renderAudioPillTag(unesc, label, opts);
+        if (audioHtml) return stashHtml(audioHtml);
+      }
+      if (!/^(?:https?:\/\/|file:\/\/)/i.test(unesc)) return match;
       const isImg = /\.(png|jpe?g|gif|webp|avif|svg|bmp)(\?[^\s)]*)?$/i.test(unesc);
       if (isImg) {
         const imgHtml = renderInlineImageTag(unesc, label, opts);
@@ -883,7 +951,16 @@
       return match;
     });
 
-    // 3. Bare image URLs (https://.../*.png|jpg|jpeg|gif|webp|avif|svg)
+    // 3. Bare audio URLs / workspace audio paths
+    out = out.replace(
+      /(^|[\s(])((?:https?:\/\/|file:\/\/\/|\/workspace\/|[A-Za-z0-9_.\-/]*\/)?[A-Za-z0-9_.\-]+\.(?:mp3|wav|m4a|aac|ogg|opus|flac|weba)(?:\?[^\s<)]*)?)/gi,
+      (match, lead, url) => {
+        const audioHtml = renderAudioPillTag(url.replace(/&amp;/g, "&"), "", opts);
+        return audioHtml ? lead + stashHtml(audioHtml) : match;
+      }
+    );
+
+    // 4. Bare image URLs (https://.../*.png|jpg|jpeg|gif|webp|avif|svg)
     out = out.replace(
       /(^|[\s(])(https?:\/\/[^\s<)]+\.(?:png|jpe?g|gif|webp|avif|svg|bmp)(?:\?[^\s<)]*)?)/gi,
       (_, lead, url) => {
@@ -2582,6 +2659,156 @@
           });
         }
       }
+
+      const audioPills = box.querySelectorAll(".ag-audio-pill");
+      for (const pill of audioPills) {
+        if (pill.dataset.agAudioBound === "1") continue;
+        pill.dataset.agAudioBound = "1";
+        const playBtn = pill.querySelector(".ag-audio-play");
+        const playIcon = pill.querySelector(".ag-audio-icon-play");
+        const pauseIcon = pill.querySelector(".ag-audio-icon-pause");
+        const timeEl = pill.querySelector(".ag-audio-time");
+        const track = pill.querySelector(".ag-audio-track");
+        const bulb = pill.querySelector(".ag-audio-bulb");
+        const bars = Array.from(pill.querySelectorAll(".ag-audio-bar"));
+        const primarySrc = pill.dataset.audioSrc || "";
+        let fallbacks = [];
+        try {
+          if (pill.dataset.audioFallbacks) fallbacks = JSON.parse(pill.dataset.audioFallbacks);
+        } catch {}
+        const allUrls = [primarySrc, ...fallbacks].filter(Boolean);
+
+        const audio = new Audio();
+        audio.preload = "metadata";
+        let resolvedUrl = "";
+        let loadingPromise = null;
+        let scrubbing = false;
+
+        const fmtSec = (sec) => {
+          if (!Number.isFinite(sec) || sec < 0) return "0:00";
+          const m = Math.floor(sec / 60);
+          const s = Math.floor(sec % 60);
+          return `${m}:${String(s).padStart(2, "0")}`;
+        };
+
+        const syncProgress = (forceFrac = null) => {
+          const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
+          const frac = forceFrac !== null
+            ? Math.max(0, Math.min(1, forceFrac))
+            : (dur > 0 ? Math.max(0, Math.min(1, audio.currentTime / dur)) : 0);
+          const pct = (frac * 100).toFixed(2);
+          if (bulb) bulb.style.left = `${pct}%`;
+          if (track) track.setAttribute("aria-valuenow", String(Math.round(frac * 100)));
+          const activeCount = Math.round(frac * bars.length);
+          bars.forEach((b, i) => b.classList.toggle("is-played", i < activeCount));
+          if (timeEl) {
+            const cur = dur > 0 ? frac * dur : audio.currentTime;
+            timeEl.textContent = `${fmtSec(cur)} / ${fmtSec(dur)}`;
+          }
+        };
+
+        const setPlayingUi = (playing) => {
+          if (playIcon) playIcon.style.display = playing ? "none" : "";
+          if (pauseIcon) pauseIcon.style.display = playing ? "" : "none";
+          pill.classList.toggle("is-playing", playing);
+        };
+
+        const ensureLoaded = async () => {
+          if (resolvedUrl) return resolvedUrl;
+          if (loadingPromise) return loadingPromise;
+          loadingPromise = (async () => {
+            for (const u of allUrls) {
+              const isHttpPublic = /^https?:\/\//i.test(u) && !u.includes("localhost") && !u.includes("127.0.0.1");
+              if (isHttpPublic) {
+                resolvedUrl = u;
+                audio.src = u;
+                return u;
+              }
+              const dataUrl = await this._proxyFetchMedia(u);
+              if (dataUrl) {
+                resolvedUrl = dataUrl;
+                audio.src = dataUrl;
+                return dataUrl;
+              }
+            }
+            return "";
+          })();
+          return loadingPromise;
+        };
+
+        // Preload metadata when possible so duration appears immediately
+        if (allUrls.length) {
+          ensureLoaded().catch(() => {});
+        }
+
+        audio.addEventListener("loadedmetadata", () => syncProgress());
+        audio.addEventListener("timeupdate", () => { if (!scrubbing) syncProgress(); });
+        audio.addEventListener("ended", () => {
+          setPlayingUi(false);
+          syncProgress(0);
+          audio.currentTime = 0;
+        });
+        audio.addEventListener("pause", () => setPlayingUi(false));
+        audio.addEventListener("play", () => {
+          // Pause other playing audio pills
+          for (const other of this.rootEl?.querySelectorAll(".ag-audio-pill.is-playing") || []) {
+            if (other !== pill && other._agAudio && !other._agAudio.paused) {
+              other._agAudio.pause();
+            }
+          }
+          setPlayingUi(true);
+        });
+        pill._agAudio = audio;
+
+        playBtn?.addEventListener("click", async (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const u = await ensureLoaded();
+          if (!u) return;
+          if (audio.paused) {
+            audio.play().catch(() => {});
+          } else {
+            audio.pause();
+          }
+        });
+
+        const fracFromClientX = (clientX) => {
+          const rect = track.getBoundingClientRect();
+          if (!rect.width) return 0;
+          return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+        };
+
+        track?.addEventListener("pointerdown", async (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          scrubbing = true;
+          track.classList.add("is-scrubbing");
+          try { track.setPointerCapture(e.pointerId); } catch {}
+          await ensureLoaded();
+          const frac = fracFromClientX(e.clientX);
+          syncProgress(frac);
+        });
+
+        track?.addEventListener("pointermove", (e) => {
+          if (!scrubbing) return;
+          const frac = fracFromClientX(e.clientX);
+          syncProgress(frac);
+        });
+
+        const endScrub = (e) => {
+          if (!scrubbing) return;
+          scrubbing = false;
+          track.classList.remove("is-scrubbing");
+          try { track.releasePointerCapture(e.pointerId); } catch {}
+          const frac = fracFromClientX(e.clientX);
+          if (Number.isFinite(audio.duration) && audio.duration > 0) {
+            audio.currentTime = frac * audio.duration;
+          }
+          syncProgress(frac);
+        };
+        track?.addEventListener("pointerup", endScrub);
+        track?.addEventListener("pointercancel", endScrub);
+      }
     }
 
     _openImageLightbox(src, alt = "Image", originalHref = "") {
@@ -2596,13 +2823,94 @@
         `<div class="ag-lightbox-bar">` +
         `<span class="ag-lightbox-title">${escapeHtml(alt || "Image")}</span>` +
         `<div class="ag-lightbox-actions">` +
+        `<span class="ag-lightbox-zoom">100%</span>` +
+        `<button type="button" class="ag-lightbox-btn ag-lightbox-reset" title="Reset zoom">1:1</button>` +
         `<a class="ag-lightbox-btn" href="${escapeHtml(src)}" download="${escapeHtml(safeName)}">Save</a>` +
         (canOpenTab
           ? `<a class="ag-lightbox-btn" href="${escapeHtml(originalHref)}" target="_blank" rel="noopener noreferrer">Open</a>`
           : "") +
         `<button type="button" class="ag-lightbox-btn ag-lightbox-close" aria-label="Close">&times;</button>` +
         `</div></div>` +
-        `<div class="ag-lightbox-stage"><img class="ag-lightbox-img" src="${escapeHtml(src)}" alt="${escapeHtml(alt || "Image")}" /></div>`;
+        `<div class="ag-lightbox-stage"><img class="ag-lightbox-img" src="${escapeHtml(src)}" alt="${escapeHtml(alt || "Image")}" draggable="false" /></div>`;
+
+      const stage = overlay.querySelector(".ag-lightbox-stage");
+      const img = overlay.querySelector(".ag-lightbox-img");
+      const zoomBadge = overlay.querySelector(".ag-lightbox-zoom");
+      const resetBtn = overlay.querySelector(".ag-lightbox-reset");
+
+      let scale = 1;
+      let tx = 0;
+      let ty = 0;
+      let dragging = false;
+      let dragStartX = 0;
+      let dragStartY = 0;
+      let dragOrigX = 0;
+      let dragOrigY = 0;
+
+      const applyTransform = () => {
+        if (scale <= 1) {
+          tx = 0;
+          ty = 0;
+        }
+        img.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+        img.style.cursor = scale > 1 ? (dragging ? "grabbing" : "grab") : "zoom-in";
+        if (zoomBadge) zoomBadge.textContent = `${Math.round(scale * 100)}%`;
+      };
+
+      const resetZoom = () => {
+        scale = 1;
+        tx = 0;
+        ty = 0;
+        applyTransform();
+      };
+
+      stage.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14;
+        const nextScale = Math.max(0.25, Math.min(8, scale * factor));
+        scale = nextScale;
+        applyTransform();
+      }, { passive: false });
+
+      img.addEventListener("dblclick", (e) => {
+        e.stopPropagation();
+        if (scale !== 1) {
+          resetZoom();
+        } else {
+          scale = 2;
+          applyTransform();
+        }
+      });
+
+      img.addEventListener("pointerdown", (e) => {
+        if (scale <= 1) return;
+        e.preventDefault();
+        dragging = true;
+        dragStartX = e.clientX;
+        dragStartY = e.clientY;
+        dragOrigX = tx;
+        dragOrigY = ty;
+        try { img.setPointerCapture(e.pointerId); } catch {}
+        applyTransform();
+      });
+
+      img.addEventListener("pointermove", (e) => {
+        if (!dragging) return;
+        tx = dragOrigX + (e.clientX - dragStartX);
+        ty = dragOrigY + (e.clientY - dragStartY);
+        applyTransform();
+      });
+
+      const stopDrag = (e) => {
+        if (!dragging) return;
+        dragging = false;
+        try { img.releasePointerCapture(e.pointerId); } catch {}
+        applyTransform();
+      };
+      img.addEventListener("pointerup", stopDrag);
+      img.addEventListener("pointercancel", stopDrag);
+
+      resetBtn?.addEventListener("click", resetZoom);
       const close = () => {
         overlay.remove();
         document.removeEventListener("keydown", onKey, true);
@@ -5976,6 +6284,17 @@
         { usage: "/system-prompt <new prompt>", desc: "save new system prompt", insert: "/system-prompt " },
         { usage: "/system-prompt reset", desc: "restore default prompt", insert: "/system-prompt reset" },
         { usage: "/system <new prompt>", desc: "alias for /system-prompt", insert: "/system " },
+        { usage: "/shrug [text]", desc: "append ¯\\_(ツ)_/¯", insert: "/shrug " },
+        { usage: "/tableflip [text]", desc: "append (╯°□°）╯︵ ┻━┻", insert: "/tableflip " },
+        { usage: "/unflip [text]", desc: "append ┬─┬ノ( º _ ºノ)", insert: "/unflip " },
+        { usage: "/lenny [text]", desc: "append ( ͡° ͜ʖ ͡°)", insert: "/lenny " },
+        { usage: "/disapprove [text]", desc: "append ಠ_ಠ", insert: "/disapprove " },
+        { usage: "/coin", desc: "flip a coin", insert: "/coin" },
+        { usage: "/roll [NdM]", desc: "roll dice (e.g. 2d20)", insert: "/roll " },
+        { usage: "/8ball <question>", desc: "ask the magic 8-ball", insert: "/8ball " },
+        { usage: "/time", desc: "show local date & time", insert: "/time" },
+        { usage: "/export", desc: "copy chat as markdown", insert: "/export" },
+        { usage: "/help", desc: "list slash commands", insert: "/help" },
         { usage: "/new", desc: "start new conversation", insert: "/new" },
         { usage: "/clear", desc: "clear current chat", insert: "/clear" },
       ];
@@ -6019,7 +6338,7 @@
     }
 
     async send() {
-      const text = this.els.input.value.trim();
+      let text = this.els.input.value.trim();
       const outboundAttachments = this.pendingAttachments.slice();
       if ((!text && !outboundAttachments.length) || this.abortController) return;
       global.AntigravityTools?.resumePageInteraction?.();
@@ -6034,6 +6353,83 @@
 
       if (/^\/(new|clear)$/i.test(text)) {
         await this.clearChat();
+        return;
+      }
+
+      const kaomojis = {
+        shrug: "¯\\_(ツ)_/¯",
+        tableflip: "(╯°□°）╯︵ ┻━┻",
+        unflip: "┬─┬ノ( º _ ºノ)",
+        lenny: "( ͡° ͜ʖ ͡°)",
+        disapprove: "ಠ_ಠ",
+      };
+      const kMatch = text.match(/^\/(shrug|tableflip|unflip|lenny|disapprove)(?:\s+([\s\S]+))?$/i);
+      if (kMatch) {
+        const kFace = kaomojis[kMatch[1].toLowerCase()];
+        const kBody = (kMatch[2] || "").trim();
+        text = kBody ? `${kBody} ${kFace}` : kFace;
+      }
+
+      const localCmd = text.match(/^\/(coin|roll|8ball|time|export|help)(?:\s+([\s\S]+))?$/i);
+      if (localCmd) {
+        const cmd = localCmd[1].toLowerCase();
+        const arg = (localCmd[2] || "").trim();
+        let replyText = "";
+        if (cmd === "coin") {
+          replyText = `Coin flip: **${Math.random() < 0.5 ? "Heads" : "Tails"}**`;
+        } else if (cmd === "roll") {
+          const m = (arg || "1d6").match(/^(\d{1,2})d(\d{1,4})$/i);
+          if (!m) {
+            replyText = "Usage: `/roll [NdM]` (e.g. `/roll 2d20`)";
+          } else {
+            const n = Math.max(1, Math.min(20, Number(m[1])));
+            const sides = Math.max(2, Math.min(1000, Number(m[2])));
+            const rolls = Array.from({ length: n }, () => 1 + Math.floor(Math.random() * sides));
+            const total = rolls.reduce((a, b) => a + b, 0);
+            replyText = `Rolled **${n}d${sides}**: [${rolls.join(", ")}] = **${total}**`;
+          }
+        } else if (cmd === "8ball") {
+          const answers = [
+            "It is certain.", "Without a doubt.", "You may rely on it.",
+            "Yes, definitely.", "Most likely.", "Outlook good.",
+            "Ask again later.", "Cannot predict now.", "Concentrate and ask again.",
+            "Don't count on it.", "My reply is no.", "Outlook not so good.",
+          ];
+          const pick = answers[Math.floor(Math.random() * answers.length)];
+          replyText = arg ? `**Q:** ${arg}\n\n**8-Ball:** ${pick}` : `**8-Ball:** ${pick}`;
+        } else if (cmd === "time") {
+          replyText = `Local time: **${new Date().toLocaleString()}**`;
+        } else if (cmd === "export") {
+          const md = this.messages
+            .map((m) => `### ${m.role === "user" ? "User" : "Assistant"}\n${m.content || ""}`)
+            .join("\n\n");
+          try {
+            await navigator.clipboard.writeText(md || "(empty chat)");
+            replyText = `Copied ${this.messages.length} message(s) to clipboard as Markdown.`;
+          } catch {
+            replyText = "Could not access clipboard in this context.";
+          }
+        } else if (cmd === "help") {
+          replyText = [
+            "**Available Slash Commands:**",
+            "- `/system-prompt <prompt>` / `reset` — update or reset system prompt",
+            "- `/shrug [text]` — `¯\\_(ツ)_/¯`",
+            "- `/tableflip [text]` — `(╯°□°）╯︵ ┻━┻`",
+            "- `/unflip [text]` — `┬─┬ノ( º _ ºノ)`",
+            "- `/lenny [text]` — `( ͡° ͜ʖ ͡°)`",
+            "- `/disapprove [text]` — `ಠ_ಠ`",
+            "- `/coin` — flip a coin",
+            "- `/roll [NdM]` — roll dice (default `1d6`)",
+            "- `/8ball <question>` — ask the magic 8-ball",
+            "- `/time` — show local date & time",
+            "- `/export` — copy chat as Markdown",
+            "- `/new` or `/clear` — clear current chat",
+          ].join("\n");
+        }
+        this.messages.push({ role: "user", content: text, createdAt: Date.now() });
+        this.messages.push({ role: "assistant", content: replyText, createdAt: Date.now() });
+        this._renderMessages();
+        this._persistActiveChat();
         return;
       }
 

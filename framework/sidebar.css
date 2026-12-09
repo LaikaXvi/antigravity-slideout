@@ -2650,7 +2650,10 @@
   align-items: center;
   justify-content: center;
   padding: 16px;
-  overflow: auto;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  position: relative;
 }
 
 .ag-lightbox-img {
@@ -2660,6 +2663,142 @@
   border: 1px solid var(--ag-border);
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
   object-fit: contain;
+  transform-origin: center center;
+  transition: transform 0.06s ease-out;
+  cursor: zoom-in;
+  will-change: transform;
+}
+
+.ag-lightbox-zoom {
+  font-family: "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--ag-muted);
+  padding: 0 4px;
+  min-width: 38px;
+  text-align: center;
+}
+
+/* ── Inline Audio Player Pill ──────────────────────────────────────── */
+.ag-audio-pill {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 0;
+  padding: 7px 12px 7px 8px;
+  border-radius: 999px;
+  background: rgba(20, 24, 33, 0.86);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--ag-border);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+  max-width: 100%;
+  min-width: 240px;
+  user-select: none;
+}
+
+.ag-audio-play {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid rgba(111, 168, 255, 0.45);
+  background: rgba(111, 168, 255, 0.16);
+  color: var(--ag-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+
+.ag-audio-play:hover {
+  background: rgba(111, 168, 255, 0.28);
+  transform: scale(1.05);
+}
+
+.ag-audio-play:active {
+  transform: scale(0.96);
+}
+
+.ag-audio-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ag-audio-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  line-height: 1.1;
+}
+
+.ag-audio-name {
+  color: var(--ag-text);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ag-audio-time {
+  font-family: "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--ag-muted);
+  flex-shrink: 0;
+  font-size: 10px;
+}
+
+.ag-audio-track {
+  position: relative;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.ag-audio-bars {
+  width: 100%;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  pointer-events: none;
+}
+
+.ag-audio-bar {
+  flex: 1;
+  min-width: 2px;
+  border-radius: 2px;
+  background: rgba(148, 163, 184, 0.34);
+  transition: background-color 0.08s linear;
+}
+
+.ag-audio-bar.is-played {
+  background: var(--ag-accent);
+}
+
+.ag-audio-bulb {
+  position: absolute;
+  top: 50%;
+  left: 0%;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2px solid var(--ag-accent);
+  box-shadow: 0 0 8px rgba(111, 168, 255, 0.75);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  transition: transform 0.1s ease;
+}
+
+.ag-audio-track:hover .ag-audio-bulb,
+.ag-audio-track.is-scrubbing .ag-audio-bulb {
+  transform: translate(-50%, -50%) scale(1.25);
 }
 
 @keyframes agFadeIn {
