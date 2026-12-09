@@ -9,9 +9,13 @@
     "alarms",
     "contextMenus",
     "scripting",
+    "sidePanel",
     "storage",
     "tabs"
   ],
+  "side_panel": {
+    "default_path": "app.html"
+  },
   "host_permissions": [
     "http://*/*",
     "https://*/*"

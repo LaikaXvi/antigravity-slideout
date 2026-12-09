@@ -157,8 +157,15 @@ function scheduleUpdateChecks() {
   registerContextMenus();
 }
 
-chrome.runtime.onInstalled.addListener(scheduleUpdateChecks);
-chrome.runtime.onStartup.addListener(scheduleUpdateChecks);
+chrome.runtime.onInstalled.addListener(() => {
+  scheduleUpdateChecks();
+  chrome.sidePanel?.setPanelBehavior?.({ openPanelOnActionClick: true }).catch(() => {});
+});
+chrome.runtime.onStartup.addListener(() => {
+  scheduleUpdateChecks();
+  chrome.sidePanel?.setPanelBehavior?.({ openPanelOnActionClick: true }).catch(() => {});
+});
+chrome.sidePanel?.setPanelBehavior?.({ openPanelOnActionClick: true }).catch(() => {});
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === UPDATE_ALARM) checkForUpdates();
 });
@@ -206,6 +213,14 @@ if (chrome.contextMenus?.onClicked) {
 
 chrome.action.onClicked.addListener((tab) => {
   if (!tab?.id) return;
+  if (chrome.sidePanel?.open && tab.windowId != null) {
+    chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {
+      toggleInTab(tab.id).catch((err) =>
+        console.warn("Cannot open slide-out on this page:", err.message)
+      );
+    });
+    return;
+  }
   toggleInTab(tab.id).catch((err) =>
     console.warn("Cannot open slide-out on this page:", err.message)
   );
@@ -215,6 +230,14 @@ chrome.commands.onCommand.addListener(async (command) => {
   if (command !== "toggle-slideout") return;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (tab?.id) {
+    if (chrome.sidePanel?.open && tab.windowId != null) {
+      chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {
+        toggleInTab(tab.id).catch((err) =>
+          console.warn("Cannot open slide-out on this page:", err.message)
+        );
+      });
+      return;
+    }
     toggleInTab(tab.id).catch((err) =>
       console.warn("Cannot open slide-out on this page:", err.message)
     );
