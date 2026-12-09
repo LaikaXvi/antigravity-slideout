@@ -1706,6 +1706,7 @@
         </div>
 
         <footer class="ag-composer-wrap">
+          <div class="ag-slash-menu" id="agSlashMenu" hidden></div>
           <div class="ag-composer-card" id="agComposerCard">
             <div class="ag-attach-row" id="agAttachPillRow" hidden></div>
 
@@ -1867,6 +1868,7 @@
         denyBtn: $("#agDenyBtn"),
         allowBtn: $("#agAllowBtn"),
         composerCard: $("#agComposerCard"),
+        slashMenu: $("#agSlashMenu"),
         attachPillRow: $("#agAttachPillRow"),
         fileAttachBtn: $("#agFileAttachBtn"),
         chatFileInput: $("#agChatFileInput"),
@@ -2280,6 +2282,7 @@
           }
         }
         this._syncComposerHeight();
+        this._updateSlashMenu(els.input.value);
         this._persistComposerDraft(false);
       });
 
@@ -5965,6 +5968,56 @@
       }
     }
 
+    _updateSlashMenu(rawVal) {
+      const menu = this.els?.slashMenu;
+      if (!menu) return;
+      const val = String(rawVal || "");
+      const commands = [
+        { usage: "/system-prompt <new prompt>", desc: "save new system prompt", insert: "/system-prompt " },
+        { usage: "/system-prompt reset", desc: "restore default prompt", insert: "/system-prompt reset" },
+        { usage: "/system <new prompt>", desc: "alias for /system-prompt", insert: "/system " },
+        { usage: "/new", desc: "start new conversation", insert: "/new" },
+        { usage: "/clear", desc: "clear current chat", insert: "/clear" },
+      ];
+      const show = val.startsWith("/") && !val.includes("\n") && !val.includes(" ");
+      const matches = show
+        ? commands.filter(
+            (c) =>
+              c.usage.toLowerCase().startsWith(val.toLowerCase()) ||
+              c.insert.trim().toLowerCase().startsWith(val.toLowerCase())
+          )
+        : [];
+      if (!matches.length) {
+        menu.hidden = true;
+        menu.classList.remove("ag-slash-open");
+        menu.innerHTML = "";
+        return;
+      }
+      menu.innerHTML = matches
+        .map(
+          (c) =>
+            `<button type="button" class="ag-slash-item" data-insert="${escapeHtml(c.insert)}">` +
+            `<span class="ag-slash-usage">${escapeHtml(c.usage)}</span>` +
+            `<span class="ag-slash-desc">${escapeHtml(c.desc)}</span>` +
+            `</button>`
+        )
+        .join("");
+      menu.querySelectorAll(".ag-slash-item").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const ins = btn.getAttribute("data-insert") || "";
+          this.els.input.value = ins;
+          this.els.input.focus();
+          try {
+            this.els.input.setSelectionRange(ins.length, ins.length);
+          } catch {}
+          this._syncComposerHeight();
+          this._updateSlashMenu("");
+        });
+      });
+      menu.hidden = false;
+      requestAnimationFrame(() => menu.classList.add("ag-slash-open"));
+    }
+
     async send() {
       const text = this.els.input.value.trim();
       const outboundAttachments = this.pendingAttachments.slice();
@@ -5974,9 +6027,15 @@
 
       this.els.input.value = "";
       this.els.input.style.height = "auto";
+      this._updateSlashMenu("");
       this._persistComposerDraft(true);
       this.pendingAttachments = [];
       this._renderPendingAttachments();
+
+      if (/^\/(new|clear)$/i.test(text)) {
+        await this.clearChat();
+        return;
+      }
 
       const spMatch = text.match(/^\/system(?:-prompt)?(?:\s+([\s\S]+))?$/i);
       if (spMatch) {

@@ -1308,6 +1308,60 @@
   background: transparent;
 }
 
+.ag-slash-menu {
+  margin: 0 0 6px;
+  padding: 3px 6px;
+  border-radius: 11px;
+  background: var(--ag-glass-surface);
+  border: 1px solid var(--ag-glass-border);
+  backdrop-filter: blur(var(--ag-sidebar-blur));
+  -webkit-backdrop-filter: blur(var(--ag-sidebar-blur));
+  max-height: 86px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 0.13s ease, transform 0.13s ease;
+}
+
+.ag-slash-menu.ag-slash-open {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.ag-slash-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 27px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  font-family: "AGFiraCode", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.ag-slash-item:hover {
+  background: color-mix(in srgb, var(--ag-surface-2) 60%, transparent);
+}
+
+.ag-slash-usage {
+  color: color-mix(in srgb, var(--ag-text) 85%, transparent);
+  flex: 0 0 auto;
+}
+
+.ag-slash-desc {
+  color: color-mix(in srgb, var(--ag-muted) 72%, transparent);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .ag-composer-card {
   display: flex;
   flex-direction: column;
