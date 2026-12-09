@@ -1971,7 +1971,7 @@
       }
 
       els.closeBtn.addEventListener("click", () => this.close());
-      els.newBtn.addEventListener("click", () => this.newConversation());
+      els.newBtn.addEventListener("click", () => this.promptNewConversation());
       els.expandBtn?.addEventListener("click", () => {
         if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
           this._persistChatState().catch(() => {});
@@ -2107,7 +2107,7 @@
         }
       });
       els.drawerBackdrop.addEventListener("click", () => this.closeDrawer());
-      els.drawerNewBtn.addEventListener("click", () => this.newConversation());
+      els.drawerNewBtn.addEventListener("click", () => this.promptNewConversation());
 
       els.convTitle.addEventListener("click", () => this._startInlineHeaderRename());
 
@@ -5384,18 +5384,93 @@
       }
     }
 
-    async newConversation() {
+    promptNewConversation() {
+      if (!this.rootEl) {
+        this.newConversation();
+        return;
+      }
+      const existing = this.rootEl.querySelector(".ag-new-chat-modal");
+      if (existing) existing.remove();
+      const gate = document.createElement("div");
+      gate.className = "ag-auth-gate ag-new-chat-modal";
+      gate.innerHTML =
+        `<div class="ag-auth-gate-card">` +
+        `<div class="ag-auth-gate-brand">` +
+        `<div class="ag-auth-gate-logo" aria-hidden="true">` +
+        `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 17 12 5 19 17"></polyline><circle cx="12" cy="15.5" r="1.4" fill="currentColor" stroke="none"></circle></svg>` +
+        `</div>` +
+        `<div>` +
+        `<div class="ag-auth-gate-title">New Conversation</div>` +
+        `<div class="ag-auth-gate-sub">Name this chat, or leave blank to auto-title.</div>` +
+        `</div>` +
+        `</div>` +
+        `<input type="text" class="ag-input ag-new-chat-input" placeholder="Conversation name…" maxlength="80" />` +
+        `<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px">` +
+        `<button type="button" class="ag-btn ag-btn-ghost ag-new-chat-cancel">Cancel</button>` +
+        `<button type="button" class="ag-btn ag-btn-primary ag-new-chat-create">Create</button>` +
+        `</div>` +
+        `</div>`;
+      const input = gate.querySelector(".ag-new-chat-input");
+      const close = () => gate.remove();
+      const submit = () => {
+        const name = (input?.value || "").replace(/\s+/g, " ").trim().slice(0, 80);
+        close();
+        this.newConversation(name);
+      };
+      gate.addEventListener("click", (e) => {
+        if (e.target === gate) close();
+      });
+      gate.querySelector(".ag-new-chat-cancel")?.addEventListener("click", close);
+      gate.querySelector(".ag-new-chat-create")?.addEventListener("click", submit);
+      input?.addEventListener("keydown", (e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") {
+          e.preventDefault();
+          submit();
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          close();
+        }
+      });
+      this.rootEl.appendChild(gate);
+      setTimeout(() => input?.focus(), 20);
+    }
+
+    async newConversation(customTitle = "") {
       this._abortActiveStream();
       if (this.messages.length) {
         this._saveCurrentChatToHistory();
       }
-      this.activeChatId = null;
+      const cleanTitle = String(customTitle || "").replace(/\s+/g, " ").trim().slice(0, 80);
+      this.activeChatId = cleanTitle ? makeChatId() : null;
       this.messages = [];
       this.conversationId = null;
-      await this._persistChatState();
-      if (this.config.adapter === "http" && this.adapters?.resetBridgeSession && this.config.endpointUrl) {
+      if (cleanTitle && this.activeChatId) {
+        this.customTitles[this.activeChatId] = cleanTitle;
+      }
+      const base = this._nodeBaseUrl();
+      if (base && cleanTitle) {
+        try {
+          const headers = { "Content-Type": "application/json" };
+          if (this.config.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
+          const res = await fetch(`${base}/conversations/create`, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ title: cleanTitle }),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            const cid = data?.conversation?.id || data?.conversation?.conversationId;
+            if (cid) {
+              this.conversationId = cid;
+              this.customTitles[cid] = cleanTitle;
+            }
+          }
+        } catch {}
+      } else if (this.config.adapter === "http" && this.adapters?.resetBridgeSession && this.config.endpointUrl) {
         this.adapters.resetBridgeSession(this.config.endpointUrl, this.config.apiKey).catch(() => {});
       }
+      await this._persistChatState();
       this.closeDrawer();
       this._renderMessages();
       this._renderChatList();
@@ -5663,6 +5738,19 @@
         agConversations: this.conversations,
         agActiveChatId: this.activeChatId,
       });
+      const base = this._nodeBaseUrl();
+      if (base && cleaned) {
+        const headers = { "Content-Type": "application/json" };
+        if (this.config.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
+        for (const k of linkedKeys) {
+          if (String(k).startsWith("chat_")) continue;
+          fetch(`${base}/conversations/rename`, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ conversationId: k, title: cleaned }),
+          }).catch(() => {});
+        }
+      }
       this._updateHeaderTitle();
       this._renderChatList();
     }
@@ -6661,6 +6749,16 @@
                 this.storage
                   .set({ agConversationId: cid, agCustomTitles: this.customTitles })
                   .catch(() => {});
+                const base = this._nodeBaseUrl();
+                if (base) {
+                  const headers = { "Content-Type": "application/json" };
+                  if (this.config.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
+                  fetch(`${base}/conversations/rename`, {
+                    method: "POST",
+                    headers,
+                    body: JSON.stringify({ conversationId: cid, title: existingCustom }),
+                  }).catch(() => {});
+                }
               } else {
                 this.storage.set({ agConversationId: cid }).catch(() => {});
               }
