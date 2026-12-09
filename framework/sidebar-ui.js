@@ -2092,7 +2092,6 @@
         }
       });
       if (this.fullPage) {
-        this.rootEl.classList.add("ag-rail-open");
         const savedRail = Number(this.config.railWidth) || 272;
         const savedSettings = Number(this.config.settingsWidth) || 340;
         this.rootEl.style.setProperty("--ag-rail-w", `${Math.max(180, Math.min(520, savedRail))}px`);
