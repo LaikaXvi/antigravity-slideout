@@ -12,8 +12,10 @@ import argparse
 import json
 import os
 import secrets
+import shutil
 import subprocess
 import sys
+import tempfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -91,6 +93,58 @@ def handle_tool(root: Path, name: str, args: dict) -> dict:
             }
         except subprocess.TimeoutExpired:
             return {"ok": False, "error": f"Command timed out after {timeout}s."}
+
+    if name == "delete_file":
+        target = resolve_safe_path(root, args["path"])
+        if target == root.resolve():
+            return {"ok": False, "error": "Refusing to delete workspace root."}
+        if not target.exists():
+            return {"ok": False, "error": f"Not found: {args['path']}"}
+        if target.is_dir():
+            if args.get("recursive", False):
+                shutil.rmtree(target)
+            else:
+                target.rmdir()
+        else:
+            target.unlink()
+        return {"ok": True, "removed": args["path"]}
+
+    if name == "move_file":
+        src = resolve_safe_path(root, args["source"])
+        dst = resolve_safe_path(root, args["destination"])
+        if not src.exists():
+            return {"ok": False, "error": f"Source not found: {args['source']}"}
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(src), str(dst))
+        return {"ok": True, "source": args["source"], "destination": args["destination"]}
+
+    if name == "make_dir":
+        target = resolve_safe_path(root, args["path"])
+        target.mkdir(parents=True, exist_ok=True)
+        return {"ok": True, "path": args["path"]}
+
+    if name == "run_powershell":
+        script = str(args.get("script", "")).strip()
+        if not script:
+            return {"ok": False, "error": "Empty PowerShell script."}
+        timeout = max(1, min(60, int(args.get("timeout_sec", 25))))
+        with tempfile.NamedTemporaryFile("w", suffix=".ps1", delete=False, encoding="utf-8") as tf:
+            tf.write(script)
+            ps_path = tf.name
+        try:
+            proc = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", ps_path],
+                cwd=str(root.resolve()),
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+            return {"ok": proc.returncode == 0, "exitCode": proc.returncode, "stdout": proc.stdout[-12000:], "stderr": proc.stderr[-8000:]}
+        finally:
+            try:
+                os.unlink(ps_path)
+            except OSError:
+                pass
 
     return {"ok": False, "error": f"Unknown tool: {name}"}
 
