@@ -30,6 +30,23 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from starlette.routing import Route
 
+try:
+    from server.abl_bridge import (
+        DEFAULT_ABL_BASE,
+        AblBridgeState,
+        canonical_tool_name as abl_canonical_tool,
+        execute_windows_tool,
+        load_abl_key,
+    )
+except ImportError:
+    from abl_bridge import (
+        DEFAULT_ABL_BASE,
+        AblBridgeState,
+        canonical_tool_name as abl_canonical_tool,
+        execute_windows_tool,
+        load_abl_key,
+    )
+
 
 def find_agy_binary(explicit: str | None = None) -> str:
     if explicit and Path(explicit).exists():
@@ -645,7 +662,7 @@ class PersistentAgyBridge:
             }
 
 
-def build_app(state: PersistentAgyBridge) -> Starlette:
+def build_app(state: PersistentAgyBridge, abl_state: AblBridgeState | None = None) -> Starlette:
     def check_auth(request: Request) -> bool:
         if not state.token:
             return True
@@ -663,6 +680,8 @@ def build_app(state: PersistentAgyBridge) -> Starlette:
                 "activeModel": state.active_model or "default",
                 "conversationId": state.conversation_id,
                 "supportsHistoryResume": True,
+                "ablConfigured": bool(abl_state and abl_state.abl_key),
+                "windowsTools": True,
             }
         )
 
@@ -671,10 +690,29 @@ def build_app(state: PersistentAgyBridge) -> Starlette:
             return JSONResponse({"ok": False, "error": "Unauthorized"}, status_code=401)
         try:
             force = request.query_params.get("refresh") == "1"
-            items = await state.list_models(force=force)
+            items = await state.list_models(force=force) if state.agy_bin else []
+            if abl_state and abl_state.abl_key:
+                abl_items = await asyncio.to_thread(abl_state.fetch_models)
+                seen_ids = {str(x.get("id") or "") for x in items}
+                for am in abl_items:
+                    aid = f"abl:{am['id']}"
+                    if aid not in seen_ids:
+                        items.append({"id": aid, "label": f"ABL · {am['id']}", "provider": "abl"})
             return JSONResponse({"ok": True, "models": items})
         except Exception as exc:
             return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
+
+    async def tools_exec(request: Request):
+        if not check_auth(request):
+            return JSONResponse({"ok": False, "error": "Unauthorized"}, status_code=401)
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"ok": False, "error": "Invalid JSON body"}, status_code=400)
+        name = abl_canonical_tool(str(body.get("tool") or body.get("name") or ""))
+        args = body.get("args") or body.get("arguments") or {}
+        res = await asyncio.to_thread(execute_windows_tool, Path(state.workspace), name, args if isinstance(args, dict) else {})
+        return JSONResponse(res, status_code=200 if res.get("ok") else 400)
 
     async def reset(request: Request):
         if not check_auth(request):
@@ -787,15 +825,23 @@ def build_app(state: PersistentAgyBridge) -> Starlette:
         prompt = "".join(prompt_parts)
 
         wants_sse = "text/event-stream" in request.headers.get("accept", "")
+        is_abl_model = bool(
+            abl_state
+            and (
+                (isinstance(model, str) and model.startswith("abl:"))
+                or (isinstance(model, str) and any(m.get("id") == model for m in abl_state.cached_models))
+                or not state.agy_bin
+            )
+        )
+        turn_fn = (
+            (lambda: abl_state.stream_turn(prompt, model=model or "", conversation_id=conversation_id, prior_messages=prior_messages))
+            if is_abl_model
+            else (lambda: state.stream_turn(prompt, model=model, conversation_id=conversation_id, prior_messages=prior_messages))
+        )
 
         if wants_sse:
             async def sse_gen():
-                async for item in state.stream_turn(
-                    prompt,
-                    model=model,
-                    conversation_id=conversation_id,
-                    prior_messages=prior_messages,
-                ):
+                async for item in turn_fn():
                     if item.get("ping"):
                         yield ": keepalive\n\n"
                         continue
@@ -824,12 +870,7 @@ def build_app(state: PersistentAgyBridge) -> Starlette:
             )
 
         final_item = None
-        async for item in state.stream_turn(
-            prompt,
-            model=model,
-            conversation_id=conversation_id,
-            prior_messages=prior_messages,
-        ):
+        async for item in turn_fn():
             if item.get("error"):
                 return JSONResponse({"ok": False, "error": item["error"]}, status_code=500)
             if item.get("done"):
@@ -850,12 +891,13 @@ def build_app(state: PersistentAgyBridge) -> Starlette:
 
     @asynccontextmanager
     async def lifespan(_app: Starlette):
-        # Pre-warm the agy process on startup so the first message is instant
-        try:
-            async with state.lock:
-                await state.ensure_process()
-        except Exception:
-            pass
+        # Pre-warm the agy process on startup when available so the first message is instant
+        if state.agy_bin:
+            try:
+                async with state.lock:
+                    await state.ensure_process()
+            except Exception:
+                pass
         yield
         await state.close_process(preserve_conversation=True)
 
@@ -1033,6 +1075,7 @@ def build_app(state: PersistentAgyBridge) -> Starlette:
             Route("/pair-ticket", create_pair_ticket, methods=["POST"]),
             Route("/p/{ticket_id}", redeem_pair_ticket, methods=["GET"]),
             Route("/models", models, methods=["GET"]),
+            Route("/tools", tools_exec, methods=["POST"]),
             Route("/files/{relpath:path}", serve_workspace_file, methods=["GET"]),
             Route("/file", serve_any_file, methods=["GET"]),
             Route("/reset", reset, methods=["POST"]),
@@ -1063,14 +1106,24 @@ def main():
         help="Pass --dangerously-skip-permissions to agy for unattended bare-machine tool execution",
     )
     parser.add_argument("--token", default="", help="Bearer token (auto-generated if omitted)")
+    parser.add_argument("--abl-base", default=os.environ.get("ABL_BASE_URL", DEFAULT_ABL_BASE), help="Abliteration.ai base URL")
+    parser.add_argument("--abl-key", default="", help="Abliteration.ai API key (or ABL_API_KEY / ~/.antigravity-abl-key)")
+    parser.add_argument("--abl-model", default="", help="Default ABL model ID")
     args = parser.parse_args()
 
-    agy_bin = find_agy_binary(args.agy)
+    abl_key = load_abl_key(args.abl_key)
+    try:
+        agy_bin = find_agy_binary(args.agy)
+    except FileNotFoundError:
+        if not abl_key:
+            raise
+        agy_bin = ""
     workspace = str(Path(args.workspace).resolve())
     token = args.token or secrets.token_urlsafe(24)
 
-    print("Antigravity Slide-Out Persistent CLI Bridge (Google AI Ultra)")
-    print(f"  agy:       {agy_bin}")
+    print("Antigravity Slide-Out Persistent CLI Bridge (Google AI Ultra + Windows ABL)")
+    print(f"  agy:       {agy_bin or '(not installed — ABL mode)'}")
+    print(f"  ABL:       {'configured' if abl_key else 'not configured'} ({args.abl_base})")
     print(f"  Endpoint:  http://{args.host}:{args.port}/chat")
     print(f"  Workspace: {workspace}")
     print(f"  Mode:      {args.mode}" + (" (skip-permissions)" if args.skip_permissions else ""))
@@ -1083,7 +1136,8 @@ def main():
         mode=args.mode,
         skip_permissions=args.skip_permissions,
     )
-    app = build_app(state)
+    abl_state = AblBridgeState(Path(workspace), args.abl_base, abl_key, args.abl_model)
+    app = build_app(state, abl_state=abl_state)
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
 
 

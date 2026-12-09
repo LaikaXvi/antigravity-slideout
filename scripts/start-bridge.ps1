@@ -67,4 +67,9 @@ Write-Host "Bearer Token:   $token" -ForegroundColor Yellow
 Write-Host "(Saved in $tokenFile — same token across restarts)" -ForegroundColor DarkGray
 Write-Host ""
 
+$ablKeyFile = Join-Path $env:USERPROFILE ".antigravity-abl-key"
+if (-not $env:ABL_API_KEY -and (Test-Path $ablKeyFile)) {
+    $env:ABL_API_KEY = (Get-Content $ablKeyFile -Raw).Trim()
+}
+
 & python @argsList
