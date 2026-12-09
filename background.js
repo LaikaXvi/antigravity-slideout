@@ -485,30 +485,6 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
     return;
   }
   relayState.tabId = tabId;
-
-  await loadSlideoutWindowState();
-  const winKey = String(windowId);
-  const winState = slideoutWindows[winKey];
-  if (!winState?.open) {
-    chrome.tabs.sendMessage(tabId, { type: "AG_CLOSE_SLIDEOUT_SILENT" }).catch(() => {});
-    return;
-  }
-
-  slideoutWindows[winKey] = { open: true, tabId };
-  await saveSlideoutWindowState();
-  sendToTabWithInject(tabId, { type: "AG_OPEN_SLIDEOUT" }).catch(() => {});
-});
-
-chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
-  if (changeInfo.status !== "complete" || !tab?.active || tab.windowId == null) return;
-  if (!isSupportedUrl(tab.url)) return;
-  await loadSlideoutWindowState();
-  const winKey = String(tab.windowId);
-  const winState = slideoutWindows[winKey];
-  if (!winState?.open) return;
-  slideoutWindows[winKey] = { open: true, tabId };
-  await saveSlideoutWindowState();
-  sendToTabWithInject(tabId, { type: "AG_OPEN_SLIDEOUT" }).catch(() => {});
 });
 
 if (chrome.windows?.onRemoved) {
