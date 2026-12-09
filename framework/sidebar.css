@@ -799,7 +799,7 @@
 
 /* Antigravity-parity working dialog: plaintext actions collapsed into shimmering status text */
 .ag-work {
-  margin: 0 0 8px 0;
+  margin: 6px 0 0 0;
 }
 
 .ag-work > summary {
@@ -952,6 +952,9 @@
   margin: 4px 0 4px 4px;
   padding-left: 10px;
   border-left: 1.5px solid var(--ag-border);
+  max-height: 220px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .ag-work-step {

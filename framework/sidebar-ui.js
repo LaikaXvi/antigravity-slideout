@@ -5585,7 +5585,7 @@
               `<button class="ag-review-btn" type="button" data-review-msg="${idx}" data-review-idx="0">Review</button>` +
               `</div><div class="ag-edits-list">${rowsHtml}</div></div>`;
           }
-          bubble.innerHTML = workHtml + bodyHtml + editsHtml;
+          bubble.innerHTML = bodyHtml + workHtml + editsHtml;
         }
         row.appendChild(bubble);
 
