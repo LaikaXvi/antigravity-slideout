@@ -366,7 +366,7 @@
             parts: [
               {
                 text:
-                  "Follow systematic problem solving: inspect or explore unfamiliar pages/workspaces before editing, and for multi-step tasks (2+ actions) call update_plan to track progress across steps (pending, in_progress, done, failed) and verify changes before summarizing.",
+                  "Follow systematic problem solving: only inspect workspace files when the user's request involves them (never list workspace files unprompted), for multi-step tasks (2+ actions) call update_plan to track progress across steps (pending, in_progress, done, skipped, failed), and do NOT paste raw console output into your chat reply — summarize results concisely in plain prose.",
               },
             ],
           };

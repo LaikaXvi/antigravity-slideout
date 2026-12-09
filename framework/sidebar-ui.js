@@ -78,11 +78,11 @@
   function summarizeWorkGroup(tools, phases = []) {
     const list = Array.isArray(tools) ? tools : [];
     const phaseList = Array.isArray(phases) ? phases : [];
-    const running = list.find((t) => t.status === "running");
+    const running = [...list].reverse().find((t) => t.status === "running");
     if (running) {
       return { title: formatPlaintextStep(running), isRunning: true };
     }
-    const runningPhase = phaseList.find((p) => p.status === "running");
+    const runningPhase = [...phaseList].reverse().find((p) => p.status === "running");
     if (runningPhase) {
       const pLbl = String(runningPhase.label || "Working…").trim();
       return { title: pLbl.endsWith("…") || pLbl.endsWith("...") ? pLbl : `${pLbl}…`, isRunning: true };
@@ -5534,7 +5534,6 @@
           const textHtml = msg.content ? `<div>${replaceEmojiShortcodes(escapeHtml(msg.content))}</div>` : "";
           bubble.innerHTML = attHtml + textHtml;
         } else {
-          const planHtml = this._renderPlanCard(msg.steps);
           const workHtml = this._renderWorkBlock(msg, idx);
           const isPending = msg.content === "…" || !msg.content;
           const isWorking = Boolean(msg.status);
@@ -5586,7 +5585,7 @@
               `<button class="ag-review-btn" type="button" data-review-msg="${idx}" data-review-idx="0">Review</button>` +
               `</div><div class="ag-edits-list">${rowsHtml}</div></div>`;
           }
-          bubble.innerHTML = planHtml + workHtml + bodyHtml + editsHtml;
+          bubble.innerHTML = workHtml + bodyHtml + editsHtml;
         }
         row.appendChild(bubble);
 
@@ -5682,8 +5681,10 @@
     _renderWorkBlock(msg, msgIdx) {
       const tools = Array.isArray(msg.tools) ? msg.tools : [];
       const phases = Array.isArray(msg.phases) ? msg.phases : [];
+      const steps = Array.isArray(msg.steps) ? msg.steps : [];
       const hasTools = tools.length > 0;
       const hasPhases = phases.length > 0;
+      const hasSteps = steps.length > 0;
       const summary = hasTools || hasPhases ? summarizeWorkGroup(tools, phases) : null;
       const isWorking = Boolean(msg.status) || Boolean(summary?.isRunning);
       const durMs =
@@ -5712,7 +5713,7 @@
         ? `Thought for ${formatElapsed(durMs)}`
         : "Completed";
 
-      const showTopDur = isWorking || hasTools || hasPhases;
+      const showTopDur = isWorking || hasTools || hasPhases || hasSteps;
       const durSpan = isWorking && msg.startedAt
         ? `<span class="ag-work-dur" data-work-start="${msg.startedAt}">${escapeHtml(
             formatElapsed(Date.now() - msg.startedAt)
@@ -5723,7 +5724,7 @@
 
       const shimmerStyle = ` style="animation-delay:${-((Date.now() % 1800) / 1000).toFixed(3)}s"`;
 
-      if (!hasTools && !hasPhases) {
+      if (!hasTools && !hasPhases && !hasSteps) {
         return `<div class="ag-work-status-only" aria-live="polite"><span class="ag-work-shimmer"${shimmerStyle}>${escapeHtml(
           headingText
         )}</span>${durSpan}</div>`;
@@ -5804,7 +5805,8 @@
         })
         .join("");
 
-      const stepsHtml = phasesHtml + toolsHtml;
+      const planHtml = hasSteps ? this._renderPlanCard(steps) : "";
+      const stepsHtml = planHtml + phasesHtml + toolsHtml;
       const openAttr = msg._workOpen === true ? " open" : "";
       const textCls = isWorking ? "ag-work-text ag-work-shimmer" : "ag-work-text";
       const headStyle = isWorking ? shimmerStyle : "";

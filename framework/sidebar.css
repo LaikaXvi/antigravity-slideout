@@ -897,7 +897,7 @@
 }
 
 .ag-plan-row.ag-failed {
-  color: var(--ag-danger);
+  color: var(--ag-muted);
 }
 
 .ag-plan-icon {
@@ -911,11 +911,13 @@
 }
 
 .ag-plan-row.ag-done .ag-plan-icon {
-  color: var(--ag-ok);
+  color: var(--ag-muted);
+  opacity: 0.72;
 }
 
 .ag-plan-row.ag-failed .ag-plan-icon {
-  color: var(--ag-danger);
+  color: var(--ag-muted);
+  opacity: 0.72;
 }
 
 @keyframes agPlanDotPulse {
@@ -984,8 +986,14 @@
 }
 
 .ag-work-mark.ag-err {
-  color: var(--ag-danger);
-  opacity: 1;
+  color: var(--ag-muted);
+  opacity: 0.72;
+}
+
+.ag-work-step .ag-diff-add,
+.ag-work-step .ag-diff-del {
+  color: var(--ag-muted);
+  opacity: 0.78;
 }
 
 .ag-work-label {
