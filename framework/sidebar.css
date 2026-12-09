@@ -2225,16 +2225,60 @@
     grid-template-columns: 0px minmax(0, 1fr) 0px;
   }
   .ag-root.ag-fullpage.ag-rail-open .ag-drawer-layer {
+    grid-area: auto;
+    position: fixed;
+    top: 48px;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    height: auto;
+    z-index: 30;
+    pointer-events: auto;
+    background: transparent;
+    border-right: none;
+  }
+  .ag-root.ag-fullpage.ag-rail-open .ag-drawer-backdrop {
+    display: block;
     position: absolute;
     inset: 0;
+    background: rgba(0, 0, 0, 0.45);
+    opacity: 1;
+  }
+  .ag-root.ag-fullpage.ag-rail-open .ag-drawer {
+    position: absolute;
+    top: 0;
+    left: 0;
+    bottom: 0;
     width: min(280px, 84vw);
-    z-index: 30;
+    background: var(--ag-surface);
+    border-right: 1px solid var(--ag-border);
+    box-shadow: 8px 0 28px rgba(0, 0, 0, 0.35);
   }
   .ag-root.ag-fullpage.ag-settings-docked .ag-settings-layer {
+    grid-area: auto;
+    position: fixed;
+    top: 48px;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    height: auto;
+    z-index: 32;
+    pointer-events: auto;
+    border-left: none;
+  }
+  .ag-root.ag-fullpage.ag-settings-docked .ag-settings-backdrop {
+    display: block;
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.45);
+    opacity: 1;
+  }
+  .ag-root.ag-fullpage.ag-settings-docked .ag-settings-drawer {
     position: absolute;
     inset: 0;
     width: 100%;
-    z-index: 32;
   }
 }
 

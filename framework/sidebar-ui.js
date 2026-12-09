@@ -2100,7 +2100,13 @@
       }
       els.menuBtn.addEventListener("click", () => {
         if (this.fullPage) {
-          this.rootEl.classList.toggle("ag-rail-open");
+          const opening = !this.rootEl.classList.contains("ag-rail-open");
+          if (opening && window.innerWidth <= 560 && this.settingsOpen) {
+            this.closeSettings();
+          }
+          this.rootEl.classList.toggle("ag-rail-open", opening);
+          this.drawerOpen = opening;
+          els.menuBtn.classList.toggle("ag-active", opening);
         } else {
           this.toggleDrawer();
         }
@@ -3755,9 +3761,10 @@
 
     openSettings(cat = null, title = "Settings") {
       if (!this.els?.settingsLayer) return;
-      if (!this.fullPage) {
+      if (!this.fullPage || window.innerWidth <= 560) {
         this.closeDrawer();
-      } else {
+      }
+      if (this.fullPage) {
         this.rootEl?.classList.add("ag-settings-docked");
       }
       this.settingsOpen = true;
@@ -4857,6 +4864,7 @@
     closeDrawer() {
       if (!this.els?.drawerLayer) return;
       this.drawerOpen = false;
+      this.rootEl?.classList.remove("ag-rail-open");
       if (!this.fullPage) {
         this.settingsOpen = false;
         this.settingsCat = null;
@@ -5469,10 +5477,26 @@
       } else if (this.config.adapter === "http" && this.adapters?.resetBridgeSession && this.config.endpointUrl) {
         this.adapters.resetBridgeSession(this.config.endpointUrl, this.config.apiKey).catch(() => {});
       }
+      if (cleanTitle && this.activeChatId) {
+        this.conversations = [
+          {
+            id: this.activeChatId,
+            title: cleanTitle,
+            messages: [],
+            conversationId: this.conversationId || null,
+            updatedAt: Date.now(),
+          },
+          ...this.conversations.filter((c) => c.id !== this.activeChatId),
+        ].slice(0, 50);
+      }
       await this._persistChatState();
       this.closeDrawer();
       this._renderMessages();
-      this._renderChatList();
+      if (base) {
+        this._syncNodeConversations().catch(() => {});
+      } else {
+        this._renderChatList();
+      }
       this.els.input.focus();
     }
 
