@@ -2368,6 +2368,28 @@
       });
 
       els.input.addEventListener("keydown", (e) => {
+        if (!els.slashMenu.hidden && Array.isArray(this._slashMatches) && this._slashMatches.length) {
+          if (e.key === "ArrowDown") {
+            e.preventDefault();
+            this._moveSlashSelection(1);
+            return;
+          }
+          if (e.key === "ArrowUp") {
+            e.preventDefault();
+            this._moveSlashSelection(-1);
+            return;
+          }
+          if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
+            e.preventDefault();
+            this._commitSlashSelection();
+            return;
+          }
+          if (e.key === "Escape") {
+            e.preventDefault();
+            this._updateSlashMenu("");
+            return;
+          }
+        }
         if (e.key === "Enter" && !e.shiftKey) {
           e.preventDefault();
           this.send();
@@ -6307,34 +6329,72 @@
           )
         : [];
       if (!matches.length) {
+        this._slashMatches = [];
+        this._slashActiveIdx = -1;
         menu.hidden = true;
         menu.classList.remove("ag-slash-open");
         menu.innerHTML = "";
         return;
       }
+      this._slashMatches = matches;
+      this._slashActiveIdx = 0;
       menu.innerHTML = matches
         .map(
-          (c) =>
-            `<button type="button" class="ag-slash-item" data-insert="${escapeHtml(c.insert)}">` +
+          (c, i) =>
+            `<button type="button" class="ag-slash-item${i === 0 ? " is-active" : ""}" data-slash-idx="${i}" data-insert="${escapeHtml(c.insert)}">` +
             `<span class="ag-slash-usage">${escapeHtml(c.usage)}</span>` +
             `<span class="ag-slash-desc">${escapeHtml(c.desc)}</span>` +
             `</button>`
         )
         .join("");
       menu.querySelectorAll(".ag-slash-item").forEach((btn) => {
+        btn.addEventListener("mouseenter", () => {
+          const idx = Number(btn.getAttribute("data-slash-idx"));
+          if (Number.isFinite(idx)) this._setSlashSelection(idx);
+        });
         btn.addEventListener("click", () => {
-          const ins = btn.getAttribute("data-insert") || "";
-          this.els.input.value = ins;
-          this.els.input.focus();
-          try {
-            this.els.input.setSelectionRange(ins.length, ins.length);
-          } catch {}
-          this._syncComposerHeight();
-          this._updateSlashMenu("");
+          const idx = Number(btn.getAttribute("data-slash-idx"));
+          if (Number.isFinite(idx)) this._slashActiveIdx = idx;
+          this._commitSlashSelection();
         });
       });
       menu.hidden = false;
       requestAnimationFrame(() => menu.classList.add("ag-slash-open"));
+    }
+
+    _setSlashSelection(idx) {
+      const menu = this.els?.slashMenu;
+      if (!menu || !this._slashMatches?.length) return;
+      const clamped = ((idx % this._slashMatches.length) + this._slashMatches.length) % this._slashMatches.length;
+      this._slashActiveIdx = clamped;
+      const items = menu.querySelectorAll(".ag-slash-item");
+      items.forEach((el, i) => {
+        el.classList.toggle("is-active", i === clamped);
+        if (i === clamped) {
+          try { el.scrollIntoView({ block: "nearest" }); } catch {}
+        }
+      });
+    }
+
+    _moveSlashSelection(delta) {
+      if (!this._slashMatches?.length) return;
+      const cur = typeof this._slashActiveIdx === "number" && this._slashActiveIdx >= 0 ? this._slashActiveIdx : 0;
+      this._setSlashSelection(cur + delta);
+    }
+
+    _commitSlashSelection() {
+      if (!this._slashMatches?.length) return;
+      const idx = Math.max(0, Math.min(this._slashMatches.length - 1, this._slashActiveIdx >= 0 ? this._slashActiveIdx : 0));
+      const item = this._slashMatches[idx];
+      if (!item) return;
+      const ins = item.insert || "";
+      this.els.input.value = ins;
+      this.els.input.focus();
+      try {
+        this.els.input.setSelectionRange(ins.length, ins.length);
+      } catch {}
+      this._syncComposerHeight();
+      this._updateSlashMenu("");
     }
 
     async send() {

@@ -1318,10 +1318,12 @@
   z-index: 40;
   padding: 3px 6px;
   border-radius: 11px;
-  background: var(--ag-surface);
-  border: 1px solid var(--ag-glass-border);
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
-  max-height: 222px;
+  background: color-mix(in srgb, var(--ag-surface) 80%, transparent);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(20px) saturate(1.45);
+  -webkit-backdrop-filter: blur(20px) saturate(1.45);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  max-height: 141px;
   overflow-y: auto;
   overscroll-behavior: contain;
   opacity: 0;
@@ -1352,8 +1354,9 @@
   overflow: hidden;
 }
 
-.ag-slash-item:hover {
-  background: color-mix(in srgb, var(--ag-surface-2) 60%, transparent);
+.ag-slash-item:hover,
+.ag-slash-item.is-active {
+  background: color-mix(in srgb, var(--ag-accent) 20%, var(--ag-surface-2));
 }
 
 .ag-slash-usage {
