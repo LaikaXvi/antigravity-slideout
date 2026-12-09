@@ -5978,6 +5978,49 @@
       this.pendingAttachments = [];
       this._renderPendingAttachments();
 
+      const spMatch = text.match(/^\/system(?:-prompt)?(?:\s+([\s\S]+))?$/i);
+      if (spMatch) {
+        const spArg = (spMatch[1] || "").trim();
+        const nowSp = Date.now();
+        this.messages.push({ role: "user", content: text, createdAt: nowSp });
+        let replyText = "";
+        const base = this._nodeBaseUrl ? this._nodeBaseUrl() : "";
+        if (base && this.config.adapter === "http") {
+          try {
+            const headers = { "Content-Type": "application/json" };
+            if (this.config.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
+            const isReset = /^(reset|default)$/i.test(spArg);
+            const res = await fetch(`${base}/system-prompt`, spArg ? {
+              method: "POST",
+              headers,
+              body: JSON.stringify({ systemPrompt: isReset ? "" : spArg }),
+            } : { method: "GET", headers });
+            const data = await res.json();
+            if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+            replyText = !spArg
+              ? `Current system prompt:\n\n${data.systemPrompt}`
+              : isReset
+              ? "System prompt reset to default."
+              : "Saved new system prompt.";
+          } catch (err) {
+            replyText = `Failed to update system prompt: ${err.message}`;
+          }
+        } else {
+          const isReset = /^(reset|default)$/i.test(spArg);
+          if (!spArg) {
+            replyText = `Current system prompt:\n\n${this.config.systemPrompt || "(default)"}`;
+          } else {
+            this.config.systemPrompt = isReset ? "" : spArg;
+            if (typeof this.onSaveConfig === "function") this.onSaveConfig(this.config);
+            replyText = isReset ? "System prompt reset to default." : "Saved new system prompt.";
+          }
+        }
+        this.messages.push({ role: "assistant", content: replyText, createdAt: Date.now() });
+        this._renderMessages();
+        this._persistActiveChat();
+        return;
+      }
+
       const context = this._collectPageContext();
       const displayAttachments = outboundAttachments.map((a) => ({
         name: a.name,

@@ -601,6 +601,16 @@ def parse_fallback_tool_calls(text: str) -> list[tuple[str, dict[str, Any]]]:
 
 
 class AblBridgeState:
+    DEFAULT_SYSTEM_PROMPT = (
+        "You are Antigravity running on a Windows host.\n"
+        "You can run scripts (run_command, run_powershell, run_python) and create, edit, move, "
+        "list, search, and remove files (write_file, edit_file, delete_file, move_file, make_dir, read_file, list_dir, search_files).\n"
+        "Rules:\n"
+        "1. Only inspect workspace files when the request actually involves workspace files; never list files unprompted.\n"
+        "2. For multi-step work, call update_steps and update_focus alongside tool calls.\n"
+        "3. Do NOT paste raw console output into your chat reply; summarize results concisely in plain prose."
+    )
+
     def __init__(self, workspace: Path, abl_base: str, abl_key: str, default_model: str = ""):
         self.workspace = workspace.resolve()
         self.abl_base = abl_base.rstrip("/")
@@ -608,6 +618,27 @@ class AblBridgeState:
         self.default_model = default_model
         self.cached_models: list[dict[str, Any]] = []
         self.conversations: dict[str, list[dict[str, Any]]] = {}
+
+    @property
+    def system_prompt_file(self) -> Path:
+        return self.workspace / ".agents" / "system_prompt.txt"
+
+    def get_system_prompt(self) -> str:
+        if self.system_prompt_file.is_file():
+            raw = self.system_prompt_file.read_text(encoding="utf-8").strip()
+            if raw:
+                return raw
+        return self.DEFAULT_SYSTEM_PROMPT
+
+    def set_system_prompt(self, prompt: str) -> str:
+        trimmed = (prompt or "").strip()
+        if not trimmed or trimmed == self.DEFAULT_SYSTEM_PROMPT:
+            if self.system_prompt_file.exists():
+                self.system_prompt_file.unlink()
+            return self.DEFAULT_SYSTEM_PROMPT
+        self.system_prompt_file.parent.mkdir(parents=True, exist_ok=True)
+        self.system_prompt_file.write_text(trimmed, encoding="utf-8")
+        return trimmed
 
     def fetch_models(self) -> list[dict[str, Any]]:
         if not self.abl_key:
@@ -715,15 +746,7 @@ class AblBridgeState:
             yield {"error": "No ABL model specified or available from /models."}
             return
 
-        sys_prompt = (
-            f"You are Antigravity running on a Windows host ({self.workspace}).\n"
-            "You can run scripts (run_command, run_powershell, run_python) and create, edit, move, "
-            "list, search, and remove files (write_file, edit_file, delete_file, move_file, make_dir, read_file, list_dir, search_files).\n"
-            "Rules:\n"
-            "1. Only inspect workspace files when the request actually involves workspace files; never list files unprompted.\n"
-            "2. For multi-step work, call update_steps and update_focus alongside tool calls.\n"
-            "3. Do NOT paste raw console output into your chat reply; summarize results concisely in plain prose."
-        )
+        sys_prompt = f"{self.get_system_prompt()}\n\nWorkspace root: {self.workspace}"
 
         history: list[dict[str, Any]] = [{"role": "system", "content": sys_prompt}]
         if cid in self.conversations:
@@ -912,6 +935,19 @@ def create_app(state: AblBridgeState, token: str) -> Starlette:
         res = await asyncio.to_thread(execute_windows_tool, state.workspace, name, args)
         return JSONResponse(res, status_code=200 if res.get("ok") else 400)
 
+    async def system_prompt_ep(request: Request):
+        if not authorized(request):
+            return JSONResponse({"ok": False, "error": "Unauthorized"}, status_code=401)
+        if request.method == "POST":
+            body = await request.json()
+            state.set_system_prompt(str(body.get("systemPrompt") or ""))
+        return JSONResponse({
+            "ok": True,
+            "systemPrompt": state.get_system_prompt(),
+            "defaultSystemPrompt": state.DEFAULT_SYSTEM_PROMPT,
+            "isCustomSystemPrompt": state.system_prompt_file.is_file(),
+        })
+
     async def reset(request: Request):
         if not authorized(request):
             return JSONResponse({"ok": False, "error": "Unauthorized"}, status_code=401)
@@ -982,6 +1018,7 @@ def create_app(state: AblBridgeState, token: str) -> Starlette:
             Route("/health", health, methods=["GET"]),
             Route("/models", models, methods=["GET"]),
             Route("/tools", tools_exec, methods=["POST"]),
+            Route("/system-prompt", system_prompt_ep, methods=["GET", "POST"]),
             Route("/reset", reset, methods=["POST"]),
             Route("/files/{relpath:path}", serve_file, methods=["GET"]),
             Route("/chat", chat, methods=["POST"]),

@@ -714,6 +714,24 @@ def build_app(state: PersistentAgyBridge, abl_state: AblBridgeState | None = Non
         res = await asyncio.to_thread(execute_windows_tool, Path(state.workspace), name, args if isinstance(args, dict) else {})
         return JSONResponse(res, status_code=200 if res.get("ok") else 400)
 
+    async def system_prompt_ep(request: Request):
+        if not check_auth(request):
+            return JSONResponse({"ok": False, "error": "Unauthorized"}, status_code=401)
+        if abl_state is None:
+            return JSONResponse({"ok": False, "error": "ABL state unavailable"}, status_code=500)
+        if request.method == "POST":
+            try:
+                body = await request.json()
+            except Exception:
+                return JSONResponse({"ok": False, "error": "Invalid JSON body"}, status_code=400)
+            abl_state.set_system_prompt(str(body.get("systemPrompt") or ""))
+        return JSONResponse({
+            "ok": True,
+            "systemPrompt": abl_state.get_system_prompt(),
+            "defaultSystemPrompt": abl_state.DEFAULT_SYSTEM_PROMPT,
+            "isCustomSystemPrompt": abl_state.system_prompt_file.is_file(),
+        })
+
     async def reset(request: Request):
         if not check_auth(request):
             return JSONResponse({"ok": False, "error": "Unauthorized"}, status_code=401)
@@ -1078,6 +1096,7 @@ def build_app(state: PersistentAgyBridge, abl_state: AblBridgeState | None = Non
             Route("/tools", tools_exec, methods=["POST"]),
             Route("/files/{relpath:path}", serve_workspace_file, methods=["GET"]),
             Route("/file", serve_any_file, methods=["GET"]),
+            Route("/system-prompt", system_prompt_ep, methods=["GET", "POST"]),
             Route("/reset", reset, methods=["POST"]),
             Route("/reload", reload_agent, methods=["POST"]),
             Route("/chat", chat, methods=["POST"]),
