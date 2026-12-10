@@ -595,14 +595,39 @@
       const relSub = norm.replace(/^\.\//, "").split("/").map(encodeURIComponent).join("/");
       push(`${base}/files/${relSub}${tokQ}`);
     }
-    if (baseName && /\.(png|jpe?g|gif|webp|avif|svg|bmp|mp3|wav|m4a|aac|ogg|opus|flac|weba)$/i.test(baseName)) {
+    if (baseName && /\.(png|jpe?g|gif|webp|avif|svg|bmp|ico|heic|heif|tiff?|mp3|wav|m4a|aac|ogg|opus|flac|weba|amr|aiff?|wma|midi?|mka|mp4|m4v|webm|mov|mkv|avi|3gp|ogv)$/i.test(baseName)) {
       push(`${base}/files/${encodeURIComponent(baseName)}${tokQ}`);
     }
     return out;
   }
 
+  function isImagePath(str) {
+    return /\.(png|jpe?g|gif|webp|avif|svg|bmp|ico|heic|heif|tiff?)(\?[^\s)]*)?$/i.test(String(str || "").trim());
+  }
+
   function isAudioPath(str) {
-    return /\.(mp3|wav|m4a|aac|ogg|opus|flac|weba)(\?[^\s)]*)?$/i.test(String(str || "").trim());
+    return /\.(mp3|wav|m4a|aac|ogg|opus|flac|weba|amr|aiff?|wma|midi?|mka)(\?[^\s)]*)?$/i.test(String(str || "").trim());
+  }
+
+  function isVideoPath(str) {
+    return /\.(mp4|m4v|webm|mov|mkv|avi|3gp|ogv)(\?[^\s)]*)?$/i.test(String(str || "").trim());
+  }
+
+  function renderVideoPlayerTag(rawSrc, labelText, opts = {}) {
+    const candidates = resolveImageCandidates(rawSrc, opts);
+    if (!candidates.length) return "";
+    const primary = candidates[0];
+    const fallbacks = candidates.slice(1);
+    const baseName = labelText || String(rawSrc || "").split(/[\\/]/).pop().split("?")[0] || "Video";
+    const safeName = escapeHtml(baseName);
+    const safePrimary = escapeHtml(primary);
+    const fbAttr = fallbacks.length ? ` data-video-fallbacks="${escapeHtml(JSON.stringify(fallbacks))}"` : "";
+    return (
+      `<div class="ag-video-card" data-video-src="${safePrimary}"${fbAttr}>` +
+      `<div class="ag-video-head"><span>${safeName}</span></div>` +
+      `<video class="ag-video-el" controls playsinline preload="metadata"></video>` +
+      `</div>`
+    );
   }
 
   function buildWaveformBarsHtml(seedStr, count = 32) {
@@ -899,6 +924,12 @@
       if (isAudioPath(code) && opts.nodeBase) {
         const audioHtml = renderAudioPillTag(code, "", opts);
         codeSpans.push(audioHtml || renderFilePill(code));
+      } else if (isVideoPath(code) && opts.nodeBase) {
+        const videoHtml = renderVideoPlayerTag(code, "", opts);
+        codeSpans.push(videoHtml || renderFilePill(code));
+      } else if (isImagePath(code) && opts.nodeBase) {
+        const imgHtml = renderInlineImageTag(code, code, opts);
+        codeSpans.push(imgHtml || renderFilePill(code));
       } else if (looksLikeFile(code)) {
         codeSpans.push(renderFilePill(code));
       } else {
@@ -923,15 +954,19 @@
       return stashHtml(imgHtml);
     });
 
-    // 2. Markdown links: [label](url) — render filetype pills, audio pills, & inline previews for images
+    // 2. Markdown links: [label](url) — render filetype pills, audio/video players, & inline previews for images
     out = out.replace(/\[([^\]]+)\]\(([^\s)]+)\)/g, (match, label, rawUrl) => {
       const unesc = rawUrl.replace(/&amp;/g, "&");
       if (isAudioPath(unesc)) {
         const audioHtml = renderAudioPillTag(unesc, label, opts);
         if (audioHtml) return stashHtml(audioHtml);
       }
+      if (isVideoPath(unesc)) {
+        const videoHtml = renderVideoPlayerTag(unesc, label, opts);
+        if (videoHtml) return stashHtml(videoHtml);
+      }
       if (!/^(?:https?:\/\/|file:\/\/)/i.test(unesc)) return match;
-      const isImg = /\.(png|jpe?g|gif|webp|avif|svg|bmp)(\?[^\s)]*)?$/i.test(unesc);
+      const isImg = isImagePath(unesc);
       if (isImg) {
         const imgHtml = renderInlineImageTag(unesc, label, opts);
         if (imgHtml) {
@@ -953,10 +988,19 @@
 
     // 3. Bare audio URLs / workspace audio paths
     out = out.replace(
-      /(^|[\s(])((?:https?:\/\/|file:\/\/\/|\/workspace\/|[A-Za-z0-9_.\-/]*\/)?[A-Za-z0-9_.\-]+\.(?:mp3|wav|m4a|aac|ogg|opus|flac|weba)(?:\?[^\s<)]*)?)/gi,
+      /(^|[\s(])((?:https?:\/\/|file:\/\/\/|\/workspace\/|[A-Za-z0-9_.\-/]*\/)?[A-Za-z0-9_.\-]+\.(?:mp3|wav|m4a|aac|ogg|opus|flac|weba|amr|aiff?|wma|midi?|mka)(?:\?[^\s<)]*)?)/gi,
       (match, lead, url) => {
         const audioHtml = renderAudioPillTag(url.replace(/&amp;/g, "&"), "", opts);
         return audioHtml ? lead + stashHtml(audioHtml) : match;
+      }
+    );
+
+    // 3b. Bare video URLs / workspace video paths
+    out = out.replace(
+      /(^|[\s(])((?:https?:\/\/|file:\/\/\/|\/workspace\/|[A-Za-z0-9_.\-/]*\/)?[A-Za-z0-9_.\-]+\.(?:mp4|m4v|webm|mov|mkv|avi|3gp|ogv)(?:\?[^\s<)]*)?)/gi,
+      (match, lead, url) => {
+        const videoHtml = renderVideoPlayerTag(url.replace(/&amp;/g, "&"), "", opts);
+        return videoHtml ? lead + stashHtml(videoHtml) : match;
       }
     );
 
@@ -3152,6 +3196,13 @@
           }
           loadingPromise = (async () => {
             for (const u of allUrls) {
+              const canStreamDirect = this.fullPage || (/^https?:\/\//i.test(u) && !u.includes("localhost") && !u.includes("127.0.0.1"));
+              if (canStreamDirect) {
+                resolvedSrc = u;
+                audio.src = u;
+                audio.load();
+                return u;
+              }
               const blobUrl = await this._fetchMediaBlobUrl(u);
               if (blobUrl) {
                 resolvedSrc = blobUrl;
@@ -3298,6 +3349,35 @@
         };
         track?.addEventListener("pointerup", endScrub);
         track?.addEventListener("pointercancel", endScrub);
+      }
+
+      const videoCards = box.querySelectorAll(".ag-video-card");
+      for (const card of videoCards) {
+        if (card.dataset.agVideoBound === "1") continue;
+        card.dataset.agVideoBound = "1";
+        const video = card.querySelector("video.ag-video-el");
+        const primarySrc = card.dataset.videoSrc || "";
+        let fallbacks = [];
+        try {
+          if (card.dataset.videoFallbacks) fallbacks = JSON.parse(card.dataset.videoFallbacks);
+        } catch {}
+        const allUrls = [primarySrc, ...fallbacks].filter(Boolean);
+        if (video && allUrls.length) {
+          const direct = allUrls.find((u) => this.fullPage || (/^https?:\/\//i.test(u) && !u.includes("localhost") && !u.includes("127.0.0.1")));
+          if (direct) {
+            video.src = direct;
+          } else {
+            (async () => {
+              for (const u of allUrls) {
+                const dataUrl = await this._proxyFetchMedia(u);
+                if (dataUrl) {
+                  video.src = dataUrl;
+                  break;
+                }
+              }
+            })();
+          }
+        }
       }
     }
 

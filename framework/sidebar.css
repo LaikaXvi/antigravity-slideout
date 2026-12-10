@@ -2881,6 +2881,37 @@
   transform: translate(-50%, -50%) scale(1.25);
 }
 
+/* ── Inline Video Player Card ──────────────────────────────────────── */
+.ag-video-card {
+  margin: 6px 0;
+  padding: 8px;
+  border-radius: 12px;
+  background: rgba(20, 24, 33, 0.86);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--ag-border);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+  max-width: 100%;
+}
+
+.ag-video-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 11px;
+  color: var(--ag-text);
+  font-weight: 600;
+}
+
+.ag-video-el {
+  width: 100%;
+  max-height: 280px;
+  border-radius: 8px;
+  background: #000;
+  display: block;
+}
+
 @keyframes agFadeIn {
   from { opacity: 0; }
   to { opacity: 1; }
