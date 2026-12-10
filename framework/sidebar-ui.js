@@ -1204,7 +1204,8 @@
         tag: tagForUserId(initialUid),
         name: "",
         color: USER_COLOR_PALETTE[0],
-        groupMode: false,
+        avatar: "",
+        groupMode: true,
         mentionOnly: false,
       };
       this.nodeUsers = [];
@@ -1259,6 +1260,8 @@
           id: uid,
           tag: /^\d{4}$/.test(String(saved.agUserProfile.tag || "")) ? String(saved.agUserProfile.tag) : tagForUserId(uid),
           name: cleanBaseUsername(saved.agUserProfile.name),
+          avatar: typeof saved.agUserProfile.avatar === "string" ? saved.agUserProfile.avatar : "",
+          groupMode: true,
         };
         this.userProfile.color = colorForUserId(this.userProfile.id, this.userProfile.color);
       } else {
@@ -1421,6 +1424,10 @@
                 <div class="ag-auth-gate-sub">Sign in or create an account to continue</div>
               </div>
             </div>
+            <div class="ag-auth-mode-tabs">
+              <button type="button" class="ag-btn ag-btn-primary" id="agGateModeLoginBtn">Sign In</button>
+              <button type="button" class="ag-btn" id="agGateModeRegisterBtn">Create Account</button>
+            </div>
             <div class="ag-field">
               <label for="agGateUserInput">Email</label>
               <input id="agGateUserInput" type="email" maxlength="120" placeholder="you@example.com" autocomplete="email" />
@@ -1429,13 +1436,17 @@
               <label for="agGatePassInput">Password</label>
               <input id="agGatePassInput" type="password" placeholder="At least 6 characters" autocomplete="current-password" />
             </div>
+            <div class="ag-field" id="agGateUsernameField" hidden>
+              <label for="agGateUsernameInput">Username (static — cannot be changed later)</label>
+              <input id="agGateUsernameInput" type="text" maxlength="27" placeholder="Choose a permanent username" autocomplete="username" />
+            </div>
             <div class="ag-share-row">
               <button type="button" class="ag-btn ag-btn-primary" id="agGateLoginBtn">Sign In</button>
-              <button type="button" class="ag-btn" id="agGateRegisterBtn">Create Account</button>
+              <button type="button" class="ag-btn ag-btn-primary" id="agGateRegisterBtn" hidden>Create Account</button>
             </div>
             <div class="ag-auth-status" id="agGateStatus"></div>
             <div class="ag-share-qr-hint" style="text-align:left">
-              Your UserID, 4-digit tag, color, and settings sync across all your devices automatically.
+              Your static username, 4-digit tag, avatar, accent color, and settings sync across devices.
             </div>
           </div>
         </div>
@@ -1536,6 +1547,10 @@
                     <span class="ag-role-pill" id="agAuthRoleBadge" hidden>MEMBER</span>
                   </div>
                   <div id="agAuthSignedOut">
+                    <div class="ag-auth-mode-tabs">
+                      <button type="button" class="ag-btn ag-btn-primary" id="agAuthModeLoginBtn">Sign In</button>
+                      <button type="button" class="ag-btn" id="agAuthModeRegisterBtn">Create Account</button>
+                    </div>
                     <div class="ag-field">
                       <label for="agAuthUserInput">Email</label>
                       <input id="agAuthUserInput" type="email" maxlength="120" placeholder="you@example.com" autocomplete="email" />
@@ -1544,12 +1559,16 @@
                       <label for="agAuthPassInput">Password</label>
                       <input id="agAuthPassInput" type="password" placeholder="At least 6 characters" autocomplete="current-password" />
                     </div>
+                    <div class="ag-field" id="agAuthUsernameField" style="margin-top:6px" hidden>
+                      <label for="agAuthUsernameInput">Username (static — cannot be changed later)</label>
+                      <input id="agAuthUsernameInput" type="text" maxlength="27" placeholder="Choose a permanent username" autocomplete="username" />
+                    </div>
                     <div class="ag-share-row" style="margin-top:8px">
                       <button type="button" class="ag-btn ag-btn-primary" id="agAuthLoginBtn">Sign In</button>
-                      <button type="button" class="ag-btn" id="agAuthRegisterBtn">Create Account</button>
+                      <button type="button" class="ag-btn ag-btn-primary" id="agAuthRegisterBtn" hidden>Create Account</button>
                     </div>
                     <div class="ag-share-qr-hint" style="text-align:left;margin-top:6px">
-                      Sign in with Firebase to sync your UserID, #XXXX tag &amp; theme across devices.
+                      Sign in with Firebase to sync your static username, #XXXX tag, avatar, accent color &amp; theme across devices.
                     </div>
                   </div>
                   <div id="agAuthSignedIn" hidden>
@@ -1570,19 +1589,32 @@
                   <div class="ag-user-roster" id="agAccountRolesList"></div>
                 </div>
                 <div class="ag-field">
-                  <label for="agProfileNameInput">Display Username</label>
-                  <input id="agProfileNameInput" type="text" maxlength="27" placeholder="Enter a username" />
-                  <div class="ag-share-qr-hint" id="agProfileIdMeta" style="text-align:left">Tag: #0000 · ID: —</div>
+                  <label>Username (static)</label>
+                  <div class="ag-static-username-box">
+                    <div class="ag-static-username-val" id="agProfileStaticName">Client#0000</div>
+                    <div class="ag-share-qr-hint" id="agProfileIdMeta" style="text-align:left">Placeholder tag until you create an account</div>
+                  </div>
                 </div>
                 <div class="ag-field">
-                  <label>Sender Color (used in group chats)</label>
+                  <label>Profile Picture</label>
+                  <div class="ag-profile-pic-row">
+                    <div id="agProfileAvatarPreview"></div>
+                    <div class="ag-profile-pic-actions">
+                      <div class="ag-share-row">
+                        <button type="button" class="ag-btn" id="agAvatarPickBtn">Choose Photo</button>
+                        <button type="button" class="ag-btn" id="agAvatarRemoveBtn" hidden>Remove</button>
+                        <input id="agAvatarFileInput" type="file" accept="image/*" hidden />
+                      </div>
+                      <div class="ag-share-qr-hint" style="text-align:left">Displayed with your accent color ring in group chats.</div>
+                    </div>
+                  </div>
+                </div>
+                <div class="ag-field">
+                  <label for="agProfileColorHexInput">Profile Accent Color (avatar ring &amp; typing indicator)</label>
                   <div class="ag-user-swatches" id="agUserColorSwatches"></div>
+                  <input id="agProfileColorHexInput" type="text" maxlength="7" placeholder="#8AB4F8" style="margin-top:6px" />
                 </div>
                 <div class="ag-toggles">
-                  <label class="ag-check">
-                    <input type="checkbox" id="agGroupModeCheck" />
-                    <span>Group chat mode (show names &amp; share room)</span>
-                  </label>
                   <label class="ag-check">
                     <input type="checkbox" id="agMentionOnlyCheck" />
                     <span>Require <code>@agy</code> or <code>@ai</code> to summon AI in group chats</span>
@@ -1784,6 +1816,7 @@
 
         <footer class="ag-composer-wrap">
           <div class="ag-slash-menu" id="agSlashMenu" hidden></div>
+          <div class="ag-typing-bar" id="agTypingBar" aria-live="polite"></div>
           <div class="ag-composer-card" id="agComposerCard">
             <div class="ag-attach-row" id="agAttachPillRow" hidden></div>
 
@@ -1864,13 +1897,22 @@
         subProfile: $("#agSubProfile"),
         subBackend: $("#agSubBackend"),
         subTheme: $("#agSubTheme"),
-        profileNameInput: $("#agProfileNameInput"),
+        profileStaticName: $("#agProfileStaticName"),
         profileIdMeta: $("#agProfileIdMeta"),
+        profileAvatarPreview: $("#agProfileAvatarPreview"),
+        avatarPickBtn: $("#agAvatarPickBtn"),
+        avatarRemoveBtn: $("#agAvatarRemoveBtn"),
+        avatarFileInput: $("#agAvatarFileInput"),
+        profileColorHexInput: $("#agProfileColorHexInput"),
         authRoleBadge: $("#agAuthRoleBadge"),
         authSignedOut: $("#agAuthSignedOut"),
         authSignedIn: $("#agAuthSignedIn"),
+        authModeLoginBtn: $("#agAuthModeLoginBtn"),
+        authModeRegisterBtn: $("#agAuthModeRegisterBtn"),
         authUserInput: $("#agAuthUserInput"),
         authPassInput: $("#agAuthPassInput"),
+        authUsernameField: $("#agAuthUsernameField"),
+        authUsernameInput: $("#agAuthUsernameInput"),
         authLoginBtn: $("#agAuthLoginBtn"),
         authRegisterBtn: $("#agAuthRegisterBtn"),
         authSignedInLine: $("#agAuthSignedInLine"),
@@ -1884,15 +1926,18 @@
         authGate: $("#agAuthGate"),
         gateCloseBtn: $("#agGateCloseBtn"),
         gateNodeStatus: $("#agGateNodeStatus"),
+        gateModeLoginBtn: $("#agGateModeLoginBtn"),
+        gateModeRegisterBtn: $("#agGateModeRegisterBtn"),
         gateUserInput: $("#agGateUserInput"),
         gatePassInput: $("#agGatePassInput"),
+        gateUsernameField: $("#agGateUsernameField"),
+        gateUsernameInput: $("#agGateUsernameInput"),
         gateLoginBtn: $("#agGateLoginBtn"),
         gateRegisterBtn: $("#agGateRegisterBtn"),
         gateStatus: $("#agGateStatus"),
         gatePairInput: $("#agGatePairInput"),
         gatePairBtn: $("#agGatePairBtn"),
         userColorSwatches: $("#agUserColorSwatches"),
-        groupModeCheck: $("#agGroupModeCheck"),
         mentionOnlyCheck: $("#agMentionOnlyCheck"),
         saveProfileBtn: $("#agSaveProfileBtn"),
         refreshUsersBtn: $("#agRefreshUsersBtn"),
@@ -1945,6 +1990,7 @@
         denyBtn: $("#agDenyBtn"),
         allowBtn: $("#agAllowBtn"),
         composerCard: $("#agComposerCard"),
+        typingBar: $("#agTypingBar"),
         slashMenu: $("#agSlashMenu"),
         attachPillRow: $("#agAttachPillRow"),
         fileAttachBtn: $("#agFileAttachBtn"),
@@ -2366,10 +2412,29 @@
         this._syncComposerHeight();
         this._updateSlashMenu(els.input.value);
         this._persistComposerDraft(false);
+        if (this._typingClearTimer) {
+          clearTimeout(this._typingClearTimer);
+          this._typingClearTimer = null;
+        }
+        const trimmed = (els.input.value || "").trim();
+        if (trimmed && !trimmed.startsWith("/")) {
+          this._reportLocalTyping(true);
+          this._typingClearTimer = setTimeout(() => {
+            this._typingClearTimer = null;
+            this._reportLocalTyping(false);
+          }, 4000);
+        } else {
+          this._reportLocalTyping(false);
+        }
       });
 
       els.input.addEventListener("blur", () => {
         this._persistComposerDraft(true);
+        if (this._typingClearTimer) {
+          clearTimeout(this._typingClearTimer);
+          this._typingClearTimer = null;
+        }
+        this._reportLocalTyping(false);
       });
 
       els.input.addEventListener("keydown", (e) => {
@@ -3813,20 +3878,164 @@
       return formatTaggedUsername(p.name, p.tag, p.id);
     }
 
+    _renderAvatarRingHtml(displayName, colorHex, avatarUrl, sizeClass = "ag-avatar-sm") {
+      const col = /^#[0-9a-fA-F]{6}$/.test(String(colorHex || "").trim())
+        ? String(colorHex).trim()
+        : colorForUserId(displayName || "Client");
+      const base = String(displayName || "Client").split("#")[0].trim();
+      const initial = (base[0] || "C").toUpperCase();
+      const av = String(avatarUrl || "").trim();
+      const validAv =
+        av &&
+        av.length <= 140000 &&
+        (/^(?:data:image\/|https?:\/\/)/i.test(av));
+      const inner = validAv
+        ? `<img src="${escapeHtml(av)}" alt="" />`
+        : escapeHtml(initial);
+      return `<span class="ag-avatar-ring ${sizeClass}" style="--avatar-accent:${escapeHtml(col)}"><span class="ag-avatar-inner">${inner}</span></span>`;
+    }
+
+    _encodeAvatarFile(file) {
+      return new Promise((resolve, reject) => {
+        if (!file || !file.type?.startsWith("image/")) {
+          reject(new Error("Please choose an image file."));
+          return;
+        }
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("Could not read image."));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => reject(new Error("Could not decode image."));
+          img.onload = () => {
+            const side = Math.min(img.width, img.height);
+            const sx = Math.floor((img.width - side) / 2);
+            const sy = Math.floor((img.height - side) / 2);
+            const canvas = document.createElement("canvas");
+            canvas.width = 160;
+            canvas.height = 160;
+            const ctx = canvas.getContext("2d");
+            ctx.drawImage(img, sx, sy, side, side, 0, 0, 160, 160);
+            resolve(canvas.toDataURL("image/jpeg", 0.82));
+          };
+          img.src = String(reader.result || "");
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    _setAuthFormMode(isRegister, fromGate = false) {
+      const { els } = this;
+      if (fromGate) {
+        this._gateRegisterMode = Boolean(isRegister);
+        if (els?.gateModeLoginBtn) els.gateModeLoginBtn.classList.toggle("ag-btn-primary", !isRegister);
+        if (els?.gateModeRegisterBtn) els.gateModeRegisterBtn.classList.toggle("ag-btn-primary", Boolean(isRegister));
+        if (els?.gateUsernameField) els.gateUsernameField.hidden = !isRegister;
+        if (els?.gateLoginBtn) els.gateLoginBtn.hidden = Boolean(isRegister);
+        if (els?.gateRegisterBtn) els.gateRegisterBtn.hidden = !isRegister;
+      } else {
+        this._authRegisterMode = Boolean(isRegister);
+        if (els?.authModeLoginBtn) els.authModeLoginBtn.classList.toggle("ag-btn-primary", !isRegister);
+        if (els?.authModeRegisterBtn) els.authModeRegisterBtn.classList.toggle("ag-btn-primary", Boolean(isRegister));
+        if (els?.authUsernameField) els.authUsernameField.hidden = !isRegister;
+        if (els?.authLoginBtn) els.authLoginBtn.hidden = Boolean(isRegister);
+        if (els?.authRegisterBtn) els.authRegisterBtn.hidden = !isRegister;
+      }
+    }
+
+    _reportLocalTyping(isTyping) {
+      if (this.config.adapter !== "http" || !this.conversationId) return;
+      const base = this._nodeBaseUrl();
+      if (!base) return;
+      const now = Date.now();
+      if (isTyping && this._lastTypingSentState && now - (this._lastTypingSentMs || 0) < 1800) return;
+      if (!isTyping && !this._lastTypingSentState) return;
+      this._lastTypingSentState = Boolean(isTyping);
+      this._lastTypingSentMs = now;
+
+      const uid = this.userProfile?.id || makeUserId();
+      const tag = /^\d{4}$/.test(String(this.userProfile?.tag || "")) ? String(this.userProfile.tag) : tagForUserId(uid);
+      const taggedName = this._getTaggedUsername() || `Client#${tag}`;
+      const headers = { "Content-Type": "application/json" };
+      if (this.config.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
+      this._proxyFetch(`${base}/typing`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          conversationId: this.conversationId,
+          isTyping: Boolean(isTyping),
+          sender: {
+            id: uid,
+            tag,
+            name: taggedName,
+            color: colorForUserId(uid, this.userProfile?.color),
+            avatar: this.userProfile?.avatar || "",
+          },
+        }),
+      }).catch(() => {});
+    }
+
+    _updateTypingIndicator(peers) {
+      const bar = this.els?.typingBar;
+      if (!bar) return;
+      const myId = this.userProfile?.id || "";
+      const active = (Array.isArray(peers) ? peers : []).filter(
+        (p) => p && p.id && p.id !== myId
+      );
+      if (!active.length) {
+        bar.classList.remove("ag-visible");
+        return;
+      }
+      const lead = active[0];
+      const leadCol = colorForUserId(lead.id, lead.color);
+      const leadName = lead.name || `Client#${tagForUserId(lead.id)}`;
+      bar.style.setProperty("--typing-accent", leadCol);
+      let labelHtml = "";
+      if (active.length === 1) {
+        labelHtml = `<strong style="color:${escapeHtml(leadCol)}">${escapeHtml(leadName)}</strong> is typing`;
+      } else if (active.length === 2) {
+        const second = active[1];
+        const secCol = colorForUserId(second.id, second.color);
+        const secName = second.name || `Client#${tagForUserId(second.id)}`;
+        labelHtml =
+          `<strong style="color:${escapeHtml(leadCol)}">${escapeHtml(leadName)}</strong> and ` +
+          `<strong style="color:${escapeHtml(secCol)}">${escapeHtml(secName)}</strong> are typing`;
+      } else {
+        labelHtml =
+          `<strong style="color:${escapeHtml(leadCol)}">${escapeHtml(leadName)}</strong> and ` +
+          `${active.length - 1} others are typing`;
+      }
+      bar.innerHTML =
+        this._renderAvatarRingHtml(leadName, leadCol, lead.avatar || "", "ag-avatar-xs") +
+        `<span class="ag-typing-text">${labelHtml}</span>` +
+        `<span class="ag-typing-dots" aria-hidden="true"><span class="ag-typing-dot"></span><span class="ag-typing-dot"></span><span class="ag-typing-dot"></span></span>`;
+      bar.classList.add("ag-visible");
+    }
+
     _syncProfileUI() {
       const { els } = this;
       const p = this.userProfile || {};
       const col = colorForUserId(p.id, p.color);
       const tag = /^\d{4}$/.test(String(p.tag || "")) ? String(p.tag) : tagForUserId(p.id);
-      if (els?.profileNameInput && document.activeElement !== els.profileNameInput) {
-        els.profileNameInput.value = p.name || "";
+      const label = this._getTaggedUsername() || `Client#${tag}`;
+      const signedIn = Boolean(this.authSession?.sessionToken && this.authSession?.account);
+      if (els?.profileStaticName) {
+        els.profileStaticName.textContent = label;
+        els.profileStaticName.style.color = col;
       }
       if (els?.profileIdMeta) {
-        const curInput = els.profileNameInput ? els.profileNameInput.value : p.name;
-        const preview = formatTaggedUsername(curInput, tag, p.id) || `Client#${tag}`;
-        els.profileIdMeta.textContent = `Tag: ${preview} · ID: ${p.id || "—"}`;
+        els.profileIdMeta.textContent = signedIn
+          ? `Static account username · ID: ${p.id || "—"}`
+          : `Placeholder tag until you create an account · ID: ${p.id || "—"}`;
       }
-      if (els?.groupModeCheck) els.groupModeCheck.checked = Boolean(p.groupMode);
+      if (els?.profileAvatarPreview) {
+        els.profileAvatarPreview.innerHTML = this._renderAvatarRingHtml(label, col, p.avatar || "", "ag-avatar-lg");
+      }
+      if (els?.avatarRemoveBtn) {
+        els.avatarRemoveBtn.hidden = !p.avatar;
+      }
+      if (els?.profileColorHexInput && document.activeElement !== els.profileColorHexInput) {
+        els.profileColorHexInput.value = col;
+      }
       if (els?.mentionOnlyCheck) els.mentionOnlyCheck.checked = Boolean(p.mentionOnly);
       if (els?.userColorSwatches) {
         els.userColorSwatches.querySelectorAll(".ag-user-swatch").forEach((b) => {
@@ -3834,8 +4043,7 @@
         });
       }
       if (els?.subProfile) {
-        const label = this._getTaggedUsername() || `Client#${tag}`;
-        els.subProfile.textContent = p.groupMode ? `${label} · Group mode on` : label;
+        els.subProfile.textContent = label;
       }
     }
 
@@ -3852,13 +4060,38 @@
           this._syncProfileUI();
         });
       }
-      els?.profileNameInput?.addEventListener("input", () => {
-        if (els.profileIdMeta) {
-          const tag = this.userProfile?.tag || tagForUserId(this.userProfile?.id);
-          const preview = formatTaggedUsername(els.profileNameInput.value, tag, this.userProfile?.id) || `Client#${tag}`;
-          els.profileIdMeta.textContent = `Tag: ${preview} · ID: ${this.userProfile?.id || "—"}`;
+      els?.profileColorHexInput?.addEventListener("input", () => {
+        const val = (els.profileColorHexInput.value || "").trim();
+        if (/^#[0-9a-fA-F]{6}$/.test(val)) {
+          this.userProfile.color = val;
+          this._syncProfileUI();
         }
       });
+      els?.avatarPickBtn?.addEventListener("click", () => {
+        els.avatarFileInput?.click();
+      });
+      els?.avatarFileInput?.addEventListener("change", async () => {
+        const f = els.avatarFileInput?.files?.[0];
+        if (els.avatarFileInput) els.avatarFileInput.value = "";
+        if (!f) return;
+        try {
+          const dataUrl = await this._encodeAvatarFile(f);
+          this.userProfile.avatar = dataUrl;
+          await this._saveUserProfile();
+        } catch (err) {
+          this._setAuthStatus(err?.message || "Failed to load profile picture.", "err");
+        }
+      });
+      els?.avatarRemoveBtn?.addEventListener("click", async () => {
+        this.userProfile.avatar = "";
+        await this._saveUserProfile();
+      });
+
+      els?.authModeLoginBtn?.addEventListener("click", () => this._setAuthFormMode(false, false));
+      els?.authModeRegisterBtn?.addEventListener("click", () => this._setAuthFormMode(true, false));
+      els?.gateModeLoginBtn?.addEventListener("click", () => this._setAuthFormMode(false, true));
+      els?.gateModeRegisterBtn?.addEventListener("click", () => this._setAuthFormMode(true, true));
+
       els?.saveProfileBtn?.addEventListener("click", () => this._saveUserProfile());
       els?.refreshUsersBtn?.addEventListener("click", () => this._refreshNodeUsers());
       els?.authLoginBtn?.addEventListener("click", () => this._doAuth("login", false));
@@ -3868,7 +4101,13 @@
       els?.gatePassInput?.addEventListener("keydown", (e) => {
         if (e.key === "Enter") {
           e.preventDefault();
-          this._doAuth("login", true);
+          this._doAuth(this._gateRegisterMode ? "register" : "login", true);
+        }
+      });
+      els?.gateUsernameInput?.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          this._doAuth("register", true);
         }
       });
       els?.gateCloseBtn?.addEventListener("click", () => this.close());
@@ -3888,11 +4127,6 @@
         const sel = e.target.closest("[data-role-account]");
         if (sel) this._setAccountRole(sel.dataset.roleAccount, sel.value);
       });
-      els?.groupModeCheck?.addEventListener("change", () => {
-        this.userProfile.groupMode = els.groupModeCheck.checked;
-        this.storage.set({ agUserProfile: this.userProfile }).catch(() => {});
-        this._syncProfileUI();
-      });
       els?.mentionOnlyCheck?.addEventListener("change", () => {
         this.userProfile.mentionOnly = els.mentionOnlyCheck.checked;
         this.storage.set({ agUserProfile: this.userProfile }).catch(() => {});
@@ -3906,39 +4140,33 @@
 
     async _saveUserProfile() {
       const { els } = this;
-      const name = cleanBaseUsername(els?.profileNameInput?.value || "");
       const uid = this.userProfile.id || makeUserId();
       const tag = /^\d{4}$/.test(String(this.userProfile.tag || "")) ? String(this.userProfile.tag) : tagForUserId(uid);
+      const typedHex = (els?.profileColorHexInput?.value || "").trim();
+      const finalColor = /^#[0-9a-fA-F]{6}$/.test(typedHex)
+        ? typedHex
+        : colorForUserId(uid, this.userProfile.color);
+      // Username remains static (from account or Client#tag placeholder)
+      const staticName = cleanBaseUsername(
+        this.authSession?.account?.username || this.userProfile.name || ""
+      );
       this.userProfile = {
         ...this.userProfile,
         id: uid,
         tag,
-        name,
-        color: colorForUserId(uid, this.userProfile.color),
-        groupMode: Boolean(els?.groupModeCheck?.checked),
+        name: staticName,
+        color: finalColor,
+        avatar: this.userProfile.avatar || "",
+        groupMode: true,
         mentionOnly: Boolean(els?.mentionOnlyCheck?.checked),
       };
       await this.storage.set({ agUserProfile: this.userProfile });
       this._syncProfileUI();
       this._renderMessages();
 
-      const base = this._nodeBaseUrl();
-      if (this.config.adapter === "http" && base) {
-        try {
-          const headers = { "Content-Type": "application/json" };
-          if (this.config.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
-          await this._proxyFetch(`${base}/users/profile`, {
-            method: "POST",
-            headers,
-            body: JSON.stringify({
-              id: this.userProfile.id,
-              tag: this.userProfile.tag,
-              name: this._getTaggedUsername() || `Client#${this.userProfile.tag}`,
-              color: this.userProfile.color,
-            }),
-          });
-          await this._refreshNodeUsers();
-        } catch {}
+      const synced = await this._syncProfileToNode(true);
+      if (synced) {
+        await this._refreshNodeUsers().catch(() => {});
       }
       if (this.authSession?.sessionToken) {
         await this._pushSettingsToAccount(false);
@@ -3946,6 +4174,34 @@
       if (els?.settingsStatus) {
         els.settingsStatus.textContent = "Profile saved";
         els.settingsStatus.classList.remove("ag-error");
+      }
+    }
+
+    async _syncProfileToNode(force = false) {
+      const base = this._nodeBaseUrl();
+      if (this.config.adapter !== "http" || !base) return false;
+      const now = Date.now();
+      if (!force && now - (this._lastProfileSyncMs || 0) < 25000) return false;
+      this._lastProfileSyncMs = now;
+      try {
+        const uid = this.userProfile?.id || makeUserId();
+        const tag = /^\d{4}$/.test(String(this.userProfile?.tag || "")) ? String(this.userProfile.tag) : tagForUserId(uid);
+        const headers = { "Content-Type": "application/json" };
+        if (this.config.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
+        await this._proxyFetch(`${base}/users/profile`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            id: uid,
+            tag,
+            name: this._getTaggedUsername() || `Client#${tag}`,
+            color: colorForUserId(uid, this.userProfile?.color),
+            avatar: this.userProfile?.avatar || "",
+          }),
+        });
+        return true;
+      } catch {
+        return false;
       }
     }
 
@@ -3975,7 +4231,8 @@
         tag,
         name: cleanBaseUsername(acc.username || acc.displayName || this.userProfile.name),
         color: colorForUserId(uid, acc.color || this.userProfile.color),
-        groupMode: typeof s.groupMode === "boolean" ? s.groupMode : this.userProfile.groupMode,
+        avatar: typeof acc.avatar === "string" && acc.avatar ? acc.avatar : (this.userProfile.avatar || ""),
+        groupMode: true,
         mentionOnly: typeof s.mentionOnly === "boolean" ? s.mentionOnly : this.userProfile.mentionOnly,
       };
       if (s.theme && typeof s.theme === "object") {
@@ -3986,6 +4243,7 @@
       this.storage.set({ agUserProfile: this.userProfile }).catch(() => {});
       this._syncProfileUI();
       this._renderMessages();
+      this._syncProfileToNode(true).catch(() => {});
     }
 
     _renderAuthUI() {
@@ -4034,6 +4292,7 @@
       const username = cleanBaseUsername(str("username", email.split("@")[0] || "Client")) || "Client";
       const displayName = str("displayName", `${username}#${tag}`);
       const color = str("color", colorForUserId(uid));
+      const avatar = str("avatar", "");
       const role = str("role", "member").toLowerCase();
       const rawGroups = f?.groups?.arrayValue?.values;
       const groups = Array.isArray(rawGroups) ? rawGroups.map((v) => v?.stringValue).filter(Boolean) : ["members"];
@@ -4045,7 +4304,7 @@
         role === "developer" || role === "owner"
           ? ["chat", "execute_tools", "manage_users", "manage_roles", "host_controls"]
           : ["chat"];
-      return { id: uid, tag, username, displayName, email, color, role, groups, permissions: perms, settings };
+      return { id: uid, tag, username, displayName, email, color, avatar, role, groups, permissions: perms, settings };
     }
 
     async _fbRefreshIdToken() {
@@ -4077,7 +4336,7 @@
       return true;
     }
 
-    async _fbLoadOrCreateUserDoc(uid, email, idToken, isSignUp = false) {
+    async _fbLoadOrCreateUserDoc(uid, email, idToken, isSignUp = false, chosenUsername = "") {
       const docUrl = `${FB_FS_BASE}/users/${encodeURIComponent(uid)}`;
       const headers = { Authorization: `Bearer ${idToken}` };
       try {
@@ -4087,10 +4346,12 @@
         }
         if (getRes?.status === 404 || isSignUp) {
           const tag = tagForUserId(uid);
-          const username = cleanBaseUsername(this.userProfile?.name || email.split("@")[0] || "Client") || "Client";
+          const username =
+            cleanBaseUsername(chosenUsername || this.userProfile?.name || email.split("@")[0] || "Client") || "Client";
           const color = colorForUserId(uid, this.userProfile?.color);
+          const avatar = this.userProfile?.avatar || "";
           const settingsObj = {
-            groupMode: Boolean(this.userProfile?.groupMode),
+            groupMode: true,
             mentionOnly: Boolean(this.userProfile?.mentionOnly),
             theme: this._getThemeConfig(),
           };
@@ -4102,6 +4363,7 @@
               displayName: { stringValue: `${username}#${tag}` },
               email: { stringValue: email || "" },
               color: { stringValue: color },
+              avatar: { stringValue: avatar },
               role: { stringValue: "member" },
               groups: { arrayValue: { values: [{ stringValue: "members" }] } },
               settingsJson: { stringValue: JSON.stringify(settingsObj) },
@@ -4119,7 +4381,8 @@
         }
       } catch {}
       const tag = tagForUserId(uid);
-      const username = cleanBaseUsername(this.userProfile?.name || email.split("@")[0] || "Client") || "Client";
+      const username =
+        cleanBaseUsername(chosenUsername || this.userProfile?.name || email.split("@")[0] || "Client") || "Client";
       return {
         id: uid,
         tag,
@@ -4127,6 +4390,7 @@
         displayName: `${username}#${tag}`,
         email,
         color: colorForUserId(uid, this.userProfile?.color),
+        avatar: this.userProfile?.avatar || "",
         role: "member",
         groups: ["members"],
         permissions: ["chat"],
@@ -4173,14 +4437,21 @@
     async _doAuth(mode, fromGate = false) {
       const uEl = fromGate ? this.els?.gateUserInput : this.els?.authUserInput;
       const pEl = fromGate ? this.els?.gatePassInput : this.els?.authPassInput;
+      const nameEl = fromGate ? this.els?.gateUsernameInput : this.els?.authUsernameInput;
       const email = (uEl?.value || "").trim();
       const password = pEl?.value || "";
+      const chosenUsername = mode === "register" ? cleanBaseUsername(nameEl?.value || "") : "";
       if (!email || !email.includes("@")) {
         this._setAuthStatus("Enter a valid email address.", "err");
         return;
       }
       if (password.length < 6) {
         this._setAuthStatus("Password must be at least 6 characters.", "err");
+        return;
+      }
+      if (mode === "register" && chosenUsername.length < 2) {
+        this._setAuthStatus("Enter a static username (at least 2 characters).", "err");
+        nameEl?.focus();
         return;
       }
       this._setAuthStatus(mode === "register" ? "Creating Firebase account…" : "Signing in…");
@@ -4202,7 +4473,13 @@
         }
         const uid = data.localId;
         const idToken = data.idToken;
-        const acc = await this._fbLoadOrCreateUserDoc(uid, data.email || email, idToken, mode === "register");
+        const acc = await this._fbLoadOrCreateUserDoc(
+          uid,
+          data.email || email,
+          idToken,
+          mode === "register",
+          chosenUsername
+        );
         this.authSession = {
           sessionToken: idToken,
           refreshToken: data.refreshToken || "",
@@ -4211,8 +4488,10 @@
         };
         await this.storage.set({ agAuthSession: this.authSession });
         if (pEl) pEl.value = "";
+        if (nameEl) nameEl.value = "";
         this._applyAccountToLocal(acc);
         this._renderAuthUI();
+        await this._saveUserProfile();
         this._refreshModels().catch(() => {});
         this._syncNodeConversations().catch(() => {});
         await this._refreshNodeUsers();
@@ -4229,15 +4508,13 @@
       if (!this.authSession?.sessionToken || !this.authSession?.account?.id) return;
       await this._fbEnsureFreshToken();
       const uid = this.authSession.account.id;
-      const tag = this.userProfile.tag || tagForUserId(uid);
-      const username = cleanBaseUsername(this.userProfile.name || this.authSession.account.username || "Client") || "Client";
-      const displayName = `${username}#${tag}`;
       const settingsObj = {
-        groupMode: Boolean(this.userProfile.groupMode),
+        groupMode: true,
         mentionOnly: Boolean(this.userProfile.mentionOnly),
         theme: this._getThemeConfig(),
       };
-      const mask = ["username", "displayName", "tag", "color", "settingsJson", "updatedAt"]
+      // Username & tag remain static after account creation; sync only color, avatar, and settings
+      const mask = ["color", "avatar", "settingsJson", "updatedAt"]
         .map((f) => `updateMask.fieldPaths=${encodeURIComponent(f)}`)
         .join("&");
       try {
@@ -4249,10 +4526,8 @@
           },
           body: JSON.stringify({
             fields: {
-              username: { stringValue: username },
-              displayName: { stringValue: displayName },
-              tag: { stringValue: tag },
               color: { stringValue: this.userProfile.color || colorForUserId(uid) },
+              avatar: { stringValue: this.userProfile.avatar || "" },
               settingsJson: { stringValue: JSON.stringify(settingsObj) },
               updatedAt: { integerValue: String(Date.now()) },
             },
@@ -4276,6 +4551,7 @@
       this.authSession = { sessionToken: "", refreshToken: "", expiresAt: 0, account: null };
       await this.storage.set({ agAuthSession: this.authSession });
       this._renderAuthUI();
+      this._syncProfileUI();
       this._setAuthStatus("Signed out.");
     }
 
@@ -4303,7 +4579,7 @@
             return (
               `<div class="ag-user-roster-row" title="UserID: ${escapeHtml(a.id || "")}">` +
               `<span class="ag-user-roster-info">` +
-              `<span class="ag-msg-sender-dot" style="background:${escapeHtml(col)}"></span>` +
+              this._renderAvatarRingHtml(a.displayName || a.username, col, a.avatar || "", "ag-avatar-md") +
               `<span class="ag-user-roster-name" style="color:${escapeHtml(col)}">${escapeHtml(a.displayName || a.username)}</span>` +
               `</span>` +
               `<select class="ag-role-select" data-role-account="${escapeHtml(a.id)}">` +
@@ -4380,10 +4656,9 @@
             return (
               `<div class="ag-user-roster-row" title="Client ID: ${escapeHtml(u.id || "")}">` +
               `<span class="ag-user-roster-info">` +
-              `<span class="ag-msg-sender-dot" style="background:${escapeHtml(col)}"></span>` +
+              this._renderAvatarRingHtml(u.name || u.id, col, u.avatar || "", "ag-avatar-md") +
               `<span class="ag-user-roster-name" style="color:${escapeHtml(col)}">${escapeHtml(u.name || u.id)}</span>` +
               (isMe ? `<span class="ag-user-roster-you">(you)</span>` : "") +
-              `<span class="ag-user-roster-you">${escapeHtml(u.id || "")}</span>` +
               `</span>` +
               `<button type="button" class="ag-user-roster-del" data-del-user-id="${escapeHtml(u.id)}" title="Remove user">&times;</button>` +
               `</div>`
@@ -5033,14 +5308,28 @@
           const data = JSON.parse(res.text);
           const conv = data?.conversation;
           if (!conv || !Array.isArray(conv.messages)) return;
+          this._updateTypingIndicator(conv.typing || []);
 
           const serverMsgs = conv.messages;
           const localCount = this.messages.length;
           const serverCount = serverMsgs.length;
           const lastLocal = this.messages[localCount - 1];
           const lastServer = serverMsgs[serverCount - 1];
+          const metaChanged =
+            serverCount === localCount &&
+            serverMsgs.some((sm, i) => {
+              const lm = this.messages[i];
+              return (
+                lm &&
+                sm.role === "user" &&
+                ((sm.senderName || "") !== (lm.senderName || "") ||
+                  (sm.senderColor || "") !== (lm.senderColor || "") ||
+                  (sm.senderAvatar || "") !== (lm.senderAvatar || ""))
+              );
+            });
           const changed =
             serverCount !== localCount ||
+            metaChanged ||
             (lastServer &&
               (!lastLocal ||
                 (lastServer.content || "") !== (lastLocal.content || "") ||
@@ -5052,7 +5341,9 @@
 
           if (changed) {
             await this._applyServerConversation(conv, cid);
-            this._scrollToBottom();
+            if (!metaChanged || serverCount !== localCount) {
+              this._scrollToBottom();
+            }
           }
           if (conv.inProgress) {
             this._startLiveFollow(cid);
@@ -5074,6 +5365,12 @@
         this._remoteSyncTimer = null;
       }
       this._remoteSyncInFlight = false;
+      if (this._typingClearTimer) {
+        clearTimeout(this._typingClearTimer);
+        this._typingClearTimer = null;
+      }
+      this._reportLocalTyping(false);
+      this._updateTypingIndicator([]);
     }
 
     _startLiveFollow(cid) {
@@ -5100,6 +5397,7 @@
           const data = JSON.parse(res.text);
           const conv = data?.conversation;
           if (!conv) return;
+          this._updateTypingIndicator(conv.typing || []);
           await this._applyServerConversation(conv, this._liveFollowCid);
           if (!conv.inProgress) {
             this._stopLiveFollow();
@@ -5113,6 +5411,12 @@
       if (!cid) return;
       const base = this._nodeBaseUrl();
       if (!base) return;
+      if (this._typingClearTimer) {
+        clearTimeout(this._typingClearTimer);
+        this._typingClearTimer = null;
+      }
+      this._reportLocalTyping(false);
+      this._updateTypingIndicator([]);
       this._stopLiveFollow();
       this._abortActiveStream();
       if (this.messages.length) {
@@ -5130,6 +5434,7 @@
         const conv = data?.conversation;
         if (!conv) return;
         const resolvedCid = await this._applyServerConversation(conv, cid);
+        this._updateTypingIndicator(conv.typing || []);
         this.closeDrawer();
         if (conv.inProgress) {
           this._startLiveFollow(resolvedCid);
@@ -5287,6 +5592,7 @@
       }
       this._startPageThemeObserver();
       this._syncBrowserRelay();
+      this._syncProfileToNode().catch(() => {});
       this._startRemoteSyncPoll();
       if (!opts?.silent) {
         this._notifySlideoutState(true);
@@ -5444,6 +5750,12 @@
     }
 
     async newConversation(customTitle = "") {
+      if (this._typingClearTimer) {
+        clearTimeout(this._typingClearTimer);
+        this._typingClearTimer = null;
+      }
+      this._reportLocalTyping(false);
+      this._updateTypingIndicator([]);
       this._abortActiveStream();
       if (this.messages.length) {
         this._saveCurrentChatToHistory();
@@ -5513,6 +5825,12 @@
       const target = this.conversations.find((c) => c.id === chatId);
       if (!target) return;
 
+      if (this._typingClearTimer) {
+        clearTimeout(this._typingClearTimer);
+        this._typingClearTimer = null;
+      }
+      this._reportLocalTyping(false);
+      this._updateTypingIndicator([]);
       this._abortActiveStream();
       if (this.messages.length) {
         this._saveCurrentChatToHistory();
@@ -5550,6 +5868,12 @@
       if (!chatId) return;
       this.conversations = this.conversations.filter((c) => c.id !== chatId);
       if (this.activeChatId === chatId) {
+        if (this._typingClearTimer) {
+          clearTimeout(this._typingClearTimer);
+          this._typingClearTimer = null;
+        }
+        this._reportLocalTyping(false);
+        this._updateTypingIndicator([]);
         this._abortActiveStream();
         this.activeChatId = null;
         this.messages = [];
@@ -5909,12 +6233,11 @@
       box.dataset.msgCount = String(this.messages.length);
 
       box.innerHTML = "";
-      const distinctSenders = new Set(
-        this.messages
-          .filter((m) => m.role === "user" && (m.senderId || m.senderName))
-          .map((m) => m.senderId || m.senderName)
+      const nodeUserById = new Map(
+        (Array.isArray(this.nodeUsers) ? this.nodeUsers : [])
+          .filter((u) => u && u.id)
+          .map((u) => [u.id, u])
       );
-      const isMultiUser = distinctSenders.size > 1 || Boolean(this.userProfile?.groupMode);
       let newlyCompletedRow = null;
       for (let idx = 0; idx < this.messages.length; idx++) {
         const msg = this.messages[idx];
@@ -5925,16 +6248,28 @@
           Boolean(msg.senderId) &&
           Boolean(myId) &&
           msg.senderId !== myId;
+        const rosterPeer = isPeer && msg.senderId ? nodeUserById.get(msg.senderId) : null;
         const senderColor =
           msg.role === "user"
-            ? colorForUserId(msg.senderId || myId, msg.senderColor || (!isPeer ? this.userProfile?.color : ""))
+            ? colorForUserId(
+                msg.senderId || myId,
+                !isPeer
+                  ? (this.userProfile?.color || msg.senderColor || "")
+                  : (msg.senderColor || rosterPeer?.color || "")
+              )
             : "";
         const senderLabel =
           msg.role === "user"
             ? msg.senderName ||
               (!isPeer
-                ? (this._getTaggedUsername() || (isMultiUser ? `Client#${this.userProfile?.tag || tagForUserId(myId)}` : ""))
-                : `Client#${tagForUserId(msg.senderId || "peer")}`)
+                ? (this._getTaggedUsername() || `Client#${this.userProfile?.tag || tagForUserId(myId)}`)
+                : (rosterPeer?.name || `Client#${tagForUserId(msg.senderId || "peer")}`))
+            : "";
+        const senderAvatar =
+          msg.role === "user"
+            ? (!isPeer
+                ? (this.userProfile?.avatar || msg.senderAvatar || "")
+                : (msg.senderAvatar || rosterPeer?.avatar || ""))
             : "";
 
         const row = document.createElement("div");
@@ -5942,13 +6277,13 @@
         if (isPeer && senderColor) {
           row.style.setProperty("--peer-color", senderColor);
         }
-        if (msg.role === "user" && (senderLabel || isMultiUser)) {
+        if (msg.role === "user") {
           const senderEl = document.createElement("div");
           senderEl.className = "ag-msg-sender";
-          const displayLabel = senderLabel || (isPeer ? "Guest" : "You");
-          senderEl.innerHTML =
-            `<span class="ag-msg-sender-dot" style="background:${escapeHtml(senderColor)}"></span>` +
-            `<span style="color:${escapeHtml(senderColor)}">${escapeHtml(displayLabel)}</span>`;
+          const displayLabel = senderLabel || (isPeer ? "Client" : `Client#${this.userProfile?.tag || tagForUserId(myId)}`);
+          const avatarHtml = this._renderAvatarRingHtml(displayLabel, senderColor, senderAvatar, "ag-avatar-sm");
+          const nameHtml = `<span style="color:${escapeHtml(senderColor)}">${escapeHtml(displayLabel)}</span>`;
+          senderEl.innerHTML = isPeer ? `${avatarHtml}${nameHtml}` : `${nameHtml}${avatarHtml}`;
           row.appendChild(senderEl);
         }
         const bubble = document.createElement("div");
@@ -6660,18 +6995,25 @@
           ? `Attached ${outboundAttachments[0].name}`
           : `Attached ${outboundAttachments.length} files`);
 
+      if (this._typingClearTimer) {
+        clearTimeout(this._typingClearTimer);
+        this._typingClearTimer = null;
+      }
+      this._reportLocalTyping(false);
+
       const nowMs = Date.now();
       const uid = this.userProfile?.id || makeUserId();
       const tag = /^\d{4}$/.test(String(this.userProfile?.tag || "")) ? String(this.userProfile.tag) : tagForUserId(uid);
-      const taggedName = this._getTaggedUsername();
+      const taggedName = this._getTaggedUsername() || `Client#${tag}`;
       const sender = {
         id: uid,
         tag,
         name: taggedName,
         color: colorForUserId(uid, this.userProfile?.color),
+        avatar: this.userProfile?.avatar || "",
       };
-      const isGroup = Boolean(this.userProfile?.groupMode);
-      const mentionOnly = isGroup && Boolean(this.userProfile?.mentionOnly);
+      const isGroup = true;
+      const mentionOnly = Boolean(this.userProfile?.mentionOnly);
       const shouldTriggerAgent =
         this.config.adapter !== "http" ||
         !mentionOnly ||
@@ -6682,8 +7024,9 @@
         content: text,
         createdAt: nowMs,
         senderId: sender.id,
-        senderName: taggedName || (isGroup ? `Client#${tag}` : undefined),
+        senderName: sender.name,
         senderColor: sender.color,
+        senderAvatar: sender.avatar,
         attachments: displayAttachments.length ? displayAttachments : undefined,
       });
 
@@ -6750,6 +7093,7 @@
           senderId: m.senderId,
           senderName: m.senderName,
           senderColor: m.senderColor,
+          senderAvatar: m.senderAvatar,
         }));
         const reply = await adapter.send({
           messages: outboundMessages,
