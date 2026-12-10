@@ -1067,6 +1067,33 @@ def build_app(state: PersistentAgyBridge, abl_state: AblBridgeState | None = Non
         ws_root = Path(state.workspace).resolve()
         items = []
         skip_dirs = {"__pycache__", ".git", "node_modules"}
+        def _video_has_visual_track(fp: Path, size: int) -> bool:
+            if size <= 0:
+                return False
+            ext = fp.suffix.lower()
+            try:
+                with fp.open("rb") as fh:
+                    head = fh.read(131072)
+                    tail = b""
+                    if size > 131072:
+                        fh.seek(max(0, size - 131072))
+                        tail = fh.read(131072)
+                blob = head + tail
+                if ext in (".mp4", ".m4v", ".mov"):
+                    has_v = b"vmhd" in blob or b"vide" in blob
+                    has_a = b"smhd" in blob or b"soun" in blob
+                    if has_a and not has_v:
+                        return False
+                elif ext in (".webm", ".mkv"):
+                    # EBML TrackType element 0x83 0x81: 0x01=video, 0x02=audio
+                    has_v = b"\x83\x81\x01" in blob
+                    has_a = b"\x83\x81\x02" in blob
+                    if has_a and not has_v:
+                        return False
+            except OSError:
+                pass
+            return True
+
         if ws_root.exists():
             for root_dir, dirs, filenames in os.walk(ws_root):
                 rel_dir_path = Path(root_dir).resolve().relative_to(ws_root)
@@ -1087,6 +1114,10 @@ def build_app(state: PersistentAgyBridge, abl_state: AblBridgeState | None = Non
                     is_img = mime.startswith("image/")
                     is_aud = mime.startswith("audio/")
                     is_vid = mime.startswith("video/")
+                    if is_vid and not _video_has_visual_track(fp, st.st_size):
+                        is_vid = False
+                        is_aud = True
+                        mime = "audio/webm" if fp.suffix.lower() == ".webm" else "audio/mp4"
                     cat = (
                         "image" if is_img else
                         "audio" if is_aud else

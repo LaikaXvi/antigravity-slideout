@@ -1263,6 +1263,7 @@
       this._imageInflight = new Map();
       this._mediaBlobCache = new Map();
       this._mediaBlobInflight = new Map();
+      this._audioOnlyPaths = new Set();
       this._filesReqSeq = 0;
       this.filesLoadError = "";
       this.volOpen = false;
@@ -1274,6 +1275,23 @@
       this.filesQuery = "";
       this.filesIncludeHidden = false;
       this.selectedWorkspaceFile = null;
+      this.playlists = [];
+      this.activePlaylistId = null;
+      this.playlistCreateOpen = false;
+      this.playlistPickerTrackPath = null;
+      this._player = {
+        audio: new Audio(),
+        track: null,
+        queue: [],
+        index: -1,
+        playing: false,
+        loading: false,
+        loopMode: "off",
+        shuffle: false,
+        scrubbing: false,
+        loadSeq: 0,
+        errorMsg: "",
+      };
       this.abortController = null;
       this.pendingConfirm = null;
       this.isOpen = false;
@@ -1302,7 +1320,11 @@
         "agCustomTitles",
         "agActiveChatId",
         "agComposerDraft",
+        "agPlaylists",
       ]);
+      if (Array.isArray(saved.agPlaylists)) {
+        this.playlists = saved.agPlaylists.filter((p) => p && p.id && p.name && Array.isArray(p.tracks));
+      }
       if (saved.agConfig) {
         const merged = { ...this.config, ...saved.agConfig };
         if (!merged.apiKey && this.config.apiKey) merged.apiKey = this.config.apiKey;
@@ -2058,6 +2080,40 @@
           <button type="button" class="ag-pill-x" id="agUpdateBannerClose" aria-label="Dismiss">&times;</button>
         </div>
 
+        <div class="ag-mini-player-wrap" id="agMiniPlayerWrap" hidden>
+          <div class="ag-mini-player" id="agMiniPlayer" role="region" aria-label="Now playing">
+            <button type="button" class="ag-mini-player-info" id="agMiniPlayerOpenBtn" title="Open audio player">
+              <span class="ag-mini-player-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>
+              </span>
+              <span class="ag-mini-player-title" id="agMiniPlayerTitle">No track</span>
+              <span class="ag-mini-player-time" id="agMiniPlayerTime">0:00</span>
+            </button>
+            <div class="ag-mini-controls">
+              <button type="button" class="ag-mini-btn" id="agMiniPrevBtn" title="Previous track" aria-label="Previous track">
+                <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><polygon points="19,5 9,12 19,19"></polygon><rect x="5" y="5" width="2.5" height="14" rx="1"></rect></svg>
+              </button>
+              <button type="button" class="ag-mini-btn" id="agMiniSeekBackBtn" title="Seek back 10s" aria-label="Seek back 10 seconds">
+                <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>
+              </button>
+              <button type="button" class="ag-mini-btn ag-mini-play" id="agMiniPlayBtn" title="Play / Pause" aria-label="Play or pause">
+                <svg class="ag-mini-icon-play" viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><polygon points="6,4 20,12 6,20"></polygon></svg>
+                <svg class="ag-mini-icon-pause" viewBox="0 0 24 24" width="12" height="12" fill="currentColor" style="display:none"><rect x="6" y="4" width="4" height="16" rx="1"></rect><rect x="14" y="4" width="4" height="16" rx="1"></rect></svg>
+              </button>
+              <button type="button" class="ag-mini-btn" id="agMiniSeekFwdBtn" title="Seek forward 10s" aria-label="Seek forward 10 seconds">
+                <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+              </button>
+              <button type="button" class="ag-mini-btn" id="agMiniNextBtn" title="Next track" aria-label="Next track">
+                <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><polygon points="5,5 15,12 5,19"></polygon><rect x="16.5" y="5" width="2.5" height="14" rx="1"></rect></svg>
+              </button>
+              <button type="button" class="ag-mini-btn" id="agMiniCloseBtn" title="Stop &amp; close player" aria-label="Stop and close player">&times;</button>
+            </div>
+            <div class="ag-mini-progress" id="agMiniProgress" title="Click to seek">
+              <div class="ag-mini-progress-fill" id="agMiniProgressFill"></div>
+            </div>
+          </div>
+        </div>
+
         <div class="ag-messages" id="agMessages"></div>
 
         <div class="ag-confirm-bar" id="agConfirmBar" hidden>
@@ -2278,6 +2334,19 @@
         updateBanner: $("#agUpdateBanner"),
         updateBannerText: $("#agUpdateBannerText"),
         updateBannerClose: $("#agUpdateBannerClose"),
+        miniPlayerWrap: $("#agMiniPlayerWrap"),
+        miniPlayer: $("#agMiniPlayer"),
+        miniPlayerOpenBtn: $("#agMiniPlayerOpenBtn"),
+        miniPlayerTitle: $("#agMiniPlayerTitle"),
+        miniPlayerTime: $("#agMiniPlayerTime"),
+        miniPrevBtn: $("#agMiniPrevBtn"),
+        miniSeekBackBtn: $("#agMiniSeekBackBtn"),
+        miniPlayBtn: $("#agMiniPlayBtn"),
+        miniSeekFwdBtn: $("#agMiniSeekFwdBtn"),
+        miniNextBtn: $("#agMiniNextBtn"),
+        miniCloseBtn: $("#agMiniCloseBtn"),
+        miniProgress: $("#agMiniProgress"),
+        miniProgressFill: $("#agMiniProgressFill"),
         messages: $("#agMessages"),
         confirmBar: $("#agConfirmBar"),
         confirmTitle: $("#agConfirmTitle"),
@@ -3298,6 +3367,9 @@
           }
           for (const vid of this.rootEl?.querySelectorAll("video") || []) {
             if (vid.id !== "agQrVideo" && !vid.paused) vid.pause();
+          }
+          if (this._player?.audio && !this._player.audio.paused) {
+            try { this._player.audio.pause(); } catch {}
           }
           setPlayingUi(true);
         });
@@ -4476,9 +4548,13 @@
     }
 
     _applyMediaVolumeToAll() {
-      if (!this.rootEl) return;
       const vol = this._effectiveMediaVolume();
       const muted = Boolean(this.config?.mediaMuted) || vol === 0;
+      if (this._player?.audio) {
+        this._player.audio.volume = vol;
+        this._player.audio.muted = muted;
+      }
+      if (!this.rootEl) return;
       for (const pill of this.rootEl.querySelectorAll(".ag-audio-pill")) {
         if (pill._agAudio) {
           pill._agAudio.volume = vol;
@@ -4490,6 +4566,17 @@
         el.volume = vol;
         el.muted = muted;
       }
+      // Keep inline music deck volume slider in sync without re-rendering DOM
+      const shownPct = muted ? 0 : this._getMediaVolumePct();
+      const deckSlider = this.rootEl.querySelector("#agMusicVolSlider");
+      if (deckSlider) {
+        deckSlider.value = String(shownPct);
+        deckSlider.style.setProperty("--vol-pct", `${shownPct}%`);
+      }
+      const deckPct = this.rootEl.querySelector("#agMusicVolPct");
+      if (deckPct) deckPct.textContent = muted ? "0%" : `${shownPct}%`;
+      const deckMute = this.rootEl.querySelector("#agMusicVolMuteBtn");
+      if (deckMute) deckMute.classList.toggle("is-muted", muted);
     }
 
     _playMediaTestChime() {
@@ -4544,7 +4631,7 @@
       els?.mediaTestBtn?.addEventListener("click", () => this._playMediaTestChime());
       els?.mediaOpenBrowserBtn?.addEventListener("click", () => {
         this.closeSettings();
-        this.openFilesBrowser("media");
+        this.openFilesBrowser("audio");
       });
 
       // Header bar quick audio level vertical dropdown
@@ -4578,10 +4665,598 @@
         if (els?.volWrap && els.volWrap.contains(e.target)) return;
         this.closeVolumePopover();
       });
+
+      this._initMusicPlayer();
+      this._bindMiniPlayerEvents();
+    }
+
+    /* ---------------- Persistent Music Player & Playlists ---------------- */
+
+    _fmtTimeSec(sec) {
+      if (!Number.isFinite(sec) || sec < 0) return "0:00";
+      const m = Math.floor(sec / 60);
+      const s = Math.floor(sec % 60);
+      return `${m}:${String(s).padStart(2, "0")}`;
+    }
+
+    _initMusicPlayer() {
+      const p = this._player;
+      if (!p || p._bound) return;
+      p._bound = true;
+      const audio = p.audio;
+      audio.preload = "metadata";
+      audio.volume = this._effectiveMediaVolume();
+      audio.muted = Boolean(this.config?.mediaMuted);
+
+      audio.addEventListener("loadedmetadata", () => this._syncMusicPlayerProgress());
+      audio.addEventListener("timeupdate", () => {
+        if (!p.scrubbing) this._syncMusicPlayerProgress();
+      });
+      audio.addEventListener("play", () => {
+        p.playing = true;
+        p.loading = false;
+        p.errorMsg = "";
+        audio.volume = this._effectiveMediaVolume();
+        audio.muted = Boolean(this.config?.mediaMuted);
+        for (const pill of this.rootEl?.querySelectorAll(".ag-audio-pill.is-playing") || []) {
+          if (pill._agAudio && !pill._agAudio.paused) pill._agAudio.pause();
+        }
+        for (const vid of this.rootEl?.querySelectorAll("video") || []) {
+          if (vid.id !== "agQrVideo" && !vid.paused) vid.pause();
+        }
+        this._syncMusicPlayerUI();
+      });
+      audio.addEventListener("pause", () => {
+        p.playing = false;
+        this._syncMusicPlayerUI();
+      });
+      audio.addEventListener("ended", () => {
+        p.playing = false;
+        if (p.loopMode === "one" && p.track) {
+          audio.currentTime = 0;
+          audio.play().catch(() => {});
+          return;
+        }
+        // Auto-play next available track in queue
+        const advanced = this._stepMusicTrack(1, true);
+        if (!advanced) {
+          this._syncMusicPlayerUI();
+        }
+      });
+      audio.addEventListener("error", () => {
+        p.playing = false;
+        p.loading = false;
+        if (p.track) {
+          p.errorMsg = "Playback error";
+          this._syncMusicPlayerUI();
+        }
+      });
+    }
+
+    _bindMiniPlayerEvents() {
+      const { els } = this;
+      els?.miniPlayerOpenBtn?.addEventListener("click", () => {
+        this.openFilesBrowser("audio");
+      });
+      els?.miniPlayBtn?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this._toggleMusicPlayPause();
+      });
+      els?.miniPrevBtn?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this._stepMusicTrack(-1, false);
+      });
+      els?.miniNextBtn?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this._stepMusicTrack(1, false);
+      });
+      els?.miniSeekBackBtn?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this._seekMusicBy(-10);
+      });
+      els?.miniSeekFwdBtn?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this._seekMusicBy(10);
+      });
+      els?.miniCloseBtn?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this._stopMusicPlayer();
+      });
+      els?.miniProgress?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const rect = els.miniProgress.getBoundingClientRect();
+        if (!rect.width) return;
+        const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+        this._seekMusicToFrac(frac);
+      });
+    }
+
+    _getAudioTracks() {
+      return (this.workspaceFiles || []).filter((f) => f && f.isAudio);
+    }
+
+    _getActiveAudioQueue() {
+      const allAudio = this._getAudioTracks();
+      if (!this.activePlaylistId) return allAudio;
+      const pl = (this.playlists || []).find((x) => x.id === this.activePlaylistId);
+      if (!pl) return allAudio;
+      const byPath = new Map(allAudio.map((f) => [f.path, f]));
+      return pl.tracks.map((tp) => byPath.get(tp)).filter(Boolean);
+    }
+
+    async _playAudioTrack(file, queueOverride = null) {
+      if (!file) return false;
+      const p = this._player;
+      const audio = p.audio;
+      const queue = Array.isArray(queueOverride) && queueOverride.length
+        ? queueOverride.slice()
+        : this._getActiveAudioQueue();
+      const idx = queue.findIndex((f) => f.path === file.path);
+      if (idx >= 0) {
+        p.queue = queue;
+        p.index = idx;
+      } else {
+        p.queue = [file, ...queue.filter((f) => f.path !== file.path)];
+        p.index = 0;
+      }
+      p.track = file;
+      p.loading = true;
+      p.errorMsg = "";
+      const seq = ++p.loadSeq;
+      this._syncMusicPlayerUI();
+      if (this.filesOpen && this.filesFilter === "audio") {
+        this._renderFilesBrowser();
+      }
+
+      const url = this._workspaceFileUrl(file.path);
+      const trySources = [];
+      const blobUrl = await this._fetchMediaBlobUrl(url);
+      if (seq !== p.loadSeq) return false;
+      if (blobUrl) trySources.push(blobUrl);
+      if (url && !trySources.includes(url)) trySources.push(url);
+
+      audio.volume = this._effectiveMediaVolume();
+      audio.muted = Boolean(this.config?.mediaMuted);
+
+      for (const src of trySources) {
+        try {
+          audio.src = src;
+          audio.load();
+          audio.volume = this._effectiveMediaVolume();
+          audio.muted = Boolean(this.config?.mediaMuted);
+          await audio.play();
+          if (seq !== p.loadSeq) return false;
+          p.loading = false;
+          p.playing = true;
+          p.errorMsg = "";
+          this._syncMusicPlayerUI();
+          return true;
+        } catch {}
+      }
+      // Last-resort dataUrl fallback via background worker
+      const dataUrl = await this._proxyFetchMedia(url);
+      if (seq !== p.loadSeq) return false;
+      if (dataUrl) {
+        try {
+          audio.src = dataUrl;
+          audio.load();
+          audio.volume = this._effectiveMediaVolume();
+          audio.muted = Boolean(this.config?.mediaMuted);
+          await audio.play();
+          p.loading = false;
+          p.playing = true;
+          p.errorMsg = "";
+          this._syncMusicPlayerUI();
+          return true;
+        } catch {}
+      }
+
+      p.loading = false;
+      p.playing = false;
+      p.errorMsg = "Could not play track";
+      this._syncMusicPlayerUI();
+      return false;
+    }
+
+    async _toggleMusicPlayPause() {
+      const p = this._player;
+      if (!p.track) {
+        const list = this._getActiveAudioQueue();
+        if (list.length) {
+          await this._playAudioTrack(list[0], list);
+        }
+        return;
+      }
+      if (p.audio.paused) {
+        if (!p.audio.src || p.audio.error) {
+          await this._playAudioTrack(p.track, p.queue);
+        } else {
+          p.audio.volume = this._effectiveMediaVolume();
+          p.audio.muted = Boolean(this.config?.mediaMuted);
+          try {
+            await p.audio.play();
+          } catch {
+            await this._playAudioTrack(p.track, p.queue);
+          }
+        }
+      } else {
+        p.audio.pause();
+      }
+    }
+
+    _stepMusicTrack(delta, fromAutoEnd = false) {
+      const p = this._player;
+      const queue = p.queue.length ? p.queue : this._getActiveAudioQueue();
+      if (!queue.length) return false;
+
+      if (!fromAutoEnd && delta < 0 && Number.isFinite(p.audio.currentTime) && p.audio.currentTime > 3) {
+        p.audio.currentTime = 0;
+        this._syncMusicPlayerProgress();
+        return true;
+      }
+
+      let curIdx = p.track ? queue.findIndex((f) => f.path === p.track.path) : p.index;
+      if (curIdx < 0) curIdx = 0;
+
+      let nextIdx = -1;
+      if (p.shuffle && queue.length > 1) {
+        const pool = queue.map((_, i) => i).filter((i) => i !== curIdx);
+        nextIdx = pool[Math.floor(Math.random() * pool.length)];
+      } else {
+        nextIdx = curIdx + delta;
+        if (nextIdx >= queue.length) {
+          nextIdx = p.loopMode === "all" || !fromAutoEnd ? 0 : -1;
+        } else if (nextIdx < 0) {
+          nextIdx = queue.length - 1;
+        }
+      }
+      if (nextIdx < 0 || !queue[nextIdx]) return false;
+      this._playAudioTrack(queue[nextIdx], queue);
+      return true;
+    }
+
+    _seekMusicBy(deltaSec) {
+      const p = this._player;
+      if (!p.track || !p.audio) return;
+      const dur = Number.isFinite(p.audio.duration) && p.audio.duration > 0 ? p.audio.duration : 0;
+      const next = Math.max(0, dur > 0 ? Math.min(dur, p.audio.currentTime + deltaSec) : Math.max(0, p.audio.currentTime + deltaSec));
+      try { p.audio.currentTime = next; } catch {}
+      this._syncMusicPlayerProgress();
+    }
+
+    _seekMusicToFrac(frac) {
+      const p = this._player;
+      if (!p.track || !p.audio) return;
+      const dur = Number.isFinite(p.audio.duration) && p.audio.duration > 0 ? p.audio.duration : 0;
+      if (dur <= 0) return;
+      const clamped = Math.max(0, Math.min(1, frac));
+      try { p.audio.currentTime = clamped * dur; } catch {}
+      this._syncMusicPlayerProgress(clamped);
+    }
+
+    _stopMusicPlayer() {
+      const p = this._player;
+      p.loadSeq++;
+      try { p.audio.pause(); } catch {}
+      p.audio.removeAttribute("src");
+      try { p.audio.load(); } catch {}
+      p.track = null;
+      p.index = -1;
+      p.playing = false;
+      p.loading = false;
+      p.errorMsg = "";
+      this._syncMusicPlayerUI();
+      if (this.filesOpen && this.filesFilter === "audio") {
+        this._renderFilesBrowser();
+      }
+    }
+
+    _syncMiniPlayerVisibility() {
+      const wrap = this.els?.miniPlayerWrap;
+      if (!wrap) return;
+      const hasTrack = Boolean(this._player?.track);
+      wrap.hidden = !hasTrack || Boolean(this.filesOpen);
+    }
+
+    _syncMusicPlayerProgress(forceFrac = null) {
+      const p = this._player;
+      const audio = p.audio;
+      const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
+      const cur = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+      const frac = forceFrac !== null
+        ? Math.max(0, Math.min(1, forceFrac))
+        : (dur > 0 ? Math.max(0, Math.min(1, cur / dur)) : 0);
+      const pct = (frac * 100).toFixed(2);
+      const curStr = this._fmtTimeSec(dur > 0 ? frac * dur : cur);
+      const durStr = this._fmtTimeSec(dur);
+
+      if (this.els?.miniProgressFill) {
+        this.els.miniProgressFill.style.width = `${pct}%`;
+      }
+      if (this.els?.miniPlayerTime) {
+        this.els.miniPlayerTime.textContent = p.loading
+          ? "…"
+          : (p.errorMsg ? "Err" : (dur > 0 ? `${curStr}/${durStr}` : curStr));
+      }
+
+      const seekSlider = this.rootEl?.querySelector("#agMusicSeekSlider");
+      if (seekSlider) {
+        seekSlider.value = String(Math.round(frac * 1000));
+        seekSlider.style.setProperty("--seek-pct", `${pct}%`);
+      }
+      const curEl = this.rootEl?.querySelector("#agMusicCurTime");
+      const durEl = this.rootEl?.querySelector("#agMusicDurTime");
+      if (curEl) curEl.textContent = curStr;
+      if (durEl) durEl.textContent = p.loading ? "Loading…" : (p.errorMsg || durStr);
+    }
+
+    _syncMusicPlayerUI() {
+      const p = this._player;
+      const { els } = this;
+      this._syncMiniPlayerVisibility();
+
+      if (els?.miniPlayerTitle) {
+        els.miniPlayerTitle.textContent = p.track ? p.track.name : "No track";
+      }
+      if (els?.miniPlayBtn) {
+        const playSvg = els.miniPlayBtn.querySelector(".ag-mini-icon-play");
+        const pauseSvg = els.miniPlayBtn.querySelector(".ag-mini-icon-pause");
+        if (playSvg) playSvg.style.display = p.playing ? "none" : "";
+        if (pauseSvg) pauseSvg.style.display = p.playing ? "" : "none";
+      }
+
+      const deck = this.rootEl?.querySelector(".ag-music-deck");
+      if (deck) {
+        deck.classList.toggle("is-playing", Boolean(p.playing));
+        const titleEl = deck.querySelector("#agMusicNowTitle");
+        if (titleEl) titleEl.textContent = p.track ? p.track.name : "Select a track to play";
+        const subEl = deck.querySelector("#agMusicNowSub");
+        if (subEl) {
+          if (p.errorMsg) {
+            subEl.textContent = p.errorMsg;
+          } else if (p.loading) {
+            subEl.textContent = "Loading track…";
+          } else if (p.track) {
+            const qLen = p.queue.length || 1;
+            const pos = p.index >= 0 ? p.index + 1 : 1;
+            const plName = this.activePlaylistId
+              ? (this.playlists.find((x) => x.id === this.activePlaylistId)?.name || "Playlist")
+              : "All Audio";
+            subEl.textContent = `Track ${pos} of ${qLen} · ${plName}`;
+          } else {
+            subEl.textContent = "Auto-plays next track in queue";
+          }
+        }
+        const playBtn = deck.querySelector('[data-music-act="play"]');
+        if (playBtn) {
+          const playSvg = playBtn.querySelector(".ag-music-icon-play");
+          const pauseSvg = playBtn.querySelector(".ag-music-icon-pause");
+          if (playSvg) playSvg.style.display = p.playing ? "none" : "";
+          if (pauseSvg) pauseSvg.style.display = p.playing ? "" : "none";
+        }
+        const loopBtn = deck.querySelector('[data-music-act="loop"]');
+        if (loopBtn) {
+          loopBtn.classList.toggle("ag-active", p.loopMode !== "off");
+          loopBtn.title = p.loopMode === "one" ? "Loop: One track" : p.loopMode === "all" ? "Loop: Queue" : "Loop: Off";
+          loopBtn.textContent = p.loopMode === "one" ? "1↻" : "↻";
+        }
+        const shufBtn = deck.querySelector('[data-music-act="shuffle"]');
+        if (shufBtn) shufBtn.classList.toggle("ag-active", Boolean(p.shuffle));
+      }
+      this._syncMusicPlayerProgress();
+    }
+
+    _savePlaylists() {
+      this.storage.set({ agPlaylists: this.playlists }).catch(() => {});
+    }
+
+    _createPlaylist(rawName, initialTrackPath = null) {
+      const name = String(rawName || "").replace(/\s+/g, " ").trim().slice(0, 48);
+      if (!name) return null;
+      const pl = {
+        id: `pl_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        name,
+        tracks: initialTrackPath ? [initialTrackPath] : [],
+        createdAt: Date.now(),
+      };
+      this.playlists = [pl, ...this.playlists];
+      this._savePlaylists();
+      return pl;
+    }
+
+    _deletePlaylist(id) {
+      this.playlists = this.playlists.filter((p) => p.id !== id);
+      if (this.activePlaylistId === id) this.activePlaylistId = null;
+      this._savePlaylists();
+      this._renderFilesBrowser();
+    }
+
+    _toggleTrackInPlaylist(playlistId, trackPath) {
+      const pl = this.playlists.find((p) => p.id === playlistId);
+      if (!pl || !trackPath) return;
+      const exists = pl.tracks.includes(trackPath);
+      if (exists) {
+        pl.tracks = pl.tracks.filter((t) => t !== trackPath);
+      } else {
+        pl.tracks = [...pl.tracks, trackPath];
+      }
+      this._savePlaylists();
+      this._renderFilesBrowser();
+    }
+
+    _renderAudioMusicPlayerView() {
+      const { els } = this;
+      const p = this._player;
+      const allAudio = this._getAudioTracks();
+      const q = (this.filesQuery || "").trim().toLowerCase();
+      const activePl = this.activePlaylistId ? this.playlists.find((x) => x.id === this.activePlaylistId) : null;
+      if (this.activePlaylistId && !activePl) this.activePlaylistId = null;
+
+      const byPath = new Map(allAudio.map((f) => [f.path, f]));
+      const baseList = activePl
+        ? activePl.tracks.map((tp) => byPath.get(tp)).filter(Boolean)
+        : allAudio;
+      const visibleTracks = q
+        ? baseList.filter((f) => f.name.toLowerCase().includes(q) || f.path.toLowerCase().includes(q))
+        : baseList;
+
+      const pct = this._getMediaVolumePct();
+      const muted = Boolean(this.config?.mediaMuted) || pct === 0;
+      const shownPct = muted ? 0 : pct;
+      const dur = Number.isFinite(p.audio.duration) && p.audio.duration > 0 ? p.audio.duration : 0;
+      const cur = Number.isFinite(p.audio.currentTime) ? p.audio.currentTime : 0;
+      const frac = dur > 0 ? Math.max(0, Math.min(1, cur / dur)) : 0;
+      const seekPct = (frac * 100).toFixed(2);
+      const qLen = p.queue.length || visibleTracks.length || 0;
+      const pos = p.track && p.index >= 0 ? p.index + 1 : 0;
+      const subText = p.errorMsg
+        ? p.errorMsg
+        : p.loading
+        ? "Loading track…"
+        : p.track
+        ? `Track ${pos || 1} of ${qLen || 1} · ${activePl ? activePl.name : "All Audio"}`
+        : `${allAudio.length} audio track${allAudio.length === 1 ? "" : "s"} · Auto-plays next`;
+
+      let pickerHtml = "";
+      if (this.playlistPickerTrackPath) {
+        const targetTrack = byPath.get(this.playlistPickerTrackPath) || p.track;
+        const targetName = targetTrack ? targetTrack.name : this.playlistPickerTrackPath.split("/").pop();
+        const plButtons = this.playlists.length
+          ? this.playlists.map((pl) => {
+              const has = pl.tracks.includes(this.playlistPickerTrackPath);
+              return `<button type="button" class="ag-playlist-chip${has ? " ag-active" : ""}" data-pl-toggle="${escapeHtml(pl.id)}">${has ? "✓ " : "+ "}${escapeHtml(pl.name)}</button>`;
+            }).join("")
+          : `<span class="ag-media-hint">No playlists yet — create one below:</span>`;
+        pickerHtml =
+          `<div class="ag-pl-picker">` +
+          `<div class="ag-pl-picker-head"><span>Add "${escapeHtml(targetName)}" to playlist</span><button type="button" class="ag-track-act-btn" data-pl-picker-close="1" title="Close">&times;</button></div>` +
+          `<div class="ag-pl-picker-list">${plButtons}</div>` +
+          `<div class="ag-playlist-create-row">` +
+          `<input type="text" id="agPlPickerNewInput" placeholder="New playlist name…" maxlength="48" />` +
+          `<button type="button" class="ag-btn ag-btn-primary" data-pl-picker-create="1" style="padding:4px 9px;font-size:11px">Create &amp; Add</button>` +
+          `</div></div>`;
+      }
+
+      const playlistChipsHtml =
+        `<button type="button" class="ag-playlist-chip${!activePl ? " ag-active" : ""}" data-pl-select="">All Audio (${allAudio.length})</button>` +
+        this.playlists.map((pl) => {
+          const validCount = pl.tracks.filter((tp) => byPath.has(tp)).length;
+          const isAct = activePl && activePl.id === pl.id;
+          return (
+            `<button type="button" class="ag-playlist-chip${isAct ? " ag-active" : ""}" data-pl-select="${escapeHtml(pl.id)}">` +
+            `<span>${escapeHtml(pl.name)} (${validCount})</span>` +
+            `<span class="ag-playlist-chip-del" data-pl-delete="${escapeHtml(pl.id)}" title="Delete playlist">&times;</span>` +
+            `</button>`
+          );
+        }).join("");
+
+      const createRowHtml = this.playlistCreateOpen
+        ? `<div class="ag-playlist-create-row">` +
+          `<input type="text" id="agNewPlaylistInput" placeholder="Playlist name…" maxlength="48" />` +
+          `<button type="button" class="ag-btn ag-btn-primary" data-pl-create-submit="1" style="padding:4px 9px;font-size:11px">Save</button>` +
+          `<button type="button" class="ag-btn" data-pl-create-cancel="1" style="padding:4px 8px;font-size:11px">Cancel</button>` +
+          `</div>`
+        : "";
+
+      let tracksHtml = "";
+      if (!visibleTracks.length) {
+        const base = this._nodeBaseUrl();
+        if (!base || this.config.adapter !== "http") {
+          tracksHtml = `<div class="ag-files-empty">Connect to an Android Node or HTTP bridge to play workspace audio.</div>`;
+        } else if (this.filesLoadError) {
+          tracksHtml =
+            `<div class="ag-files-error">` +
+            `<div class="ag-files-error-msg">${escapeHtml(this.filesLoadError)}</div>` +
+            `<button type="button" class="ag-btn ag-btn-primary" data-files-retry="1">Retry</button>` +
+            `</div>`;
+        } else {
+          tracksHtml = `<div class="ag-files-empty">${activePl ? "This playlist has no tracks yet. Click + on any track in All Audio to add it." : "No audio tracks found in workspace."}</div>`;
+        }
+      } else {
+        tracksHtml = `<div class="ag-track-list">` + visibleTracks.map((f, i) => {
+          const isCur = p.track && p.track.path === f.path;
+          const idxLabel = isCur ? (p.playing ? "▶" : "❚❚") : String(i + 1);
+          const removeBtn = activePl
+            ? `<button type="button" class="ag-track-act-btn" data-track-pl-remove="${escapeHtml(f.path)}" title="Remove from playlist">&minus;</button>`
+            : "";
+          return (
+            `<div class="ag-track-row${isCur ? " is-current" : ""}" data-track-play="${escapeHtml(f.path)}">` +
+            `<span class="ag-track-idx">${idxLabel}</span>` +
+            `<div class="ag-track-main">` +
+            `<span class="ag-track-name" title="${escapeHtml(f.path)}">${escapeHtml(f.name)}</span>` +
+            `<span class="ag-track-sub">${escapeHtml(f.dir ? `${f.dir}/ · ` : "")}${escapeHtml(formatFileSize(f.size))}${f.modified ? ` · ${escapeHtml(formatRelativeTime(f.modified))}` : ""}</span>` +
+            `</div>` +
+            `<div class="ag-track-actions">` +
+            `<button type="button" class="ag-track-act-btn" data-track-pl-add="${escapeHtml(f.path)}" title="Add to playlist">+</button>` +
+            removeBtn +
+            `<button type="button" class="ag-track-act-btn" data-track-attach="${escapeHtml(f.path)}" title="Attach to chat">&#128206;</button>` +
+            `</div></div>`
+          );
+        }).join("") + `</div>`;
+      }
+
+      els.filesBody.innerHTML =
+        `<div class="ag-music-view">` +
+        `<div class="ag-music-deck${p.playing ? " is-playing" : ""}">` +
+        `<div class="ag-music-now">` +
+        `<div class="ag-music-now-main">` +
+        `<div class="ag-music-disc" aria-hidden="true">` +
+        `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>` +
+        `</div>` +
+        `<div class="ag-music-now-text">` +
+        `<div class="ag-music-now-title" id="agMusicNowTitle">${escapeHtml(p.track ? p.track.name : "Select a track to play")}</div>` +
+        `<div class="ag-music-now-sub" id="agMusicNowSub">${escapeHtml(subText)}</div>` +
+        `</div></div>` +
+        (p.track
+          ? `<button type="button" class="ag-btn ag-music-pl-btn" data-music-act="add-current-pl" title="Add current track to playlist">+ Playlist</button>`
+          : "") +
+        `</div>` +
+        `<div class="ag-music-seek-wrap">` +
+        `<input type="range" class="ag-music-seek-slider" id="agMusicSeekSlider" min="0" max="1000" step="1" value="${Math.round(frac * 1000)}" style="--seek-pct:${seekPct}%" aria-label="Seek within track" />` +
+        `<div class="ag-music-seek-times"><span id="agMusicCurTime">${this._fmtTimeSec(cur)}</span><span id="agMusicDurTime">${p.loading ? "Loading…" : (p.errorMsg || this._fmtTimeSec(dur))}</span></div>` +
+        `</div>` +
+        `<div class="ag-music-controls">` +
+        `<button type="button" class="ag-music-ctrl-btn${p.shuffle ? " ag-active" : ""}" data-music-act="shuffle" title="Shuffle">⇄</button>` +
+        `<button type="button" class="ag-music-ctrl-btn" data-music-act="prev" title="Previous track" aria-label="Previous track">` +
+        `<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><polygon points="19,5 9,12 19,19"></polygon><rect x="5" y="5" width="2.5" height="14" rx="1"></rect></svg>` +
+        `</button>` +
+        `<button type="button" class="ag-music-ctrl-btn" data-music-act="back10" title="Seek back 10s">-10s</button>` +
+        `<button type="button" class="ag-music-play-btn" data-music-act="play" title="Play / Pause" aria-label="Play or pause">` +
+        `<svg class="ag-music-icon-play" viewBox="0 0 24 24" width="15" height="15" fill="currentColor" style="${p.playing ? "display:none" : ""}"><polygon points="6,4 20,12 6,20"></polygon></svg>` +
+        `<svg class="ag-music-icon-pause" viewBox="0 0 24 24" width="15" height="15" fill="currentColor" style="${p.playing ? "" : "display:none"}"><rect x="6" y="4" width="4" height="16" rx="1"></rect><rect x="14" y="4" width="4" height="16" rx="1"></rect></svg>` +
+        `</button>` +
+        `<button type="button" class="ag-music-ctrl-btn" data-music-act="fwd10" title="Seek forward 10s">+10s</button>` +
+        `<button type="button" class="ag-music-ctrl-btn" data-music-act="next" title="Next track" aria-label="Next track">` +
+        `<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><polygon points="5,5 15,12 5,19"></polygon><rect x="16.5" y="5" width="2.5" height="14" rx="1"></rect></svg>` +
+        `</button>` +
+        `<button type="button" class="ag-music-ctrl-btn${p.loopMode !== "off" ? " ag-active" : ""}" data-music-act="loop" title="${p.loopMode === "one" ? "Loop: One track" : p.loopMode === "all" ? "Loop: Queue" : "Loop: Off"}">${p.loopMode === "one" ? "1↻" : "↻"}</button>` +
+        `</div>` +
+        `<div class="ag-music-deck-bottom">` +
+        `<div class="ag-music-vol-box">` +
+        `<button type="button" class="ag-media-mute-btn${muted ? " is-muted" : ""}" id="agMusicVolMuteBtn" data-music-act="vol-mute" style="width:24px;height:24px" title="${muted ? "Unmute" : "Mute"}">` +
+        `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>` +
+        `</button>` +
+        `<input type="range" class="ag-media-slider" id="agMusicVolSlider" min="0" max="100" step="1" value="${shownPct}" style="--vol-pct:${shownPct}%" aria-label="Music player volume" />` +
+        `<span class="ag-music-vol-pct" id="agMusicVolPct">${muted ? "0%" : `${shownPct}%`}</span>` +
+        `</div>` +
+        `</div>` +
+        `</div>` +
+        pickerHtml +
+        `<div class="ag-playlists-section">` +
+        `<div class="ag-playlists-head">` +
+        `<span class="ag-playlists-label">Playlists</span>` +
+        `<button type="button" class="ag-btn" data-pl-create-open="1" style="padding:2px 8px;font-size:10.5px">+ New Playlist</button>` +
+        `</div>` +
+        createRowHtml +
+        `<div class="ag-playlist-chips">${playlistChipsHtml}</div>` +
+        `</div>` +
+        tracksHtml +
+        `</div>`;
     }
 
     _onNodeConnectionChanged() {
-      // Revoke and clear cached media/image blobs bound to the old tunnel/token
+      // Stop active track bound to old node and revoke cached blobs
+      this._stopMusicPlayer();
       for (const blobUrl of this._mediaBlobCache?.values() || []) {
         try { URL.revokeObjectURL(blobUrl); } catch {}
       }
@@ -4589,6 +5264,7 @@
       this._mediaBlobInflight?.clear();
       this._imageCache?.clear();
       this._imageInflight?.clear();
+      this._audioOnlyPaths?.clear();
 
       // Invalidate any in-flight workspace browser requests and clear stale preview/state
       this._filesReqSeq = (this._filesReqSeq || 0) + 1;
@@ -4626,6 +5302,7 @@
       this.els.filesLayer.classList.add("ag-files-open");
       this.els.filesLayer.setAttribute("aria-hidden", "false");
       this.els.filesBtn?.classList.add("ag-active");
+      this._syncMiniPlayerVisibility();
       this._syncMediaUI();
       this._renderFilesBrowser();
       this.refreshWorkspaceFiles();
@@ -4633,11 +5310,14 @@
 
     closeFilesBrowser() {
       if (!this.els?.filesLayer) return;
+      // Pause inline non-music preview media (e.g. video), but keep background music player running so it collapses into the mini pill
       this._stopWorkspacePreviewMedia();
       this.filesOpen = false;
       this.els.filesLayer.classList.remove("ag-files-open");
       this.els.filesLayer.setAttribute("aria-hidden", "true");
       this.els.filesBtn?.classList.remove("ag-active");
+      this._syncMiniPlayerVisibility();
+      this._syncMusicPlayerUI();
     }
 
     toggleFilesBrowser() {
@@ -4686,17 +5366,23 @@
       const dir = typeof raw?.dir === "string" ? raw.dir : (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
       const ext = name.includes(".") ? name.split(".").pop().toLowerCase() : "";
       const mime = String(raw?.mime || "");
+      const size = Number(raw?.size || 0);
       const isImage = Boolean(raw?.isImage) || mime.startsWith("image/") || /^(png|jpe?g|webp|avif|gif|svg|bmp|ico)$/.test(ext);
-      const isAudio = Boolean(raw?.isAudio) || mime.startsWith("audio/") || /^(mp3|wav|m4a|aac|ogg|opus|flac|weba)$/.test(ext);
-      const isVideo = Boolean(raw?.isVideo) || mime.startsWith("video/") || /^(mp4|m4v|mov|webm|ogv|mkv)$/.test(ext);
-      const category = raw?.category || (isImage ? "image" : isAudio ? "audio" : isVideo ? "video" : "code");
+      let isAudio = Boolean(raw?.isAudio) || mime.startsWith("audio/") || /^(mp3|wav|m4a|aac|ogg|opus|flac|weba)$/.test(ext);
+      let isVideo = Boolean(raw?.isVideo) || mime.startsWith("video/") || /^(mp4|m4v|mov|webm|ogv|mkv)$/.test(ext);
+      // Represent video files with no video data (0-byte or detected audio-only containers) as audio files
+      if (isVideo && (size === 0 || this._audioOnlyPaths?.has(path) || raw?.category === "audio")) {
+        isVideo = false;
+        isAudio = true;
+      }
+      const category = isImage ? "image" : isAudio ? "audio" : isVideo ? "video" : (raw?.category || "code");
       return {
         path,
         name,
         dir,
-        size: Number(raw?.size || 0),
+        size,
         modified: Number(raw?.modified || 0),
-        mime: mime || (isImage ? `image/${ext === "jpg" ? "jpeg" : ext}` : isAudio ? "audio/mpeg" : isVideo ? "video/mp4" : "application/octet-stream"),
+        mime: mime || (isImage ? `image/${ext === "jpg" ? "jpeg" : ext}` : isAudio ? (ext === "webm" ? "audio/webm" : ext === "mp4" || ext === "m4a" ? "audio/mp4" : "audio/mpeg") : isVideo ? "video/mp4" : "application/octet-stream"),
         isImage,
         isAudio,
         isVideo,
@@ -4821,6 +5507,16 @@
 
       const filtered = this._getFilteredWorkspaceFiles();
       if (els.filesCount) els.filesCount.textContent = String(filtered.length);
+
+      if (this.filesFilter === "audio") {
+        if (els.filesBreadcrumbs) {
+          els.filesBreadcrumbs.hidden = true;
+          els.filesBreadcrumbs.innerHTML = "";
+        }
+        if (els.filesPreview) els.filesPreview.hidden = true;
+        this._renderAudioMusicPlayerView();
+        return;
+      }
 
       const useFolderNav = this.filesFilter === "all" && !(this.filesQuery || "").trim();
       const curDir = useFolderNav ? (this.filesDir || "") : "";
@@ -5006,6 +5702,17 @@
       const stage = els.filesPreviewStage;
       const url = this._workspaceFileUrl(file.path);
 
+      if (file.isAudio) {
+        this._stopWorkspacePreviewMedia();
+        this.selectedWorkspaceFile = null;
+        if (els?.filesPreview) els.filesPreview.hidden = true;
+        this.filesFilter = "audio";
+        this.filesDir = "";
+        this._playAudioTrack(file, this._getAudioTracks());
+        this._renderFilesBrowser();
+        return;
+      }
+
       if (file.isImage) {
         stage.innerHTML = `<div class="ag-files-empty" style="padding:14px">Loading image…</div>`;
         const dataUrl = await this._proxyFetchMedia(url);
@@ -5018,35 +5725,37 @@
         stage.querySelector("img")?.addEventListener("click", () => {
           this._openImageLightbox(dataUrl, file.name, url);
         });
-      } else if (file.isAudio) {
-        const pillHtml =
-          renderAudioPillTag(url, file.name, {
-            nodeBase: this._nodeBaseUrl(),
-            nodeToken: this.config.apiKey || "",
-          }) ||
-          `<span class="ag-audio-pill" data-audio-src="${escapeHtml(url)}">` +
-          `<button type="button" class="ag-audio-play" aria-label="Play audio" title="Play / Pause">` +
-          `<svg class="ag-audio-icon-play" viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><polygon points="6,4 20,12 6,20"></polygon></svg>` +
-          `<svg class="ag-audio-icon-pause" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" style="display:none"><rect x="6" y="4" width="4" height="16" rx="1"></rect><rect x="14" y="4" width="4" height="16" rx="1"></rect></svg>` +
-          `</button>` +
-          `<span class="ag-audio-main">` +
-          `<span class="ag-audio-meta"><span class="ag-audio-name">${escapeHtml(file.name)}</span><span class="ag-audio-time">0:00 / 0:00</span></span>` +
-          `<span class="ag-audio-track" role="slider" aria-label="Seek audio" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">` +
-          `<span class="ag-audio-bars">${buildWaveformBarsHtml(file.name)}</span>` +
-          `<span class="ag-audio-bulb"></span></span></span></span>`;
-        stage.innerHTML = `<div class="ag-files-preview-audio-wrap">${pillHtml}</div>`;
-        this._bindAudioPillsIn(stage);
       } else if (file.isVideo) {
         stage.innerHTML = `<video class="ag-files-preview-video" controls playsinline preload="metadata"></video>`;
         const video = stage.querySelector("video");
         if (video) {
           video.volume = this._effectiveMediaVolume();
           video.muted = Boolean(this.config?.mediaMuted);
+          video.addEventListener("loadedmetadata", () => {
+            if (!video.isConnected) return;
+            // Reclassify video files with no visual video track/data as audio files
+            if (video.videoWidth === 0 || video.videoHeight === 0) {
+              this._audioOnlyPaths.add(file.path);
+              file.isVideo = false;
+              file.isAudio = true;
+              file.category = "audio";
+              try { video.pause(); } catch {}
+              this.selectedWorkspaceFile = null;
+              if (els?.filesPreview) els.filesPreview.hidden = true;
+              stage.innerHTML = "";
+              this.filesFilter = "audio";
+              this._playAudioTrack(file, this._getAudioTracks());
+              this._renderFilesBrowser();
+            }
+          });
           video.addEventListener("play", () => {
             video.volume = this._effectiveMediaVolume();
             video.muted = Boolean(this.config?.mediaMuted);
             for (const pill of this.rootEl?.querySelectorAll(".ag-audio-pill.is-playing") || []) {
               if (pill._agAudio && !pill._agAudio.paused) pill._agAudio.pause();
+            }
+            if (this._player?.audio && !this._player.audio.paused) {
+              try { this._player.audio.pause(); } catch {}
             }
           });
           video.addEventListener("volumechange", () => {
@@ -5176,6 +5885,7 @@
         if (!btn) return;
         this.filesFilter = btn.dataset.filesTab || "all";
         this.filesDir = "";
+        this.playlistPickerTrackPath = null;
         if (this.filesFilter === "media" || this.filesFilter === "image" || this.filesFilter === "video") {
           this.filesView = "grid";
         } else if (this.filesFilter === "code") {
@@ -5194,6 +5904,122 @@
           this.refreshWorkspaceFiles();
           return;
         }
+        // Music Player Deck controls
+        const mAct = e.target.closest("[data-music-act]");
+        if (mAct) {
+          e.stopPropagation();
+          const act = mAct.dataset.musicAct;
+          if (act === "play") this._toggleMusicPlayPause();
+          else if (act === "prev") this._stepMusicTrack(-1, false);
+          else if (act === "next") this._stepMusicTrack(1, false);
+          else if (act === "back10") this._seekMusicBy(-10);
+          else if (act === "fwd10") this._seekMusicBy(10);
+          else if (act === "vol-mute") this._toggleMediaMute();
+          else if (act === "shuffle") {
+            this._player.shuffle = !this._player.shuffle;
+            this._syncMusicPlayerUI();
+          } else if (act === "loop") {
+            const order = ["off", "all", "one"];
+            const next = order[(order.indexOf(this._player.loopMode) + 1) % order.length];
+            this._player.loopMode = next;
+            this._syncMusicPlayerUI();
+          } else if (act === "add-current-pl" && this._player.track) {
+            this.playlistPickerTrackPath =
+              this.playlistPickerTrackPath === this._player.track.path ? null : this._player.track.path;
+            this._renderFilesBrowser();
+          }
+          return;
+        }
+        // Playlist picker actions
+        if (e.target.closest("[data-pl-picker-close]")) {
+          this.playlistPickerTrackPath = null;
+          this._renderFilesBrowser();
+          return;
+        }
+        const plToggle = e.target.closest("[data-pl-toggle]");
+        if (plToggle && this.playlistPickerTrackPath) {
+          this._toggleTrackInPlaylist(plToggle.dataset.plToggle, this.playlistPickerTrackPath);
+          return;
+        }
+        if (e.target.closest("[data-pl-picker-create]")) {
+          const inp = els.filesBody.querySelector("#agPlPickerNewInput");
+          const created = this._createPlaylist(inp?.value || "", this.playlistPickerTrackPath);
+          if (created) {
+            this.playlistPickerTrackPath = null;
+            this._renderFilesBrowser();
+          }
+          return;
+        }
+        // Playlists section controls
+        if (e.target.closest("[data-pl-create-open]")) {
+          this.playlistCreateOpen = !this.playlistCreateOpen;
+          this._renderFilesBrowser();
+          if (this.playlistCreateOpen) {
+            setTimeout(() => els.filesBody.querySelector("#agNewPlaylistInput")?.focus(), 20);
+          }
+          return;
+        }
+        if (e.target.closest("[data-pl-create-cancel]")) {
+          this.playlistCreateOpen = false;
+          this._renderFilesBrowser();
+          return;
+        }
+        if (e.target.closest("[data-pl-create-submit]")) {
+          const inp = els.filesBody.querySelector("#agNewPlaylistInput");
+          const created = this._createPlaylist(inp?.value || "");
+          if (created) {
+            this.activePlaylistId = created.id;
+            this.playlistCreateOpen = false;
+            this._renderFilesBrowser();
+          }
+          return;
+        }
+        const plDel = e.target.closest("[data-pl-delete]");
+        if (plDel) {
+          e.stopPropagation();
+          this._deletePlaylist(plDel.dataset.plDelete);
+          return;
+        }
+        const plSel = e.target.closest("[data-pl-select]");
+        if (plSel) {
+          this.activePlaylistId = plSel.dataset.plSelect || null;
+          this._renderFilesBrowser();
+          return;
+        }
+        // Track row actions
+        const trPlAdd = e.target.closest("[data-track-pl-add]");
+        if (trPlAdd) {
+          e.stopPropagation();
+          const tp = trPlAdd.dataset.trackPlAdd;
+          this.playlistPickerTrackPath = this.playlistPickerTrackPath === tp ? null : tp;
+          this._renderFilesBrowser();
+          return;
+        }
+        const trPlRem = e.target.closest("[data-track-pl-remove]");
+        if (trPlRem && this.activePlaylistId) {
+          e.stopPropagation();
+          this._toggleTrackInPlaylist(this.activePlaylistId, trPlRem.dataset.trackPlRemove);
+          return;
+        }
+        const trAttach = e.target.closest("[data-track-attach]");
+        if (trAttach) {
+          e.stopPropagation();
+          const f = this.workspaceFiles.find((x) => x.path === trAttach.dataset.trackAttach);
+          if (f) this._attachWorkspaceFileToChat(f);
+          return;
+        }
+        const trPlay = e.target.closest("[data-track-play]");
+        if (trPlay) {
+          const f = this.workspaceFiles.find((x) => x.path === trPlay.dataset.trackPlay);
+          if (f) {
+            if (this._player.track && this._player.track.path === f.path) {
+              this._toggleMusicPlayPause();
+            } else {
+              this._playAudioTrack(f, this._getActiveAudioQueue());
+            }
+          }
+          return;
+        }
         const dirEl = e.target.closest("[data-open-dir]");
         if (dirEl) {
           this.filesDir = dirEl.dataset.openDir || "";
@@ -5204,6 +6030,45 @@
         if (fileEl) {
           const target = this.workspaceFiles.find((f) => f.path === fileEl.dataset.openFile);
           if (target) this._selectWorkspaceFile(target);
+        }
+      });
+      els?.filesBody?.addEventListener("input", (e) => {
+        if (e.target?.id === "agMusicSeekSlider") {
+          this._player.scrubbing = true;
+          const frac = Math.max(0, Math.min(1, Number(e.target.value) / 1000));
+          this._syncMusicPlayerProgress(frac);
+        } else if (e.target?.id === "agMusicVolSlider") {
+          const val = Number(e.target.value);
+          this._setMediaOutputLevel(val, val === 0, false);
+        }
+      });
+      els?.filesBody?.addEventListener("change", (e) => {
+        if (e.target?.id === "agMusicSeekSlider") {
+          this._player.scrubbing = false;
+          const frac = Math.max(0, Math.min(1, Number(e.target.value) / 1000));
+          this._seekMusicToFrac(frac);
+        } else if (e.target?.id === "agMusicVolSlider") {
+          const val = Number(e.target.value);
+          this._setMediaOutputLevel(val, val === 0, true);
+        }
+      });
+      els?.filesBody?.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter") return;
+        if (e.target?.id === "agNewPlaylistInput") {
+          e.preventDefault();
+          const created = this._createPlaylist(e.target.value);
+          if (created) {
+            this.activePlaylistId = created.id;
+            this.playlistCreateOpen = false;
+            this._renderFilesBrowser();
+          }
+        } else if (e.target?.id === "agPlPickerNewInput") {
+          e.preventDefault();
+          const created = this._createPlaylist(e.target.value, this.playlistPickerTrackPath);
+          if (created) {
+            this.playlistPickerTrackPath = null;
+            this._renderFilesBrowser();
+          }
         }
       });
       els?.filesPreviewCloseBtn?.addEventListener("click", () => this._clearWorkspacePreview());
