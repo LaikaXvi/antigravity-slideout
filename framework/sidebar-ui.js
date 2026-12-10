@@ -1217,6 +1217,11 @@
       this.pendingAttachments = [];
       this._imageCache = new Map();
       this._imageInflight = new Map();
+      this._mediaBlobCache = new Map();
+      this._mediaBlobInflight = new Map();
+      this._filesReqSeq = 0;
+      this.filesLoadError = "";
+      this.volOpen = false;
       this.filesOpen = false;
       this.workspaceFiles = [];
       this.filesFilter = "all";
@@ -1385,6 +1390,37 @@
             <span class="ag-title ag-title-editable" id="agConvTitle" title="Click to rename conversation">New Conversation</span>
           </div>
           <div class="ag-header-actions">
+            <div class="ag-vol-wrap" id="agVolWrap">
+              <button type="button" class="ag-icon-btn" id="agVolBtn" title="Media output level" aria-label="Media output level" aria-expanded="false" aria-haspopup="true">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                  <path class="ag-vol-wave-1" d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                  <path class="ag-vol-wave-2" d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+                </svg>
+              </button>
+              <div class="ag-vol-popover" id="agVolPopover" role="dialog" aria-label="Audio output level">
+                <span class="ag-vol-popover-val" id="agHeaderVolVal">100%</span>
+                <div class="ag-vol-vtrack-wrap">
+                  <input
+                    type="range"
+                    class="ag-media-slider ag-vol-vslider"
+                    id="agHeaderVolSlider"
+                    min="0"
+                    max="100"
+                    step="1"
+                    value="100"
+                    aria-label="Audio output level"
+                  />
+                </div>
+                <button type="button" class="ag-media-mute-btn ag-vol-popover-mute" id="agHeaderMuteBtn" title="Mute / Unmute" aria-label="Mute or unmute">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                    <path class="ag-vol-wave-1" d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                    <path class="ag-vol-wave-2" d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+                  </svg>
+                </button>
+              </div>
+            </div>
             <button type="button" class="ag-icon-btn" id="agFilesBtn" title="Workspace files &amp; media" aria-label="Workspace files and media">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
@@ -2052,6 +2088,12 @@
         drawerNewBtn: $("#agDrawerNewBtn"),
         chatList: $("#agChatList"),
         convTitle: $("#agConvTitle"),
+        volWrap: $("#agVolWrap"),
+        volBtn: $("#agVolBtn"),
+        volPopover: $("#agVolPopover"),
+        headerVolVal: $("#agHeaderVolVal"),
+        headerVolSlider: $("#agHeaderVolSlider"),
+        headerMuteBtn: $("#agHeaderMuteBtn"),
         filesBtn: $("#agFilesBtn"),
         newBtn: $("#agNewBtn"),
         expandBtn: $("#agExpandBtn"),
@@ -2261,6 +2303,10 @@
           if (areaName === "sync" && changes.agConfig?.newValue) {
             const nextCfg = changes.agConfig.newValue;
             if (nextCfg && typeof nextCfg === "object") {
+              const connChanged =
+                (this.config.endpointUrl || "") !== (nextCfg.endpointUrl || "") ||
+                (this.config.apiKey || "") !== (nextCfg.apiKey || "") ||
+                (this.config.adapter || "") !== (nextCfg.adapter || "");
               this.config = { ...this.config, ...nextCfg };
               if (this.rootEl && !this.fullPage && this.config.width) {
                 this.rootEl.style.setProperty("--ag-width", `${this.config.width}px`);
@@ -2272,6 +2318,9 @@
                 }
               }
               this._syncSettingsUI();
+              if (connChanged) {
+                this._onNodeConnectionChanged();
+              }
             }
             return;
           }
@@ -2431,6 +2480,10 @@
 
       this.rootEl.addEventListener("keydown", (e) => {
         if (e.key === "Escape") {
+          if (this.volOpen) {
+            this.closeVolumePopover();
+            return;
+          }
           if (this.filesOpen) {
             if (this.selectedWorkspaceFile) {
               this._clearWorkspacePreview();
@@ -2527,6 +2580,9 @@
       els.shareQrDownloadBtn.addEventListener("click", () => this._downloadActiveNodeQr());
 
       els.saveSettingsBtn.addEventListener("click", async () => {
+        const prevAdapter = this.config.adapter || "";
+        const prevEndpoint = this.config.endpointUrl || "";
+        const prevKey = this.config.apiKey || "";
         this.config.adapter = els.adapterSelect.value;
         this.config.endpointUrl = els.endpointInput.value.trim();
         this.config.model = els.modelInput.value.trim() || "gemini-2.5-flash";
@@ -2542,6 +2598,13 @@
         this.config.toolServerToken = els.toolServerTokenInput.value.trim();
         await this.storage.set({ agConfig: this.config });
         this._syncSettingsUI();
+        if (
+          prevAdapter !== this.config.adapter ||
+          prevEndpoint !== this.config.endpointUrl ||
+          prevKey !== this.config.apiKey
+        ) {
+          this._onNodeConnectionChanged();
+        }
         els.settingsStatus.textContent = "Saved";
         els.settingsStatus.classList.remove("ag-error");
         if (
@@ -2913,6 +2976,54 @@
       return task;
     }
 
+    async _fetchMediaBlobUrl(url) {
+      if (!url) return null;
+      if (url.startsWith("blob:") || url.startsWith("data:")) return url;
+      if (this._mediaBlobCache.has(url)) return this._mediaBlobCache.get(url);
+      if (this._mediaBlobInflight.has(url)) return this._mediaBlobInflight.get(url);
+      const task = (async () => {
+        const headers = {};
+        if (this.config?.apiKey && this._nodeBaseUrl() && url.startsWith(this._nodeBaseUrl())) {
+          headers.Authorization = `Bearer ${this.config.apiKey}`;
+        }
+        // Direct fetch -> Blob URL works in extension side-panel/full-page with host_permissions
+        // (zero base64 overhead, no message size cap, instant seeking for audio & video)
+        try {
+          const res = await fetch(url, { method: "GET", headers, cache: "no-store" });
+          if (res.ok) {
+            const blob = await res.blob();
+            if (blob && blob.size > 0) {
+              const objUrl = URL.createObjectURL(blob);
+              this._mediaBlobCache.set(url, objUrl);
+              return objUrl;
+            }
+          }
+        } catch {}
+        // Fallback for content-script contexts (mixed content / CORS): fetch via background worker
+        try {
+          const dataUrl = await this._proxyFetchMedia(url);
+          if (dataUrl) {
+            try {
+              const r2 = await fetch(dataUrl);
+              const blob = await r2.blob();
+              if (blob && blob.size > 0) {
+                const objUrl = URL.createObjectURL(blob);
+                this._mediaBlobCache.set(url, objUrl);
+                return objUrl;
+              }
+            } catch {
+              return dataUrl;
+            }
+          }
+        } catch {}
+        return null;
+      })().finally(() => {
+        this._mediaBlobInflight.delete(url);
+      });
+      this._mediaBlobInflight.set(url, task);
+      return task;
+    }
+
     _hydrateInlineImages() {
       const box = this.els?.messages;
       if (!box) return;
@@ -2999,7 +3110,7 @@
         audio.preload = "metadata";
         audio.volume = this._effectiveMediaVolume();
         audio.muted = Boolean(this.config?.mediaMuted);
-        let resolvedUrl = "";
+        let resolvedSrc = "";
         let loadingPromise = null;
         let scrubbing = false;
 
@@ -3032,34 +3143,91 @@
           pill.classList.toggle("is-playing", playing);
         };
 
-        const ensureLoaded = async () => {
-          if (resolvedUrl) return resolvedUrl;
-          if (loadingPromise) return loadingPromise;
+        const loadAudioSrc = async (forceReload = false) => {
+          if (resolvedSrc && !forceReload && !audio.error) return resolvedSrc;
+          if (loadingPromise && !forceReload) return loadingPromise;
+          if (forceReload) {
+            resolvedSrc = "";
+            loadingPromise = null;
+          }
           loadingPromise = (async () => {
             for (const u of allUrls) {
-              const isHttpPublic = /^https?:\/\//i.test(u) && !u.includes("localhost") && !u.includes("127.0.0.1");
-              if (isHttpPublic) {
-                resolvedUrl = u;
-                audio.src = u;
-                return u;
+              const blobUrl = await this._fetchMediaBlobUrl(u);
+              if (blobUrl) {
+                resolvedSrc = blobUrl;
+                audio.src = blobUrl;
+                audio.load();
+                return blobUrl;
               }
               const dataUrl = await this._proxyFetchMedia(u);
               if (dataUrl) {
-                resolvedUrl = dataUrl;
+                resolvedSrc = dataUrl;
                 audio.src = dataUrl;
+                audio.load();
                 return dataUrl;
               }
             }
+            // Final direct URL attempt (e.g. public HTTPS stream)
+            const direct = allUrls.find((u) => /^https?:\/\//i.test(u));
+            if (direct) {
+              resolvedSrc = direct;
+              audio.src = direct;
+              audio.load();
+              return direct;
+            }
             return "";
-          })();
+          })().finally(() => {
+            loadingPromise = null;
+          });
           return loadingPromise;
         };
 
-        // Preload metadata when possible so duration appears immediately
+        const tryPlayWithFallback = async () => {
+          if (timeEl && !resolvedSrc) timeEl.textContent = "Loading…";
+          let src = await loadAudioSrc(Boolean(audio.error));
+          if (!src) {
+            if (timeEl) timeEl.textContent = "Audio unavailable";
+            return false;
+          }
+          audio.volume = this._effectiveMediaVolume();
+          audio.muted = Boolean(this.config?.mediaMuted);
+          try {
+            await audio.play();
+            return true;
+          } catch {
+            // Try fallback formats (dataUrl / direct URL) if blob or first source failed to play
+            for (const u of allUrls) {
+              const altSources = [];
+              const dataUrl = await this._proxyFetchMedia(u);
+              if (dataUrl && dataUrl !== src) altSources.push(dataUrl);
+              if (/^https?:\/\//i.test(u) && u !== src) altSources.push(u);
+              for (const alt of altSources) {
+                try {
+                  resolvedSrc = alt;
+                  audio.src = alt;
+                  audio.load();
+                  audio.volume = this._effectiveMediaVolume();
+                  audio.muted = Boolean(this.config?.mediaMuted);
+                  await audio.play();
+                  return true;
+                } catch {}
+              }
+            }
+            resolvedSrc = "";
+            if (timeEl) timeEl.textContent = "Playback failed";
+            return false;
+          }
+        };
+
+        // Preload metadata via Blob cache so duration displays and play is instant
         if (allUrls.length) {
-          ensureLoaded().catch(() => {});
+          loadAudioSrc(false).catch(() => {});
         }
 
+        audio.addEventListener("error", () => {
+          resolvedSrc = "";
+          setPlayingUi(false);
+        });
         audio.addEventListener("loadedmetadata", () => syncProgress());
         audio.addEventListener("timeupdate", () => { if (!scrubbing) syncProgress(); });
         audio.addEventListener("ended", () => {
@@ -3087,12 +3255,8 @@
         playBtn?.addEventListener("click", async (e) => {
           e.preventDefault();
           e.stopPropagation();
-          const u = await ensureLoaded();
-          if (!u) return;
-          audio.volume = this._effectiveMediaVolume();
-          audio.muted = Boolean(this.config?.mediaMuted);
           if (audio.paused) {
-            audio.play().catch(() => {});
+            await tryPlayWithFallback();
           } else {
             audio.pause();
           }
@@ -3110,7 +3274,7 @@
           scrubbing = true;
           track.classList.add("is-scrubbing");
           try { track.setPointerCapture(e.pointerId); } catch {}
-          await ensureLoaded();
+          await loadAudioSrc(false);
           const frac = fracFromClientX(e.clientX);
           syncProgress(frac);
         });
@@ -3778,6 +3942,7 @@
       });
       this.els.quickPairInput.value = "";
       this._syncSettingsUI();
+      this._onNodeConnectionChanged();
       this.els.settingsStatus.textContent = "Paired! Loading models…";
       this.els.settingsStatus.classList.remove("ag-error");
       this._refreshModels().then(() => {
@@ -4062,6 +4227,7 @@
 
     openSettings(cat = null, title = "Settings") {
       if (!this.els?.settingsLayer) return;
+      this.closeVolumePopover();
       this.closeFilesBrowser();
       if (!this.fullPage || window.innerWidth <= 560) {
         this.closeDrawer();
@@ -4145,6 +4311,15 @@
       const muted = Boolean(this.config?.mediaMuted) || pct === 0;
       const shownPct = muted ? 0 : pct;
 
+      const syncSpeakerBtn = (btn) => {
+        if (!btn) return;
+        btn.classList.toggle("is-muted", muted);
+        const w1 = btn.querySelector(".ag-vol-wave-1");
+        const w2 = btn.querySelector(".ag-vol-wave-2");
+        if (w1) w1.style.opacity = muted ? "0.18" : "1";
+        if (w2) w2.style.opacity = muted || shownPct < 50 ? "0.18" : "1";
+      };
+
       if (els?.mediaVolumeSlider) {
         els.mediaVolumeSlider.value = String(shownPct);
         els.mediaVolumeSlider.style.setProperty("--vol-pct", `${shownPct}%`);
@@ -4153,12 +4328,23 @@
         els.mediaVolumeVal.textContent = muted ? "Muted" : `${shownPct}%`;
       }
       if (els?.mediaMuteBtn) {
-        els.mediaMuteBtn.classList.toggle("is-muted", muted);
+        syncSpeakerBtn(els.mediaMuteBtn);
         els.mediaMuteBtn.title = muted ? "Unmute media" : "Mute media";
-        const w1 = els.mediaMuteBtn.querySelector(".ag-vol-wave-1");
-        const w2 = els.mediaMuteBtn.querySelector(".ag-vol-wave-2");
-        if (w1) w1.style.opacity = muted ? "0.18" : "1";
-        if (w2) w2.style.opacity = muted || shownPct < 50 ? "0.18" : "1";
+      }
+      if (els?.headerVolSlider) {
+        els.headerVolSlider.value = String(shownPct);
+        els.headerVolSlider.style.setProperty("--vol-pct", `${shownPct}%`);
+      }
+      if (els?.headerVolVal) {
+        els.headerVolVal.textContent = muted ? "0%" : `${shownPct}%`;
+      }
+      if (els?.volBtn) {
+        syncSpeakerBtn(els.volBtn);
+        els.volBtn.title = muted ? "Media output level: Muted" : `Media output level: ${shownPct}%`;
+      }
+      if (els?.headerMuteBtn) {
+        syncSpeakerBtn(els.headerMuteBtn);
+        els.headerMuteBtn.title = muted ? "Unmute" : "Mute";
       }
       if (els?.mediaPresets) {
         els.mediaPresets.querySelectorAll("[data-media-vol]").forEach((btn) => {
@@ -4171,6 +4357,41 @@
       }
       if (els?.filesMediaSettingsBtn) {
         els.filesMediaSettingsBtn.textContent = muted ? "🔇 Muted" : `🔊 ${shownPct}%`;
+      }
+    }
+
+    openVolumePopover() {
+      const { els } = this;
+      if (!els?.volPopover) return;
+      this.volOpen = true;
+      this._syncMediaUI();
+      els.volPopover.classList.add("ag-open");
+      els.volBtn?.classList.add("ag-active");
+      els.volBtn?.setAttribute("aria-expanded", "true");
+    }
+
+    closeVolumePopover() {
+      const { els } = this;
+      if (!els?.volPopover) return;
+      this.volOpen = false;
+      els.volPopover.classList.remove("ag-open");
+      els.volBtn?.classList.remove("ag-active");
+      els.volBtn?.setAttribute("aria-expanded", "false");
+    }
+
+    toggleVolumePopover() {
+      if (this.volOpen) this.closeVolumePopover();
+      else this.openVolumePopover();
+    }
+
+    _toggleMediaMute() {
+      const curPct = this._getMediaVolumePct();
+      const isCurrentlyMuted = Boolean(this.config?.mediaMuted) || curPct === 0;
+      if (isCurrentlyMuted) {
+        const restored = curPct > 0 ? curPct : 80;
+        this._setMediaOutputLevel(restored, false, true);
+      } else {
+        this._setMediaOutputLevel(curPct, true, true);
       }
     }
 
@@ -4233,16 +4454,7 @@
           this._setMediaOutputLevel(val, val === 0, true);
         });
       }
-      els?.mediaMuteBtn?.addEventListener("click", () => {
-        const curPct = this._getMediaVolumePct();
-        const isCurrentlyMuted = Boolean(this.config?.mediaMuted) || curPct === 0;
-        if (isCurrentlyMuted) {
-          const restored = curPct > 0 ? curPct : 80;
-          this._setMediaOutputLevel(restored, false, true);
-        } else {
-          this._setMediaOutputLevel(curPct, true, true);
-        }
-      });
+      els?.mediaMuteBtn?.addEventListener("click", () => this._toggleMediaMute());
       els?.mediaPresets?.addEventListener("click", (e) => {
         const btn = e.target.closest("[data-media-vol]");
         if (!btn) return;
@@ -4254,12 +4466,71 @@
         this.closeSettings();
         this.openFilesBrowser("media");
       });
+
+      // Header bar quick audio level vertical dropdown
+      els?.volBtn?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.toggleVolumePopover();
+      });
+      if (els?.headerVolSlider) {
+        els.headerVolSlider.addEventListener("input", () => {
+          const val = Number(els.headerVolSlider.value);
+          this._setMediaOutputLevel(val, val === 0, false);
+        });
+        els.headerVolSlider.addEventListener("change", () => {
+          const val = Number(els.headerVolSlider.value);
+          this._setMediaOutputLevel(val, val === 0, true);
+        });
+      }
+      els?.headerMuteBtn?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this._toggleMediaMute();
+      });
+      els?.volPopover?.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        const delta = e.deltaY < 0 ? 5 : -5;
+        const cur = Boolean(this.config?.mediaMuted) ? 0 : this._getMediaVolumePct();
+        const next = Math.max(0, Math.min(100, cur + delta));
+        this._setMediaOutputLevel(next, next === 0, true);
+      }, { passive: false });
+      this.rootEl?.addEventListener("pointerdown", (e) => {
+        if (!this.volOpen) return;
+        if (els?.volWrap && els.volWrap.contains(e.target)) return;
+        this.closeVolumePopover();
+      });
+    }
+
+    _onNodeConnectionChanged() {
+      // Revoke and clear cached media/image blobs bound to the old tunnel/token
+      for (const blobUrl of this._mediaBlobCache?.values() || []) {
+        try { URL.revokeObjectURL(blobUrl); } catch {}
+      }
+      this._mediaBlobCache?.clear();
+      this._mediaBlobInflight?.clear();
+      this._imageCache?.clear();
+      this._imageInflight?.clear();
+
+      // Invalidate any in-flight workspace browser requests and clear stale preview/state
+      this._filesReqSeq = (this._filesReqSeq || 0) + 1;
+      this.filesLoadError = "";
+      this.filesDir = "";
+      this.workspaceFiles = [];
+      this._clearWorkspacePreview();
+
+      // Re-render chat so existing audio pills and images re-bind to the new node URL/token
+      this._renderMessages();
+      this._syncProfileToNode(true).catch(() => {});
+      this._syncNodeConversations().catch(() => {});
+      if (this.filesOpen) {
+        this.refreshWorkspaceFiles();
+      }
     }
 
     /* ---------------- Workspace File & Media Browser ---------------- */
 
     openFilesBrowser(initialFilter = null) {
       if (!this.els?.filesLayer) return;
+      this.closeVolumePopover();
       this.closeSettings();
       if (!this.fullPage || window.innerWidth <= 560) {
         this.closeDrawer();
@@ -4356,29 +4627,60 @@
 
     async refreshWorkspaceFiles() {
       const { els } = this;
+      const seq = ++this._filesReqSeq;
       const base = this._nodeBaseUrl();
       if (!base || this.config.adapter !== "http") {
         this.workspaceFiles = [];
+        this.filesLoadError = "";
         if (els?.filesFooterStatus) {
           els.filesFooterStatus.textContent = "Connect to an Android Node or HTTP bridge to browse workspace files.";
         }
         this._renderFilesBrowser();
         return;
       }
+      this.filesLoadError = "";
       if (els?.filesFooterStatus) els.filesFooterStatus.textContent = "Loading workspace…";
       try {
         const headers = {};
         if (this.config.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
-        const q = this.filesIncludeHidden ? "?includeHidden=1" : "";
-        const res = await this._proxyFetch(`${base}/files${q}`, { method: "GET", headers });
-        if (!res?.ok || !res.text) {
+        const params = new URLSearchParams();
+        if (this.filesIncludeHidden) params.set("includeHidden", "1");
+        if (this.config.apiKey) params.set("token", this.config.apiKey);
+        const qs = params.toString() ? `?${params.toString()}` : "";
+        let res = await this._proxyFetch(`${base}/files${qs}`, { method: "GET", headers });
+        if (seq !== this._filesReqSeq) return;
+
+        let rawList = null;
+        let wsLabel = "";
+        if (res?.ok && res.text) {
+          const data = JSON.parse(res.text);
+          rawList = Array.isArray(data?.files) ? data.files : [];
+          wsLabel = data?.workspace || "";
+        } else if (res?.status === 404) {
+          // Fallback for older bridge instances without GET /files: use POST /tools list_dir
+          const toolRes = await this._proxyFetch(`${base}/tools`, {
+            method: "POST",
+            headers: { ...headers, "Content-Type": "application/json" },
+            body: JSON.stringify({ name: "list_dir", args: { path: ".", recursive: true } }),
+          });
+          if (seq !== this._filesReqSeq) return;
+          if (toolRes?.ok && toolRes.text) {
+            const td = JSON.parse(toolRes.text);
+            const entries = Array.isArray(td?.entries) ? td.entries : (Array.isArray(td?.result?.entries) ? td.result.entries : null);
+            if (entries) {
+              rawList = entries
+                .filter((e) => e && e.type !== "dir" && e.type !== "directory")
+                .map((e) => ({ path: e.path || e.name, name: e.name, size: e.size || 0, modified: e.modified || 0 }));
+            }
+          }
+        }
+        if (rawList === null) {
           throw new Error(res?.error || `HTTP ${res?.status || 0}`);
         }
-        const data = JSON.parse(res.text);
-        const rawList = Array.isArray(data?.files) ? data.files : [];
         this.workspaceFiles = rawList.map((f) => this._normalizeWorkspaceFile(f)).filter((f) => f.path);
+        this.filesLoadError = "";
         if (els?.filesFooterStatus) {
-          els.filesFooterStatus.textContent = data?.workspace
+          els.filesFooterStatus.textContent = wsLabel
             ? `${this.workspaceFiles.length} item${this.workspaceFiles.length === 1 ? "" : "s"} · /workspace`
             : `${this.workspaceFiles.length} file${this.workspaceFiles.length === 1 ? "" : "s"}`;
         }
@@ -4387,11 +4689,15 @@
           if (!stillThere) this._clearWorkspacePreview();
         }
       } catch (err) {
+        if (seq !== this._filesReqSeq) return;
+        this.filesLoadError = err.message || String(err);
         if (els?.filesFooterStatus) {
-          els.filesFooterStatus.textContent = `Could not load files: ${err.message || err}`;
+          els.filesFooterStatus.textContent = `Could not load files: ${this.filesLoadError}`;
         }
       }
-      this._renderFilesBrowser();
+      if (seq === this._filesReqSeq) {
+        this._renderFilesBrowser();
+      }
     }
 
     _getFilteredWorkspaceFiles() {
@@ -4483,9 +4789,17 @@
 
       if (!subDirs.length && !displayFiles.length) {
         const base = this._nodeBaseUrl();
-        els.filesBody.innerHTML = !base || this.config.adapter !== "http"
-          ? `<div class="ag-files-empty">Connect to an Android Node or HTTP bridge to browse workspace files &amp; media.</div>`
-          : `<div class="ag-files-empty">No matching files or media in this view.</div>`;
+        if (!base || this.config.adapter !== "http") {
+          els.filesBody.innerHTML = `<div class="ag-files-empty">Connect to an Android Node or HTTP bridge to browse workspace files &amp; media.</div>`;
+        } else if (this.filesLoadError) {
+          els.filesBody.innerHTML =
+            `<div class="ag-files-error">` +
+            `<div class="ag-files-error-msg">${escapeHtml(this.filesLoadError)}</div>` +
+            `<button type="button" class="ag-btn ag-btn-primary" data-files-retry="1">Retry</button>` +
+            `</div>`;
+        } else {
+          els.filesBody.innerHTML = `<div class="ag-files-empty">No matching files or media in this view.</div>`;
+        }
         return;
       }
 
@@ -4662,14 +4976,9 @@
               this._setMediaOutputLevel(nextPct, Boolean(video.muted), true);
             }
           });
-          const isHttpPublic = /^https?:\/\//i.test(url) && !url.includes("localhost") && !url.includes("127.0.0.1");
-          if (isHttpPublic) {
-            video.src = url;
-          } else {
-            const dataUrl = await this._proxyFetchMedia(url);
-            if (this.selectedWorkspaceFile?.path !== file.path) return;
-            video.src = dataUrl || url;
-          }
+          const blobUrl = await this._fetchMediaBlobUrl(url);
+          if (this.selectedWorkspaceFile?.path !== file.path) return;
+          video.src = blobUrl || url;
         }
       } else if (
         file.size <= 250 * 1024 &&
@@ -4707,9 +5016,9 @@
       const btn = this.els?.filesAttachBtn;
       if (btn) btn.disabled = true;
       try {
-        const dataUrl = await this._proxyFetchMedia(url);
-        if (!dataUrl) throw new Error("Could not fetch file");
-        const fetched = await fetch(dataUrl);
+        const mediaSrc = (await this._fetchMediaBlobUrl(url)) || (await this._proxyFetchMedia(url));
+        if (!mediaSrc) throw new Error("Could not fetch file");
+        const fetched = await fetch(mediaSrc);
         const blob = await fetched.blob();
         const fileObj = new File([blob], file.name, { type: file.mime || blob.type || "application/octet-stream" });
         await this._addChatFiles([fileObj]);
@@ -4729,9 +5038,9 @@
       const url = this._workspaceFileUrl(file.path);
       if (!url) return;
       try {
-        const dataUrl = await this._proxyFetchMedia(url);
+        const mediaSrc = (await this._fetchMediaBlobUrl(url)) || (await this._proxyFetchMedia(url));
         const a = document.createElement("a");
-        a.href = dataUrl || url;
+        a.href = mediaSrc || url;
         a.download = file.name;
         a.target = "_blank";
         document.body.appendChild(a);
@@ -4749,7 +5058,8 @@
         const encoded = file.path.split("/").map(encodeURIComponent).join("/");
         const headers = {};
         if (this.config.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
-        const res = await this._proxyFetch(`${base}/files/${encoded}`, { method: "DELETE", headers });
+        const tokQ = this.config?.apiKey ? `?token=${encodeURIComponent(this.config.apiKey)}` : "";
+        const res = await this._proxyFetch(`${base}/files/${encoded}${tokQ}`, { method: "DELETE", headers });
         if (!res?.ok) throw new Error(res?.error || `HTTP ${res?.status || 0}`);
         this._clearWorkspacePreview();
         await this.refreshWorkspaceFiles();
@@ -4800,6 +5110,10 @@
         this._renderFilesBrowser();
       });
       els?.filesBody?.addEventListener("click", (e) => {
+        if (e.target.closest("[data-files-retry]")) {
+          this.refreshWorkspaceFiles();
+          return;
+        }
         const dirEl = e.target.closest("[data-open-dir]");
         if (dirEl) {
           this.filesDir = dirEl.dataset.openDir || "";
@@ -6109,6 +6423,7 @@
 
     openDrawer() {
       if (!this.els?.drawerLayer) return;
+      this.closeVolumePopover();
       this.closeFilesBrowser();
       this.drawerOpen = true;
       this._renderChatList();
@@ -6637,6 +6952,7 @@
       const instant = Boolean(opts?.instant);
       this.closeDrawer();
       this.closeSettings();
+      this.closeVolumePopover();
       this.closeFilesBrowser();
       this._stopRemoteSyncPoll();
       this._stopPageThemeObserver();
