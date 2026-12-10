@@ -1053,6 +1053,75 @@ def create_app(state: AblBridgeState, token: str) -> Starlette:
         res = execute_windows_tool(state.workspace, "generate_image", body if isinstance(body, dict) else {})
         return JSONResponse(res, status_code=200 if res.get("ok") else 502)
 
+    async def list_files(request: Request):
+        if not authorized(request):
+            return JSONResponse({"ok": False, "error": "Unauthorized"}, status_code=401)
+        import mimetypes
+        inc_hidden = (request.query_params.get("includeHidden") or "").lower() in ("1", "true", "yes")
+        ws_root = state.workspace.resolve()
+        items = []
+        skip_dirs = {"__pycache__", ".git", "node_modules"}
+        if ws_root.exists():
+            for root_dir, dirs, filenames in os.walk(ws_root):
+                rel_dir_path = Path(root_dir).resolve().relative_to(ws_root)
+                dirs[:] = [
+                    d for d in dirs
+                    if d not in skip_dirs and (inc_hidden or not d.startswith("."))
+                ]
+                for fn in filenames:
+                    if not inc_hidden and fn.startswith("."):
+                        continue
+                    fp = Path(root_dir) / fn
+                    try:
+                        st = fp.stat()
+                    except OSError:
+                        continue
+                    rel = (rel_dir_path / fn).as_posix() if str(rel_dir_path) != "." else fn
+                    mime = mimetypes.guess_type(fn)[0] or "application/octet-stream"
+                    is_img = mime.startswith("image/")
+                    is_aud = mime.startswith("audio/")
+                    is_vid = mime.startswith("video/")
+                    cat = (
+                        "image" if is_img else
+                        "audio" if is_aud else
+                        "video" if is_vid else
+                        "document" if mime == "application/pdf" else
+                        "code" if (mime.startswith("text/") or "json" in mime or "xml" in mime or "javascript" in mime) else
+                        "file"
+                    )
+                    parent_dir = rel.rsplit("/", 1)[0] if "/" in rel else ""
+                    items.append({
+                        "path": rel,
+                        "name": fn,
+                        "dir": parent_dir,
+                        "size": st.st_size,
+                        "modified": int(st.st_mtime * 1000),
+                        "mime": mime,
+                        "isImage": is_img,
+                        "isAudio": is_aud,
+                        "isVideo": is_vid,
+                        "category": cat,
+                    })
+        items.sort(key=lambda x: x["modified"], reverse=True)
+        return JSONResponse({"ok": True, "workspace": str(ws_root), "files": items[:500]})
+
+    async def delete_file(request: Request):
+        if not authorized(request):
+            return JSONResponse({"ok": False, "error": "Unauthorized"}, status_code=401)
+        rel = request.path_params.get("relpath", "")
+        try:
+            target = resolve_safe_path(state.workspace, rel)
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=403)
+        if target == state.workspace.resolve() or not target.exists():
+            return JSONResponse({"ok": False, "error": "Not found"}, status_code=404)
+        import shutil
+        if target.is_dir():
+            shutil.rmtree(target)
+        else:
+            target.unlink()
+        return JSONResponse({"ok": True, "deleted": rel})
+
     async def serve_file(request: Request):
         if not authorized(request):
             return JSONResponse({"ok": False, "error": "Unauthorized"}, status_code=401)
@@ -1115,7 +1184,9 @@ def create_app(state: AblBridgeState, token: str) -> Starlette:
             Route("/image/generate", image_generate, methods=["POST"]),
             Route("/system-prompt", system_prompt_ep, methods=["GET", "POST"]),
             Route("/reset", reset, methods=["POST"]),
+            Route("/files", list_files, methods=["GET"]),
             Route("/files/{relpath:path}", serve_file, methods=["GET"]),
+            Route("/files/{relpath:path}", delete_file, methods=["DELETE"]),
             Route("/chat", chat, methods=["POST"]),
         ]
     )

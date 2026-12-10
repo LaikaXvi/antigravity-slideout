@@ -1194,6 +1194,8 @@
         enableCodeExecution: false,
         autoApproveTools: false,
         closeOnOutsideClick: true,
+        mediaVolume: 100,
+        mediaMuted: false,
         toolServerUrl: "http://127.0.0.1:8765",
         toolServerToken: "",
         theme: { ...DEFAULT_THEME },
@@ -1215,6 +1217,14 @@
       this.pendingAttachments = [];
       this._imageCache = new Map();
       this._imageInflight = new Map();
+      this.filesOpen = false;
+      this.workspaceFiles = [];
+      this.filesFilter = "all";
+      this.filesView = "grid";
+      this.filesDir = "";
+      this.filesQuery = "";
+      this.filesIncludeHidden = false;
+      this.selectedWorkspaceFile = null;
       this.abortController = null;
       this.pendingConfirm = null;
       this.isOpen = false;
@@ -1375,6 +1385,11 @@
             <span class="ag-title ag-title-editable" id="agConvTitle" title="Click to rename conversation">New Conversation</span>
           </div>
           <div class="ag-header-actions">
+            <button type="button" class="ag-icon-btn" id="agFilesBtn" title="Workspace files &amp; media" aria-label="Workspace files and media">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+              </svg>
+            </button>
             <button type="button" class="ag-icon-btn" id="agNewBtn" title="New conversation" aria-label="New conversation">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <line x1="12" y1="5" x2="12" y2="19"></line>
@@ -1519,6 +1534,14 @@
                   <span class="ag-settings-row-main">
                     <span class="ag-settings-row-title">Appearance &amp; Theme</span>
                     <span class="ag-settings-row-sub" id="agSubTheme">System · minimal · clean</span>
+                  </span>
+                  <span class="ag-settings-row-chev">&#8250;</span>
+                </button>
+                <button type="button" class="ag-settings-row" data-settings-cat="media" data-settings-title="Media">
+                  <span class="ag-settings-row-icon">🔊</span>
+                  <span class="ag-settings-row-main">
+                    <span class="ag-settings-row-title">Media</span>
+                    <span class="ag-settings-row-sub" id="agSubMedia">Output level · 100%</span>
                   </span>
                   <span class="ag-settings-row-chev">&#8250;</span>
                 </button>
@@ -1754,6 +1777,56 @@
                 </div>
               </div>
 
+              <div class="ag-settings-cat" data-cat-pane="media" hidden>
+                <div class="ag-media-card">
+                  <div class="ag-media-vol-head">
+                    <span class="ag-media-vol-title">
+                      <button type="button" class="ag-media-mute-btn" id="agMediaMuteBtn" title="Mute / Unmute" aria-label="Toggle mute">
+                        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                          <path class="ag-vol-wave-1" d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                          <path class="ag-vol-wave-2" d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+                        </svg>
+                      </button>
+                      <span>Media Output Level</span>
+                    </span>
+                    <span class="ag-media-vol-val" id="agMediaVolumeVal">100%</span>
+                  </div>
+                  <div class="ag-media-slider-wrap">
+                    <input
+                      type="range"
+                      class="ag-media-slider"
+                      id="agMediaVolumeSlider"
+                      min="0"
+                      max="100"
+                      step="1"
+                      value="100"
+                      aria-label="Slide-out media output level"
+                    />
+                  </div>
+                  <div class="ag-media-presets" id="agMediaPresets">
+                    <button type="button" class="ag-media-preset" data-media-vol="0">Mute</button>
+                    <button type="button" class="ag-media-preset" data-media-vol="25">25%</button>
+                    <button type="button" class="ag-media-preset" data-media-vol="50">50%</button>
+                    <button type="button" class="ag-media-preset" data-media-vol="75">75%</button>
+                    <button type="button" class="ag-media-preset" data-media-vol="100">100%</button>
+                  </div>
+                  <div class="ag-media-test-row">
+                    <span class="ag-media-hint">Controls audio &amp; video playback volume across the slide-out.</span>
+                    <button type="button" class="ag-btn" id="agMediaTestBtn">Test</button>
+                  </div>
+                </div>
+                <div class="ag-media-card">
+                  <div class="ag-media-vol-head">
+                    <span class="ag-media-vol-title">Workspace Media &amp; Files</span>
+                    <button type="button" class="ag-btn ag-btn-primary" id="agMediaOpenBrowserBtn">Browse</button>
+                  </div>
+                  <div class="ag-media-hint">
+                    Explore workspace folders, preview generated images, play audio &amp; video clips, or attach files directly to chat.
+                  </div>
+                </div>
+              </div>
+
               <div class="ag-settings-cat" data-cat-pane="tools" hidden>
                 <div class="ag-toggles" id="agToolsSection">
                   <label class="ag-check">
@@ -1794,6 +1867,108 @@
             <div class="ag-settings-footer">
               <span class="ag-status-text" id="agSettingsStatus"></span>
               <button type="button" class="ag-btn ag-btn-primary" id="agSaveSettingsBtn">Save</button>
+            </div>
+          </section>
+        </div>
+
+        <div class="ag-files-layer" id="agFilesLayer" aria-hidden="true">
+          <div class="ag-files-backdrop" id="agFilesBackdrop"></div>
+          <section class="ag-files-drawer" id="agFilesPanel" aria-label="Workspace files and media">
+            <div class="ag-files-head">
+              <div class="ag-files-head-left">
+                <span class="ag-files-title">Workspace</span>
+                <span class="ag-files-count" id="agFilesCount">0</span>
+              </div>
+              <div class="ag-files-head-actions">
+                <button type="button" class="ag-icon-btn" id="agFilesHiddenBtn" title="Show hidden files (.agents)" aria-label="Show hidden files" aria-pressed="false">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                    <circle cx="12" cy="12" r="3"></circle>
+                  </svg>
+                </button>
+                <button type="button" class="ag-icon-btn" id="agFilesRefreshBtn" title="Refresh workspace" aria-label="Refresh workspace">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="23 4 23 10 17 10"></polyline>
+                    <polyline points="1 20 1 14 7 14"></polyline>
+                    <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+                  </svg>
+                </button>
+                <button type="button" class="ag-icon-btn" id="agFilesCloseBtn" title="Close workspace browser" aria-label="Close workspace browser">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="18" y1="6" x2="6" y2="18"></line>
+                    <line x1="6" y1="6" x2="18" y2="18"></line>
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="ag-files-toolbar">
+              <div class="ag-files-search-row">
+                <input type="search" class="ag-files-search" id="agFilesSearchInput" placeholder="Filter files &amp; media…" autocomplete="off" />
+                <div class="ag-files-view-toggle" role="group" aria-label="View layout">
+                  <button type="button" class="ag-files-view-btn ag-active" id="agFilesViewGridBtn" title="Grid view" aria-label="Grid view">
+                    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="3" y="3" width="7" height="7"></rect>
+                      <rect x="14" y="3" width="7" height="7"></rect>
+                      <rect x="14" y="14" width="7" height="7"></rect>
+                      <rect x="3" y="14" width="7" height="7"></rect>
+                    </svg>
+                  </button>
+                  <button type="button" class="ag-files-view-btn" id="agFilesViewListBtn" title="List view" aria-label="List view">
+                    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <line x1="8" y1="6" x2="21" y2="6"></line>
+                      <line x1="8" y1="12" x2="21" y2="12"></line>
+                      <line x1="8" y1="18" x2="21" y2="18"></line>
+                      <line x1="3" y1="6" x2="3.01" y2="6"></line>
+                      <line x1="3" y1="12" x2="3.01" y2="12"></line>
+                      <line x1="3" y1="18" x2="3.01" y2="18"></line>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              <div class="ag-files-tabs" id="agFilesTabs" role="tablist">
+                <button type="button" class="ag-files-tab ag-active" data-files-tab="all">All</button>
+                <button type="button" class="ag-files-tab" data-files-tab="media">Media</button>
+                <button type="button" class="ag-files-tab" data-files-tab="image">Images</button>
+                <button type="button" class="ag-files-tab" data-files-tab="audio">Audio</button>
+                <button type="button" class="ag-files-tab" data-files-tab="video">Video</button>
+                <button type="button" class="ag-files-tab" data-files-tab="code">Files</button>
+              </div>
+            </div>
+
+            <div class="ag-files-breadcrumbs" id="agFilesBreadcrumbs" hidden></div>
+
+            <div class="ag-files-content">
+              <div class="ag-files-preview" id="agFilesPreview" hidden>
+                <div class="ag-files-preview-head">
+                  <span class="ag-files-preview-name" id="agFilesPreviewName"></span>
+                  <div class="ag-files-preview-nav">
+                    <button type="button" class="ag-icon-btn" id="agFilesPrevBtn" title="Previous file" aria-label="Previous file">
+                      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
+                    </button>
+                    <button type="button" class="ag-icon-btn" id="agFilesNextBtn" title="Next file" aria-label="Next file">
+                      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
+                    </button>
+                    <button type="button" class="ag-icon-btn" id="agFilesPreviewCloseBtn" title="Close preview" aria-label="Close preview">
+                      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                    </button>
+                  </div>
+                </div>
+                <div class="ag-files-preview-stage" id="agFilesPreviewStage"></div>
+                <div class="ag-files-preview-actions">
+                  <button type="button" class="ag-btn ag-btn-primary" id="agFilesAttachBtn">Attach</button>
+                  <button type="button" class="ag-btn" id="agFilesDownloadBtn">Download</button>
+                  <button type="button" class="ag-btn" id="agFilesCopyPathBtn">Copy path</button>
+                  <button type="button" class="ag-btn ag-btn-danger" id="agFilesDeleteBtn">Delete</button>
+                  <span class="ag-files-preview-meta" id="agFilesPreviewMeta"></span>
+                </div>
+              </div>
+              <div class="ag-files-body" id="agFilesBody"></div>
+            </div>
+
+            <div class="ag-files-footer">
+              <span id="agFilesFooterStatus">Workspace</span>
+              <button type="button" class="ag-btn" id="agFilesMediaSettingsBtn" style="padding:3px 8px;font-size:10.5px" title="Adjust slide-out media output level">🔊 100%</button>
             </div>
           </section>
         </div>
@@ -1877,6 +2052,7 @@
         drawerNewBtn: $("#agDrawerNewBtn"),
         chatList: $("#agChatList"),
         convTitle: $("#agConvTitle"),
+        filesBtn: $("#agFilesBtn"),
         newBtn: $("#agNewBtn"),
         expandBtn: $("#agExpandBtn"),
         settingsBtn: $("#agSettingsBtn"),
@@ -1897,6 +2073,39 @@
         subProfile: $("#agSubProfile"),
         subBackend: $("#agSubBackend"),
         subTheme: $("#agSubTheme"),
+        subMedia: $("#agSubMedia"),
+        mediaMuteBtn: $("#agMediaMuteBtn"),
+        mediaVolumeVal: $("#agMediaVolumeVal"),
+        mediaVolumeSlider: $("#agMediaVolumeSlider"),
+        mediaPresets: $("#agMediaPresets"),
+        mediaTestBtn: $("#agMediaTestBtn"),
+        mediaOpenBrowserBtn: $("#agMediaOpenBrowserBtn"),
+        filesLayer: $("#agFilesLayer"),
+        filesBackdrop: $("#agFilesBackdrop"),
+        filesPanel: $("#agFilesPanel"),
+        filesCount: $("#agFilesCount"),
+        filesHiddenBtn: $("#agFilesHiddenBtn"),
+        filesRefreshBtn: $("#agFilesRefreshBtn"),
+        filesCloseBtn: $("#agFilesCloseBtn"),
+        filesSearchInput: $("#agFilesSearchInput"),
+        filesViewGridBtn: $("#agFilesViewGridBtn"),
+        filesViewListBtn: $("#agFilesViewListBtn"),
+        filesTabs: $("#agFilesTabs"),
+        filesBreadcrumbs: $("#agFilesBreadcrumbs"),
+        filesPreview: $("#agFilesPreview"),
+        filesPreviewName: $("#agFilesPreviewName"),
+        filesPrevBtn: $("#agFilesPrevBtn"),
+        filesNextBtn: $("#agFilesNextBtn"),
+        filesPreviewCloseBtn: $("#agFilesPreviewCloseBtn"),
+        filesPreviewStage: $("#agFilesPreviewStage"),
+        filesAttachBtn: $("#agFilesAttachBtn"),
+        filesDownloadBtn: $("#agFilesDownloadBtn"),
+        filesCopyPathBtn: $("#agFilesCopyPathBtn"),
+        filesDeleteBtn: $("#agFilesDeleteBtn"),
+        filesPreviewMeta: $("#agFilesPreviewMeta"),
+        filesBody: $("#agFilesBody"),
+        filesFooterStatus: $("#agFilesFooterStatus"),
+        filesMediaSettingsBtn: $("#agFilesMediaSettingsBtn"),
         profileStaticName: $("#agProfileStaticName"),
         profileIdMeta: $("#agProfileIdMeta"),
         profileAvatarPreview: $("#agProfileAvatarPreview"),
@@ -2017,6 +2226,7 @@
       }
 
       els.closeBtn.addEventListener("click", () => this.close());
+      els.filesBtn?.addEventListener("click", () => this.toggleFilesBrowser());
       els.newBtn.addEventListener("click", () => this.promptNewConversation());
       els.expandBtn?.addEventListener("click", () => {
         if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
@@ -2221,6 +2431,14 @@
 
       this.rootEl.addEventListener("keydown", (e) => {
         if (e.key === "Escape") {
+          if (this.filesOpen) {
+            if (this.selectedWorkspaceFile) {
+              this._clearWorkspacePreview();
+            } else {
+              this.closeFilesBrowser();
+            }
+            return;
+          }
           if (this.settingsOpen) {
             if (this.settingsCat) this._openSettingsCategory(null);
             else this.closeSettings();
@@ -2244,6 +2462,8 @@
       });
 
       this._bindThemeEvents();
+      this._bindMediaEvents();
+      this._bindFilesBrowserEvents();
       this._bindProfileEvents();
 
       els.adapterSelect.addEventListener("change", () => this._updateFieldVisibility());
@@ -2752,7 +2972,12 @@
         }
       }
 
-      const audioPills = box.querySelectorAll(".ag-audio-pill");
+      this._bindAudioPillsIn(box);
+    }
+
+    _bindAudioPillsIn(container) {
+      if (!container) return;
+      const audioPills = container.querySelectorAll(".ag-audio-pill");
       for (const pill of audioPills) {
         if (pill.dataset.agAudioBound === "1") continue;
         pill.dataset.agAudioBound = "1";
@@ -2772,6 +2997,8 @@
 
         const audio = new Audio();
         audio.preload = "metadata";
+        audio.volume = this._effectiveMediaVolume();
+        audio.muted = Boolean(this.config?.mediaMuted);
         let resolvedUrl = "";
         let loadingPromise = null;
         let scrubbing = false;
@@ -2842,11 +3069,16 @@
         });
         audio.addEventListener("pause", () => setPlayingUi(false));
         audio.addEventListener("play", () => {
-          // Pause other playing audio pills
+          audio.volume = this._effectiveMediaVolume();
+          audio.muted = Boolean(this.config?.mediaMuted);
+          // Pause other playing audio pills and videos inside slide-out
           for (const other of this.rootEl?.querySelectorAll(".ag-audio-pill.is-playing") || []) {
             if (other !== pill && other._agAudio && !other._agAudio.paused) {
               other._agAudio.pause();
             }
+          }
+          for (const vid of this.rootEl?.querySelectorAll("video") || []) {
+            if (vid.id !== "agQrVideo" && !vid.paused) vid.pause();
           }
           setPlayingUi(true);
         });
@@ -2857,6 +3089,8 @@
           e.stopPropagation();
           const u = await ensureLoaded();
           if (!u) return;
+          audio.volume = this._effectiveMediaVolume();
+          audio.muted = Boolean(this.config?.mediaMuted);
           if (audio.paused) {
             audio.play().catch(() => {});
           } else {
@@ -3779,6 +4013,8 @@
       this._updateFieldVisibility();
       this._applyTheme();
       this._syncProfileUI();
+      this._syncMediaUI();
+      this._applyMediaVolumeToAll();
       if (this.els?.subBackend) {
         this.els.subBackend.textContent = `${config.adapter.toUpperCase()} · ${config.model || "default"}`;
       }
@@ -3826,6 +4062,7 @@
 
     openSettings(cat = null, title = "Settings") {
       if (!this.els?.settingsLayer) return;
+      this.closeFilesBrowser();
       if (!this.fullPage || window.innerWidth <= 560) {
         this.closeDrawer();
       }
@@ -3870,7 +4107,736 @@
         this._syncProfileUI();
         this._renderAuthUI();
         this._refreshNodeUsers().catch(() => {});
+      } else if (cat === "media") {
+        this._syncMediaUI();
       }
+    }
+
+    /* ---------------- Slide-Out Media Output Level ---------------- */
+
+    _getMediaVolumePct() {
+      const raw = Number(this.config?.mediaVolume);
+      return Number.isFinite(raw) ? Math.max(0, Math.min(100, Math.round(raw))) : 100;
+    }
+
+    _effectiveMediaVolume() {
+      if (this.config?.mediaMuted) return 0;
+      return this._getMediaVolumePct() / 100;
+    }
+
+    _setMediaOutputLevel(pct, muted = null, persist = false) {
+      const clamped = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+      this.config.mediaVolume = clamped;
+      if (typeof muted === "boolean") {
+        this.config.mediaMuted = muted;
+      } else {
+        this.config.mediaMuted = clamped === 0;
+      }
+      this._syncMediaUI();
+      this._applyMediaVolumeToAll();
+      if (persist) {
+        this.storage.set({ agConfig: this.config }).catch(() => {});
+      }
+    }
+
+    _syncMediaUI() {
+      const { els } = this;
+      const pct = this._getMediaVolumePct();
+      const muted = Boolean(this.config?.mediaMuted) || pct === 0;
+      const shownPct = muted ? 0 : pct;
+
+      if (els?.mediaVolumeSlider) {
+        els.mediaVolumeSlider.value = String(shownPct);
+        els.mediaVolumeSlider.style.setProperty("--vol-pct", `${shownPct}%`);
+      }
+      if (els?.mediaVolumeVal) {
+        els.mediaVolumeVal.textContent = muted ? "Muted" : `${shownPct}%`;
+      }
+      if (els?.mediaMuteBtn) {
+        els.mediaMuteBtn.classList.toggle("is-muted", muted);
+        els.mediaMuteBtn.title = muted ? "Unmute media" : "Mute media";
+        const w1 = els.mediaMuteBtn.querySelector(".ag-vol-wave-1");
+        const w2 = els.mediaMuteBtn.querySelector(".ag-vol-wave-2");
+        if (w1) w1.style.opacity = muted ? "0.18" : "1";
+        if (w2) w2.style.opacity = muted || shownPct < 50 ? "0.18" : "1";
+      }
+      if (els?.mediaPresets) {
+        els.mediaPresets.querySelectorAll("[data-media-vol]").forEach((btn) => {
+          const v = Number(btn.dataset.mediaVol);
+          btn.classList.toggle("ag-active", (muted && v === 0) || (!muted && v === shownPct));
+        });
+      }
+      if (els?.subMedia) {
+        els.subMedia.textContent = muted ? "Output level · Muted" : `Output level · ${shownPct}%`;
+      }
+      if (els?.filesMediaSettingsBtn) {
+        els.filesMediaSettingsBtn.textContent = muted ? "🔇 Muted" : `🔊 ${shownPct}%`;
+      }
+    }
+
+    _applyMediaVolumeToAll() {
+      if (!this.rootEl) return;
+      const vol = this._effectiveMediaVolume();
+      const muted = Boolean(this.config?.mediaMuted) || vol === 0;
+      for (const pill of this.rootEl.querySelectorAll(".ag-audio-pill")) {
+        if (pill._agAudio) {
+          pill._agAudio.volume = vol;
+          pill._agAudio.muted = muted;
+        }
+      }
+      for (const el of this.rootEl.querySelectorAll("audio, video")) {
+        if (el.id === "agQrVideo") continue;
+        el.volume = vol;
+        el.muted = muted;
+      }
+    }
+
+    _playMediaTestChime() {
+      const vol = this._effectiveMediaVolume();
+      if (vol <= 0) {
+        if (this.els?.settingsStatus) this.els.settingsStatus.textContent = "Media output is muted";
+        return;
+      }
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const now = ctx.currentTime;
+        const notes = [523.25, 659.25];
+        notes.forEach((freq, idx) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(freq, now + idx * 0.11);
+          const peak = Math.max(0.01, vol * 0.24);
+          gain.gain.setValueAtTime(0.0001, now + idx * 0.11);
+          gain.gain.exponentialRampToValueAtTime(peak, now + idx * 0.11 + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.11 + 0.24);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now + idx * 0.11);
+          osc.stop(now + idx * 0.11 + 0.26);
+        });
+        setTimeout(() => { try { ctx.close(); } catch {} }, 600);
+      } catch {}
+    }
+
+    _bindMediaEvents() {
+      const { els } = this;
+      if (els?.mediaVolumeSlider) {
+        els.mediaVolumeSlider.addEventListener("input", () => {
+          const val = Number(els.mediaVolumeSlider.value);
+          this._setMediaOutputLevel(val, val === 0, false);
+        });
+        els.mediaVolumeSlider.addEventListener("change", () => {
+          const val = Number(els.mediaVolumeSlider.value);
+          this._setMediaOutputLevel(val, val === 0, true);
+        });
+      }
+      els?.mediaMuteBtn?.addEventListener("click", () => {
+        const curPct = this._getMediaVolumePct();
+        const isCurrentlyMuted = Boolean(this.config?.mediaMuted) || curPct === 0;
+        if (isCurrentlyMuted) {
+          const restored = curPct > 0 ? curPct : 80;
+          this._setMediaOutputLevel(restored, false, true);
+        } else {
+          this._setMediaOutputLevel(curPct, true, true);
+        }
+      });
+      els?.mediaPresets?.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-media-vol]");
+        if (!btn) return;
+        const val = Number(btn.dataset.mediaVol);
+        this._setMediaOutputLevel(val, val === 0, true);
+      });
+      els?.mediaTestBtn?.addEventListener("click", () => this._playMediaTestChime());
+      els?.mediaOpenBrowserBtn?.addEventListener("click", () => {
+        this.closeSettings();
+        this.openFilesBrowser("media");
+      });
+    }
+
+    /* ---------------- Workspace File & Media Browser ---------------- */
+
+    openFilesBrowser(initialFilter = null) {
+      if (!this.els?.filesLayer) return;
+      this.closeSettings();
+      if (!this.fullPage || window.innerWidth <= 560) {
+        this.closeDrawer();
+      }
+      if (initialFilter) {
+        this.filesFilter = initialFilter;
+        this.filesDir = "";
+        if (initialFilter === "media" || initialFilter === "image" || initialFilter === "video") {
+          this.filesView = "grid";
+        }
+      }
+      this.filesOpen = true;
+      this.els.filesLayer.classList.add("ag-files-open");
+      this.els.filesLayer.setAttribute("aria-hidden", "false");
+      this.els.filesBtn?.classList.add("ag-active");
+      this._syncMediaUI();
+      this._renderFilesBrowser();
+      this.refreshWorkspaceFiles();
+    }
+
+    closeFilesBrowser() {
+      if (!this.els?.filesLayer) return;
+      this._stopWorkspacePreviewMedia();
+      this.filesOpen = false;
+      this.els.filesLayer.classList.remove("ag-files-open");
+      this.els.filesLayer.setAttribute("aria-hidden", "true");
+      this.els.filesBtn?.classList.remove("ag-active");
+    }
+
+    toggleFilesBrowser() {
+      if (this.filesOpen) this.closeFilesBrowser();
+      else this.openFilesBrowser();
+    }
+
+    _stopWorkspacePreviewMedia() {
+      const stage = this.els?.filesPreviewStage;
+      if (!stage) return;
+      for (const pill of stage.querySelectorAll(".ag-audio-pill")) {
+        if (pill._agAudio && !pill._agAudio.paused) {
+          try { pill._agAudio.pause(); } catch {}
+        }
+      }
+      for (const el of stage.querySelectorAll("audio, video")) {
+        if (!el.paused) {
+          try { el.pause(); } catch {}
+        }
+      }
+    }
+
+    _clearWorkspacePreview() {
+      this._stopWorkspacePreviewMedia();
+      this.selectedWorkspaceFile = null;
+      if (this.els?.filesPreview) this.els.filesPreview.hidden = true;
+      if (this.els?.filesPreviewStage) this.els.filesPreviewStage.innerHTML = "";
+      this._renderFilesBrowser();
+    }
+
+    _workspaceFileUrl(relPath) {
+      const base = this._nodeBaseUrl();
+      if (!base || !relPath) return "";
+      const encoded = String(relPath)
+        .replace(/^\/+/, "")
+        .split("/")
+        .map((seg) => encodeURIComponent(seg))
+        .join("/");
+      const tokQ = this.config?.apiKey ? `?token=${encodeURIComponent(this.config.apiKey)}` : "";
+      return `${base}/files/${encoded}${tokQ}`;
+    }
+
+    _normalizeWorkspaceFile(raw) {
+      const path = String(raw?.path || "").replace(/\\/g, "/").replace(/^\/+/, "");
+      const name = String(raw?.name || path.split("/").pop() || path);
+      const dir = typeof raw?.dir === "string" ? raw.dir : (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
+      const ext = name.includes(".") ? name.split(".").pop().toLowerCase() : "";
+      const mime = String(raw?.mime || "");
+      const isImage = Boolean(raw?.isImage) || mime.startsWith("image/") || /^(png|jpe?g|webp|avif|gif|svg|bmp|ico)$/.test(ext);
+      const isAudio = Boolean(raw?.isAudio) || mime.startsWith("audio/") || /^(mp3|wav|m4a|aac|ogg|opus|flac|weba)$/.test(ext);
+      const isVideo = Boolean(raw?.isVideo) || mime.startsWith("video/") || /^(mp4|m4v|mov|webm|ogv|mkv)$/.test(ext);
+      const category = raw?.category || (isImage ? "image" : isAudio ? "audio" : isVideo ? "video" : "code");
+      return {
+        path,
+        name,
+        dir,
+        size: Number(raw?.size || 0),
+        modified: Number(raw?.modified || 0),
+        mime: mime || (isImage ? `image/${ext === "jpg" ? "jpeg" : ext}` : isAudio ? "audio/mpeg" : isVideo ? "video/mp4" : "application/octet-stream"),
+        isImage,
+        isAudio,
+        isVideo,
+        isMedia: isImage || isAudio || isVideo,
+        category,
+      };
+    }
+
+    async refreshWorkspaceFiles() {
+      const { els } = this;
+      const base = this._nodeBaseUrl();
+      if (!base || this.config.adapter !== "http") {
+        this.workspaceFiles = [];
+        if (els?.filesFooterStatus) {
+          els.filesFooterStatus.textContent = "Connect to an Android Node or HTTP bridge to browse workspace files.";
+        }
+        this._renderFilesBrowser();
+        return;
+      }
+      if (els?.filesFooterStatus) els.filesFooterStatus.textContent = "Loading workspace…";
+      try {
+        const headers = {};
+        if (this.config.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
+        const q = this.filesIncludeHidden ? "?includeHidden=1" : "";
+        const res = await this._proxyFetch(`${base}/files${q}`, { method: "GET", headers });
+        if (!res?.ok || !res.text) {
+          throw new Error(res?.error || `HTTP ${res?.status || 0}`);
+        }
+        const data = JSON.parse(res.text);
+        const rawList = Array.isArray(data?.files) ? data.files : [];
+        this.workspaceFiles = rawList.map((f) => this._normalizeWorkspaceFile(f)).filter((f) => f.path);
+        if (els?.filesFooterStatus) {
+          els.filesFooterStatus.textContent = data?.workspace
+            ? `${this.workspaceFiles.length} item${this.workspaceFiles.length === 1 ? "" : "s"} · /workspace`
+            : `${this.workspaceFiles.length} file${this.workspaceFiles.length === 1 ? "" : "s"}`;
+        }
+        if (this.selectedWorkspaceFile) {
+          const stillThere = this.workspaceFiles.find((f) => f.path === this.selectedWorkspaceFile.path);
+          if (!stillThere) this._clearWorkspacePreview();
+        }
+      } catch (err) {
+        if (els?.filesFooterStatus) {
+          els.filesFooterStatus.textContent = `Could not load files: ${err.message || err}`;
+        }
+      }
+      this._renderFilesBrowser();
+    }
+
+    _getFilteredWorkspaceFiles() {
+      const q = (this.filesQuery || "").trim().toLowerCase();
+      return this.workspaceFiles.filter((f) => {
+        if (this.filesFilter === "media" && !f.isMedia) return false;
+        if (this.filesFilter === "image" && !f.isImage) return false;
+        if (this.filesFilter === "audio" && !f.isAudio) return false;
+        if (this.filesFilter === "video" && !f.isVideo) return false;
+        if (this.filesFilter === "code" && f.isMedia) return false;
+        if (q && !f.name.toLowerCase().includes(q) && !f.path.toLowerCase().includes(q)) return false;
+        return true;
+      });
+    }
+
+    _renderFilesBrowser() {
+      const { els } = this;
+      if (!els?.filesBody) return;
+
+      const all = this.workspaceFiles || [];
+      const counts = {
+        all: all.length,
+        media: all.filter((f) => f.isMedia).length,
+        image: all.filter((f) => f.isImage).length,
+        audio: all.filter((f) => f.isAudio).length,
+        video: all.filter((f) => f.isVideo).length,
+        code: all.filter((f) => !f.isMedia).length,
+      };
+      if (els.filesTabs) {
+        const labels = { all: "All", media: "Media", image: "Images", audio: "Audio", video: "Video", code: "Files" };
+        els.filesTabs.querySelectorAll("[data-files-tab]").forEach((btn) => {
+          const key = btn.dataset.filesTab;
+          btn.classList.toggle("ag-active", key === this.filesFilter);
+          btn.textContent = counts[key] ? `${labels[key]} (${counts[key]})` : labels[key];
+        });
+      }
+      els.filesViewGridBtn?.classList.toggle("ag-active", this.filesView === "grid");
+      els.filesViewListBtn?.classList.toggle("ag-active", this.filesView === "list");
+      els.filesHiddenBtn?.classList.toggle("ag-active", Boolean(this.filesIncludeHidden));
+      els.filesHiddenBtn?.setAttribute("aria-pressed", String(Boolean(this.filesIncludeHidden)));
+
+      const filtered = this._getFilteredWorkspaceFiles();
+      if (els.filesCount) els.filesCount.textContent = String(filtered.length);
+
+      const useFolderNav = this.filesFilter === "all" && !(this.filesQuery || "").trim();
+      const curDir = useFolderNav ? (this.filesDir || "") : "";
+      let displayFiles = filtered;
+      let subDirs = [];
+
+      if (useFolderNav) {
+        const dirMap = new Map();
+        const prefix = curDir ? `${curDir}/` : "";
+        const directFiles = [];
+        for (const f of filtered) {
+          if (curDir && f.dir !== curDir && !f.path.startsWith(prefix)) continue;
+          const rest = curDir ? f.path.slice(prefix.length) : f.path;
+          const slashIdx = rest.indexOf("/");
+          if (slashIdx >= 0) {
+            const childName = rest.slice(0, slashIdx);
+            const childPath = curDir ? `${curDir}/${childName}` : childName;
+            dirMap.set(childPath, (dirMap.get(childPath) || 0) + 1);
+          } else {
+            directFiles.push(f);
+          }
+        }
+        subDirs = Array.from(dirMap.entries())
+          .sort((a, b) => a[0].localeCompare(b[0]))
+          .map(([path, count]) => ({ path, name: path.split("/").pop(), count }));
+        displayFiles = directFiles;
+      }
+
+      if (els.filesBreadcrumbs) {
+        if (useFolderNav && (curDir || subDirs.length)) {
+          els.filesBreadcrumbs.hidden = false;
+          const parts = curDir ? curDir.split("/") : [];
+          let crumbHtml = `<button type="button" class="ag-files-crumb${!curDir ? " is-current" : ""}" data-files-dir="">workspace</button>`;
+          let acc = "";
+          parts.forEach((seg, idx) => {
+            acc = acc ? `${acc}/${seg}` : seg;
+            const isLast = idx === parts.length - 1;
+            crumbHtml += `<span>/</span><button type="button" class="ag-files-crumb${isLast ? " is-current" : ""}" data-files-dir="${escapeHtml(acc)}">${escapeHtml(seg)}</button>`;
+          });
+          els.filesBreadcrumbs.innerHTML = crumbHtml;
+        } else {
+          els.filesBreadcrumbs.hidden = true;
+          els.filesBreadcrumbs.innerHTML = "";
+        }
+      }
+
+      if (!subDirs.length && !displayFiles.length) {
+        const base = this._nodeBaseUrl();
+        els.filesBody.innerHTML = !base || this.config.adapter !== "http"
+          ? `<div class="ag-files-empty">Connect to an Android Node or HTTP bridge to browse workspace files &amp; media.</div>`
+          : `<div class="ag-files-empty">No matching files or media in this view.</div>`;
+        return;
+      }
+
+      const selectedPath = this.selectedWorkspaceFile?.path || "";
+      if (this.filesView === "grid") {
+        let html = `<div class="ag-files-grid">`;
+        for (const d of subDirs) {
+          html +=
+            `<button type="button" class="ag-file-card" data-open-dir="${escapeHtml(d.path)}">` +
+            `<div class="ag-file-thumb"><div class="ag-file-thumb-icon">` +
+            `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>` +
+            `<span>FOLDER</span></div></div>` +
+            `<div class="ag-file-card-meta">` +
+            `<span class="ag-file-card-name">${escapeHtml(d.name)}</span>` +
+            `<span class="ag-file-card-sub">${d.count} item${d.count === 1 ? "" : "s"}</span>` +
+            `</div></button>`;
+        }
+        for (const f of displayFiles) {
+          const isSel = f.path === selectedPath;
+          const fileUrl = this._workspaceFileUrl(f.path);
+          const meta = fileTypeMeta(f.name);
+          let thumbHtml = "";
+          if (f.isImage) {
+            const cached = this._imageCache.get(fileUrl);
+            thumbHtml =
+              `<img class="ag-ws-thumb-img" data-ws-thumb="${escapeHtml(fileUrl)}" alt="${escapeHtml(f.name)}"${cached ? ` src="${escapeHtml(cached)}"` : ""} />` +
+              `<span class="ag-file-badge">IMG</span>`;
+          } else if (f.isAudio) {
+            thumbHtml =
+              `<div class="ag-file-thumb-icon" style="color:#a78bfa">` +
+              `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>` +
+              `<span>AUDIO</span></div><span class="ag-file-badge">AUD</span>`;
+          } else if (f.isVideo) {
+            thumbHtml =
+              `<div class="ag-file-thumb-icon" style="color:#fb7185">` +
+              `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"></polygon><rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect></svg>` +
+              `<span>VIDEO</span></div><span class="ag-file-badge">VID</span>`;
+          } else {
+            thumbHtml =
+              `<div class="ag-file-thumb-icon" style="color:${meta.color}">` +
+              `<span style="font-size:15px">${escapeHtml(meta.glyph)}</span>` +
+              `</div>`;
+          }
+          html +=
+            `<button type="button" class="ag-file-card${isSel ? " is-selected" : ""}" data-open-file="${escapeHtml(f.path)}">` +
+            `<div class="ag-file-thumb">${thumbHtml}</div>` +
+            `<div class="ag-file-card-meta">` +
+            `<span class="ag-file-card-name" title="${escapeHtml(f.path)}">${escapeHtml(f.name)}</span>` +
+            `<span class="ag-file-card-sub">${escapeHtml(formatFileSize(f.size))}${f.modified ? ` · ${escapeHtml(formatRelativeTime(f.modified))}` : ""}</span>` +
+            `</div></button>`;
+        }
+        html += `</div>`;
+        els.filesBody.innerHTML = html;
+      } else {
+        let html = `<div class="ag-files-list">`;
+        for (const d of subDirs) {
+          html +=
+            `<button type="button" class="ag-file-row" data-open-dir="${escapeHtml(d.path)}">` +
+            `<span class="ag-file-row-thumb" style="color:var(--ag-accent)">DIR</span>` +
+            `<span class="ag-file-row-main">` +
+            `<span class="ag-file-row-name">${escapeHtml(d.name)}</span>` +
+            `<span class="ag-file-row-path">${d.count} item${d.count === 1 ? "" : "s"}</span>` +
+            `</span><span class="ag-file-row-size">&#8250;</span></button>`;
+        }
+        for (const f of displayFiles) {
+          const isSel = f.path === selectedPath;
+          const fileUrl = this._workspaceFileUrl(f.path);
+          const meta = fileTypeMeta(f.name);
+          let thumbHtml = "";
+          if (f.isImage) {
+            const cached = this._imageCache.get(fileUrl);
+            thumbHtml = `<img class="ag-ws-thumb-img" data-ws-thumb="${escapeHtml(fileUrl)}" alt="${escapeHtml(f.name)}"${cached ? ` src="${escapeHtml(cached)}"` : ""} />`;
+          } else if (f.isAudio) {
+            thumbHtml = `<span style="color:#a78bfa">AUD</span>`;
+          } else if (f.isVideo) {
+            thumbHtml = `<span style="color:#fb7185">VID</span>`;
+          } else {
+            thumbHtml = `<span style="color:${meta.color}">${escapeHtml(meta.glyph)}</span>`;
+          }
+          html +=
+            `<button type="button" class="ag-file-row${isSel ? " is-selected" : ""}" data-open-file="${escapeHtml(f.path)}">` +
+            `<span class="ag-file-row-thumb">${thumbHtml}</span>` +
+            `<span class="ag-file-row-main">` +
+            `<span class="ag-file-row-name">${escapeHtml(f.name)}</span>` +
+            `<span class="ag-file-row-path">${escapeHtml(f.dir ? `${f.dir}/` : "/workspace")}</span>` +
+            `</span>` +
+            `<span class="ag-file-row-size">${escapeHtml(formatFileSize(f.size))}</span>` +
+            `</button>`;
+        }
+        html += `</div>`;
+        els.filesBody.innerHTML = html;
+      }
+
+      // Lazily hydrate workspace image thumbnails through the CORS-safe proxy cache
+      els.filesBody.querySelectorAll("img.ag-ws-thumb-img").forEach((img) => {
+        const url = img.dataset.wsThumb;
+        if (!url || img.getAttribute("src")) return;
+        this._proxyFetchMedia(url).then((dataUrl) => {
+          if (dataUrl && img.isConnected) img.src = dataUrl;
+        }).catch(() => {});
+      });
+    }
+
+    async _selectWorkspaceFile(file) {
+      if (!file) return;
+      const { els } = this;
+      this._stopWorkspacePreviewMedia();
+      this.selectedWorkspaceFile = file;
+      this._renderFilesBrowser();
+
+      if (!els?.filesPreview || !els?.filesPreviewStage) return;
+      els.filesPreview.hidden = false;
+      els.filesPreviewName.textContent = file.path;
+      els.filesPreviewMeta.textContent = [
+        formatFileSize(file.size),
+        file.modified ? formatRelativeTime(file.modified) : "",
+      ].filter(Boolean).join(" · ");
+
+      const list = this._getFilteredWorkspaceFiles();
+      const idx = list.findIndex((f) => f.path === file.path);
+      if (els.filesPrevBtn) els.filesPrevBtn.disabled = idx <= 0;
+      if (els.filesNextBtn) els.filesNextBtn.disabled = idx < 0 || idx >= list.length - 1;
+
+      const stage = els.filesPreviewStage;
+      const url = this._workspaceFileUrl(file.path);
+
+      if (file.isImage) {
+        stage.innerHTML = `<div class="ag-files-empty" style="padding:14px">Loading image…</div>`;
+        const dataUrl = await this._proxyFetchMedia(url);
+        if (this.selectedWorkspaceFile?.path !== file.path) return;
+        if (!dataUrl) {
+          stage.innerHTML = `<div class="ag-files-empty" style="padding:14px">Could not load image preview.</div>`;
+          return;
+        }
+        stage.innerHTML = `<img class="ag-files-preview-img" src="${escapeHtml(dataUrl)}" alt="${escapeHtml(file.name)}" title="Click to zoom" />`;
+        stage.querySelector("img")?.addEventListener("click", () => {
+          this._openImageLightbox(dataUrl, file.name, url);
+        });
+      } else if (file.isAudio) {
+        const pillHtml =
+          renderAudioPillTag(url, file.name, {
+            nodeBase: this._nodeBaseUrl(),
+            nodeToken: this.config.apiKey || "",
+          }) ||
+          `<span class="ag-audio-pill" data-audio-src="${escapeHtml(url)}">` +
+          `<button type="button" class="ag-audio-play" aria-label="Play audio" title="Play / Pause">` +
+          `<svg class="ag-audio-icon-play" viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><polygon points="6,4 20,12 6,20"></polygon></svg>` +
+          `<svg class="ag-audio-icon-pause" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" style="display:none"><rect x="6" y="4" width="4" height="16" rx="1"></rect><rect x="14" y="4" width="4" height="16" rx="1"></rect></svg>` +
+          `</button>` +
+          `<span class="ag-audio-main">` +
+          `<span class="ag-audio-meta"><span class="ag-audio-name">${escapeHtml(file.name)}</span><span class="ag-audio-time">0:00 / 0:00</span></span>` +
+          `<span class="ag-audio-track" role="slider" aria-label="Seek audio" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">` +
+          `<span class="ag-audio-bars">${buildWaveformBarsHtml(file.name)}</span>` +
+          `<span class="ag-audio-bulb"></span></span></span></span>`;
+        stage.innerHTML = `<div class="ag-files-preview-audio-wrap">${pillHtml}</div>`;
+        this._bindAudioPillsIn(stage);
+      } else if (file.isVideo) {
+        stage.innerHTML = `<video class="ag-files-preview-video" controls playsinline preload="metadata"></video>`;
+        const video = stage.querySelector("video");
+        if (video) {
+          video.volume = this._effectiveMediaVolume();
+          video.muted = Boolean(this.config?.mediaMuted);
+          video.addEventListener("play", () => {
+            video.volume = this._effectiveMediaVolume();
+            video.muted = Boolean(this.config?.mediaMuted);
+            for (const pill of this.rootEl?.querySelectorAll(".ag-audio-pill.is-playing") || []) {
+              if (pill._agAudio && !pill._agAudio.paused) pill._agAudio.pause();
+            }
+          });
+          video.addEventListener("volumechange", () => {
+            if (!video.isConnected) return;
+            const nextPct = Math.round(video.volume * 100);
+            if (nextPct !== this._getMediaVolumePct() || Boolean(video.muted) !== Boolean(this.config?.mediaMuted)) {
+              this._setMediaOutputLevel(nextPct, Boolean(video.muted), true);
+            }
+          });
+          const isHttpPublic = /^https?:\/\//i.test(url) && !url.includes("localhost") && !url.includes("127.0.0.1");
+          if (isHttpPublic) {
+            video.src = url;
+          } else {
+            const dataUrl = await this._proxyFetchMedia(url);
+            if (this.selectedWorkspaceFile?.path !== file.path) return;
+            video.src = dataUrl || url;
+          }
+        }
+      } else if (
+        file.size <= 250 * 1024 &&
+        (file.category === "code" ||
+          /\.(txt|md|json|csv|xml|ya?ml|py|js|ts|jsx|tsx|kt|java|c|cpp|h|rs|go|sh|html|css|log|ini|cfg|toml|sql)$/i.test(file.name))
+      ) {
+        stage.innerHTML = `<div class="ag-files-empty" style="padding:14px">Loading file…</div>`;
+        try {
+          const headers = {};
+          if (this.config.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
+          const res = await this._proxyFetch(url, { method: "GET", headers });
+          if (this.selectedWorkspaceFile?.path !== file.path) return;
+          if (!res?.ok) throw new Error(res?.error || `HTTP ${res?.status || 0}`);
+          const text = String(res.text || "");
+          const shown = text.length > 40000 ? `${text.slice(0, 40000)}\n\n… [truncated for preview]` : text;
+          stage.innerHTML = `<pre class="ag-files-preview-code">${escapeHtml(shown || "(empty file)")}</pre>`;
+        } catch (err) {
+          stage.innerHTML = `<div class="ag-files-empty" style="padding:14px">Preview unavailable: ${escapeHtml(err.message || String(err))}</div>`;
+        }
+      } else {
+        const meta = fileTypeMeta(file.name);
+        stage.innerHTML =
+          `<div class="ag-files-empty" style="padding:16px">` +
+          `<div style="font-size:20px;font-weight:700;color:${meta.color};margin-bottom:6px">${escapeHtml(meta.glyph)}</div>` +
+          `<div>${escapeHtml(file.name)} (${escapeHtml(formatFileSize(file.size))})</div>` +
+          `<div style="margin-top:4px;opacity:0.8">Use Download or Attach to work with this file.</div>` +
+          `</div>`;
+      }
+    }
+
+    async _attachWorkspaceFileToChat(file) {
+      if (!file) return;
+      const url = this._workspaceFileUrl(file.path);
+      if (!url) return;
+      const btn = this.els?.filesAttachBtn;
+      if (btn) btn.disabled = true;
+      try {
+        const dataUrl = await this._proxyFetchMedia(url);
+        if (!dataUrl) throw new Error("Could not fetch file");
+        const fetched = await fetch(dataUrl);
+        const blob = await fetched.blob();
+        const fileObj = new File([blob], file.name, { type: file.mime || blob.type || "application/octet-stream" });
+        await this._addChatFiles([fileObj]);
+        this.closeFilesBrowser();
+        this.els?.input?.focus();
+      } catch (err) {
+        if (this.els?.filesFooterStatus) {
+          this.els.filesFooterStatus.textContent = `Attach failed: ${err.message || err}`;
+        }
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async _downloadWorkspaceFile(file) {
+      if (!file) return;
+      const url = this._workspaceFileUrl(file.path);
+      if (!url) return;
+      try {
+        const dataUrl = await this._proxyFetchMedia(url);
+        const a = document.createElement("a");
+        a.href = dataUrl || url;
+        a.download = file.name;
+        a.target = "_blank";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      } catch {}
+    }
+
+    async _deleteWorkspaceFile(file) {
+      if (!file) return;
+      const base = this._nodeBaseUrl();
+      if (!base) return;
+      if (!confirm(`Delete /workspace/${file.path}?`)) return;
+      try {
+        const encoded = file.path.split("/").map(encodeURIComponent).join("/");
+        const headers = {};
+        if (this.config.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
+        const res = await this._proxyFetch(`${base}/files/${encoded}`, { method: "DELETE", headers });
+        if (!res?.ok) throw new Error(res?.error || `HTTP ${res?.status || 0}`);
+        this._clearWorkspacePreview();
+        await this.refreshWorkspaceFiles();
+      } catch (err) {
+        if (this.els?.filesFooterStatus) {
+          this.els.filesFooterStatus.textContent = `Delete failed: ${err.message || err}`;
+        }
+      }
+    }
+
+    _bindFilesBrowserEvents() {
+      const { els } = this;
+      els?.filesBackdrop?.addEventListener("click", () => this.closeFilesBrowser());
+      els?.filesCloseBtn?.addEventListener("click", () => this.closeFilesBrowser());
+      els?.filesRefreshBtn?.addEventListener("click", () => this.refreshWorkspaceFiles());
+      els?.filesHiddenBtn?.addEventListener("click", () => {
+        this.filesIncludeHidden = !this.filesIncludeHidden;
+        this.refreshWorkspaceFiles();
+      });
+      els?.filesSearchInput?.addEventListener("input", () => {
+        this.filesQuery = els.filesSearchInput.value || "";
+        this._renderFilesBrowser();
+      });
+      els?.filesViewGridBtn?.addEventListener("click", () => {
+        this.filesView = "grid";
+        this._renderFilesBrowser();
+      });
+      els?.filesViewListBtn?.addEventListener("click", () => {
+        this.filesView = "list";
+        this._renderFilesBrowser();
+      });
+      els?.filesTabs?.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-files-tab]");
+        if (!btn) return;
+        this.filesFilter = btn.dataset.filesTab || "all";
+        this.filesDir = "";
+        if (this.filesFilter === "media" || this.filesFilter === "image" || this.filesFilter === "video") {
+          this.filesView = "grid";
+        } else if (this.filesFilter === "code") {
+          this.filesView = "list";
+        }
+        this._renderFilesBrowser();
+      });
+      els?.filesBreadcrumbs?.addEventListener("click", (e) => {
+        const crumb = e.target.closest("[data-files-dir]");
+        if (!crumb || crumb.classList.contains("is-current")) return;
+        this.filesDir = crumb.dataset.filesDir || "";
+        this._renderFilesBrowser();
+      });
+      els?.filesBody?.addEventListener("click", (e) => {
+        const dirEl = e.target.closest("[data-open-dir]");
+        if (dirEl) {
+          this.filesDir = dirEl.dataset.openDir || "";
+          this._renderFilesBrowser();
+          return;
+        }
+        const fileEl = e.target.closest("[data-open-file]");
+        if (fileEl) {
+          const target = this.workspaceFiles.find((f) => f.path === fileEl.dataset.openFile);
+          if (target) this._selectWorkspaceFile(target);
+        }
+      });
+      els?.filesPreviewCloseBtn?.addEventListener("click", () => this._clearWorkspacePreview());
+      const stepPreview = (delta) => {
+        if (!this.selectedWorkspaceFile) return;
+        const list = this._getFilteredWorkspaceFiles();
+        const idx = list.findIndex((f) => f.path === this.selectedWorkspaceFile.path);
+        const next = list[idx + delta];
+        if (next) this._selectWorkspaceFile(next);
+      };
+      els?.filesPrevBtn?.addEventListener("click", () => stepPreview(-1));
+      els?.filesNextBtn?.addEventListener("click", () => stepPreview(1));
+      els?.filesAttachBtn?.addEventListener("click", () => this._attachWorkspaceFileToChat(this.selectedWorkspaceFile));
+      els?.filesDownloadBtn?.addEventListener("click", () => this._downloadWorkspaceFile(this.selectedWorkspaceFile));
+      els?.filesCopyPathBtn?.addEventListener("click", async () => {
+        if (!this.selectedWorkspaceFile) return;
+        const p = `/workspace/${this.selectedWorkspaceFile.path}`;
+        try {
+          await navigator.clipboard.writeText(p);
+          if (els.filesFooterStatus) els.filesFooterStatus.textContent = `Copied ${p}`;
+        } catch {}
+      });
+      els?.filesDeleteBtn?.addEventListener("click", () => this._deleteWorkspaceFile(this.selectedWorkspaceFile));
+      els?.filesMediaSettingsBtn?.addEventListener("click", () => {
+        this.closeFilesBrowser();
+        this.openSettings("media", "Media");
+      });
     }
 
     _getTaggedUsername() {
@@ -4235,9 +5201,23 @@
         groupMode: true,
         mentionOnly: typeof s.mentionOnly === "boolean" ? s.mentionOnly : this.userProfile.mentionOnly,
       };
+      let cfgDirty = false;
       if (s.theme && typeof s.theme === "object") {
         this.config.theme = { ...this._getThemeConfig(), ...s.theme };
         this._applyTheme();
+        cfgDirty = true;
+      }
+      if (typeof s.mediaVolume === "number" && Number.isFinite(s.mediaVolume)) {
+        this.config.mediaVolume = Math.max(0, Math.min(100, Math.round(s.mediaVolume)));
+        cfgDirty = true;
+      }
+      if (typeof s.mediaMuted === "boolean") {
+        this.config.mediaMuted = s.mediaMuted;
+        cfgDirty = true;
+      }
+      if (cfgDirty) {
+        this._syncMediaUI();
+        this._applyMediaVolumeToAll();
         this.storage.set({ agConfig: this.config }).catch(() => {});
       }
       this.storage.set({ agUserProfile: this.userProfile }).catch(() => {});
@@ -4512,6 +5492,8 @@
         groupMode: true,
         mentionOnly: Boolean(this.userProfile.mentionOnly),
         theme: this._getThemeConfig(),
+        mediaVolume: this._getMediaVolumePct(),
+        mediaMuted: Boolean(this.config?.mediaMuted),
       };
       // Username & tag remain static after account creation; sync only color, avatar, and settings
       const mask = ["color", "avatar", "settingsJson", "updatedAt"]
@@ -5127,6 +6109,7 @@
 
     openDrawer() {
       if (!this.els?.drawerLayer) return;
+      this.closeFilesBrowser();
       this.drawerOpen = true;
       this._renderChatList();
       this.els.drawerLayer.classList.add("ag-drawer-open");
@@ -5654,6 +6637,7 @@
       const instant = Boolean(opts?.instant);
       this.closeDrawer();
       this.closeSettings();
+      this.closeFilesBrowser();
       this._stopRemoteSyncPoll();
       this._stopPageThemeObserver();
       this.isOpen = false;

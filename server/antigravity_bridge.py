@@ -1059,6 +1059,79 @@ def build_app(state: PersistentAgyBridge, abl_state: AblBridgeState | None = Non
             return JSONResponse({"ok": False, "error": "Forbidden"}, status_code=403)
         return FileResponse(str(resolved), headers={"Cache-Control": "private, max-age=300"})
 
+    async def list_workspace_files(request: Request):
+        if not check_auth(request):
+            return JSONResponse({"ok": False, "error": "Unauthorized"}, status_code=401)
+        import mimetypes
+        inc_hidden = (request.query_params.get("includeHidden") or "").lower() in ("1", "true", "yes")
+        ws_root = Path(state.workspace).resolve()
+        items = []
+        skip_dirs = {"__pycache__", ".git", "node_modules"}
+        if ws_root.exists():
+            for root_dir, dirs, filenames in os.walk(ws_root):
+                rel_dir_path = Path(root_dir).resolve().relative_to(ws_root)
+                dirs[:] = [
+                    d for d in dirs
+                    if d not in skip_dirs and (inc_hidden or not d.startswith("."))
+                ]
+                for fn in filenames:
+                    if not inc_hidden and fn.startswith("."):
+                        continue
+                    fp = Path(root_dir) / fn
+                    try:
+                        st = fp.stat()
+                    except OSError:
+                        continue
+                    rel = (rel_dir_path / fn).as_posix() if str(rel_dir_path) != "." else fn
+                    mime = mimetypes.guess_type(fn)[0] or "application/octet-stream"
+                    is_img = mime.startswith("image/")
+                    is_aud = mime.startswith("audio/")
+                    is_vid = mime.startswith("video/")
+                    cat = (
+                        "image" if is_img else
+                        "audio" if is_aud else
+                        "video" if is_vid else
+                        "document" if mime == "application/pdf" else
+                        "code" if (mime.startswith("text/") or "json" in mime or "xml" in mime or "javascript" in mime) else
+                        "file"
+                    )
+                    parent_dir = rel.rsplit("/", 1)[0] if "/" in rel else ""
+                    items.append({
+                        "path": rel,
+                        "name": fn,
+                        "dir": parent_dir,
+                        "size": st.st_size,
+                        "modified": int(st.st_mtime * 1000),
+                        "mime": mime,
+                        "isImage": is_img,
+                        "isAudio": is_aud,
+                        "isVideo": is_vid,
+                        "category": cat,
+                    })
+        items.sort(key=lambda x: x["modified"], reverse=True)
+        return JSONResponse({"ok": True, "workspace": str(ws_root), "files": items[:500]})
+
+    async def delete_workspace_file(request: Request):
+        if not check_auth(request):
+            return JSONResponse({"ok": False, "error": "Unauthorized"}, status_code=401)
+        rel = request.path_params.get("relpath", "").lstrip("/\\")
+        if not rel:
+            return JSONResponse({"ok": False, "error": "Missing path"}, status_code=400)
+        ws_root = Path(state.workspace).resolve()
+        target = (ws_root / rel).resolve()
+        try:
+            target.relative_to(ws_root)
+        except ValueError:
+            return JSONResponse({"ok": False, "error": "Access denied"}, status_code=403)
+        if target == ws_root or not target.exists():
+            return JSONResponse({"ok": False, "error": "Not found"}, status_code=404)
+        import shutil
+        if target.is_dir():
+            shutil.rmtree(target)
+        else:
+            target.unlink()
+        return JSONResponse({"ok": True, "deleted": rel})
+
     async def serve_workspace_file(request: Request):
         if not check_auth(request):
             return JSONResponse({"ok": False, "error": "Unauthorized"}, status_code=401)
@@ -1094,7 +1167,9 @@ def build_app(state: PersistentAgyBridge, abl_state: AblBridgeState | None = Non
             Route("/p/{ticket_id}", redeem_pair_ticket, methods=["GET"]),
             Route("/models", models, methods=["GET"]),
             Route("/tools", tools_exec, methods=["POST"]),
+            Route("/files", list_workspace_files, methods=["GET"]),
             Route("/files/{relpath:path}", serve_workspace_file, methods=["GET"]),
+            Route("/files/{relpath:path}", delete_workspace_file, methods=["DELETE"]),
             Route("/file", serve_any_file, methods=["GET"]),
             Route("/system-prompt", system_prompt_ep, methods=["GET", "POST"]),
             Route("/reset", reset, methods=["POST"]),
