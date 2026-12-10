@@ -3423,7 +3423,7 @@
         track?.addEventListener("pointercancel", endScrub);
       }
 
-      const videoCards = box.querySelectorAll(".ag-video-card");
+      const videoCards = container.querySelectorAll(".ag-video-card");
       for (const card of videoCards) {
         if (card.dataset.agVideoBound === "1") continue;
         card.dataset.agVideoBound = "1";
@@ -3435,6 +3435,15 @@
         } catch {}
         const allUrls = [primarySrc, ...fallbacks].filter(Boolean);
         if (video && allUrls.length) {
+          video.volume = this._effectiveMediaVolume();
+          video.muted = Boolean(this.config?.mediaMuted);
+          video.addEventListener("play", () => {
+            video.volume = this._effectiveMediaVolume();
+            video.muted = Boolean(this.config?.mediaMuted);
+            if (this._player?.audio && !this._player.audio.paused) {
+              try { this._player.audio.pause(); } catch {}
+            }
+          });
           const direct = allUrls.find((u) => this.fullPage || (/^https?:\/\//i.test(u) && !u.includes("localhost") && !u.includes("127.0.0.1")));
           if (direct) {
             video.src = direct;
