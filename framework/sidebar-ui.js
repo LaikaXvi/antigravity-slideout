@@ -5190,11 +5190,12 @@
             : "";
           return (
             `<div class="ag-track-row${isCur ? " is-current" : ""}" data-track-play="${escapeHtml(f.path)}">` +
-            `<span class="ag-track-idx">${idxLabel}</span>` +
+            `<div class="ag-track-thumb">${isCur ? (p.playing ? "▶" : "❚❚") : "♪"}</div>` +
             `<div class="ag-track-main">` +
-            `<span class="ag-track-name" title="${escapeHtml(f.path)}">${escapeHtml(f.name)}</span>` +
-            `<span class="ag-track-sub">${escapeHtml(f.dir ? `${f.dir}/ · ` : "")}${escapeHtml(formatFileSize(f.size))}${f.modified ? ` · ${escapeHtml(formatRelativeTime(f.modified))}` : ""}</span>` +
+            `<span class="ag-track-name" title="${escapeHtml(f.path)}">${escapeHtml(f.title || f.name)}</span>` +
+            `<span class="ag-track-sub">${escapeHtml(f.artist || (f.dir ? f.dir : "Unknown artist"))}</span>` +
             `</div>` +
+            `<span class="ag-track-dur">${escapeHtml(Number.isFinite(f.duration) && f.duration > 0 ? this._fmtTimeSec(f.duration) : formatFileSize(f.size))}</span>` +
             `<div class="ag-track-actions">` +
             `<button type="button" class="ag-track-act-btn" data-track-pl-add="${escapeHtml(f.path)}" title="Add to playlist">+</button>` +
             removeBtn +
@@ -5204,8 +5205,7 @@
         }).join("") + `</div>`;
       }
 
-      els.filesBody.innerHTML =
-        `<div class="ag-music-view">` +
+      const deckHtml =
         `<div class="ag-music-deck${p.playing ? " is-playing" : ""}">` +
         `<div class="ag-music-now">` +
         `<div class="ag-music-now-main">` +
@@ -5213,8 +5213,8 @@
         `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>` +
         `</div>` +
         `<div class="ag-music-now-text">` +
-        `<div class="ag-music-now-title" id="agMusicNowTitle">${escapeHtml(p.track ? p.track.name : "Select a track to play")}</div>` +
-        `<div class="ag-music-now-sub" id="agMusicNowSub">${escapeHtml(subText)}</div>` +
+        `<div class="ag-music-now-title" id="agMusicNowTitle">${escapeHtml(p.track ? (p.track.title || p.track.name) : "Select a track to play")}</div>` +
+        `<div class="ag-music-now-sub" id="agMusicNowSub">${escapeHtml(p.track?.artist || subText)}</div>` +
         `</div></div>` +
         (p.track
           ? `<button type="button" class="ag-btn ag-music-pl-btn" data-music-act="add-current-pl" title="Add current track to playlist">+ Playlist</button>`
@@ -5249,7 +5249,11 @@
         `<span class="ag-music-vol-pct" id="agMusicVolPct">${muted ? "0%" : `${shownPct}%`}</span>` +
         `</div>` +
         `</div>` +
-        `</div>` +
+        `</div>`;
+
+      els.filesBody.innerHTML =
+        `<div class="ag-music-view">` +
+        `<div class="ag-music-main">` +
         pickerHtml +
         `<div class="ag-playlists-section">` +
         `<div class="ag-playlists-head">` +
@@ -5260,6 +5264,8 @@
         `<div class="ag-playlist-chips">${playlistChipsHtml}</div>` +
         `</div>` +
         tracksHtml +
+        `</div>` +
+        deckHtml +
         `</div>`;
     }
 

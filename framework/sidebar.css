@@ -4318,24 +4318,38 @@
   border-radius: 7px;
 }
 
-/* Audio Section Music Player & Playlists */
+/* Audio Section Music Player & Playlists (YouTube Music layout) */
 .ag-music-view {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-height: 100%;
+}
+.ag-music-main {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1 1 auto;
 }
 .ag-music-deck {
+  position: sticky;
+  bottom: 0;
+  z-index: 6;
+  margin-top: auto;
   display: flex;
   flex-direction: column;
   gap: 9px;
   padding: 12px;
-  border-radius: 13px;
+  border-radius: 14px;
   background: linear-gradient(
     145deg,
-    color-mix(in srgb, var(--ag-accent) 12%, var(--ag-surface-2)),
-    var(--ag-surface-2)
+    color-mix(in srgb, var(--ag-accent) 14%, color-mix(in srgb, var(--ag-surface-2) 88%, transparent)),
+    color-mix(in srgb, var(--ag-surface-2) 90%, transparent)
   );
-  border: 1px solid color-mix(in srgb, var(--ag-accent) 28%, var(--ag-border));
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid color-mix(in srgb, var(--ag-accent) 30%, var(--ag-border));
+  box-shadow: 0 -4px 18px rgba(0, 0, 0, 0.28);
 }
 .ag-music-now {
   display: flex;
@@ -4674,6 +4688,32 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.ag-track-thumb {
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ag-accent) 16%, var(--ag-bg));
+  border: 1px solid color-mix(in srgb, var(--ag-accent) 28%, var(--ag-border));
+  color: var(--ag-accent);
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  overflow: hidden;
+  font-size: 15px;
+}
+.ag-track-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.ag-track-dur {
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ag-muted);
+  flex: 0 0 auto;
+  margin-right: 4px;
+}
 .ag-track-actions {
   display: inline-flex;
   align-items: center;
@@ -4701,9 +4741,10 @@
 
 /* Collapsed mini media player pill at top of chat */
 .ag-mini-player-wrap {
-  padding: 6px 10px 0;
+  padding: 6px 10px 2px;
   flex: 0 0 auto;
   z-index: 12;
+  background: transparent;
 }
 .ag-mini-player-wrap[hidden] {
   display: none;
@@ -4712,12 +4753,14 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 8px 7px 10px;
+  gap: 8px;
+  padding: 7px 10px 9px 12px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--ag-accent) 11%, var(--ag-surface-2));
+  background: color-mix(in srgb, var(--ag-accent) 11%, color-mix(in srgb, var(--ag-surface-2) 78%, transparent));
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   border: 1px solid color-mix(in srgb, var(--ag-accent) 36%, var(--ag-border));
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
   overflow: hidden;
   max-width: 640px;
   margin: 0 auto;
@@ -4725,7 +4768,7 @@
 .ag-mini-player-info {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   flex: 1 1 auto;
   min-width: 0;
   border: none;
@@ -4736,8 +4779,8 @@
   cursor: pointer;
 }
 .ag-mini-player-icon {
-  width: 20px;
-  height: 20px;
+  width: 26px;
+  height: 26px;
   border-radius: 50%;
   background: color-mix(in srgb, var(--ag-accent) 22%, var(--ag-bg));
   color: var(--ag-accent);
@@ -4746,7 +4789,7 @@
   flex: 0 0 auto;
 }
 .ag-mini-player-title {
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
@@ -4754,7 +4797,7 @@
   min-width: 0;
 }
 .ag-mini-player-time {
-  font-size: 10px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
   color: var(--ag-muted);
   flex: 0 0 auto;
@@ -4762,21 +4805,21 @@
 .ag-mini-controls {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 3px;
   flex: 0 0 auto;
 }
 .ag-mini-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 30px;
+  height: 30px;
   border-radius: 50%;
   border: none;
   background: transparent;
   color: var(--ag-text);
   cursor: pointer;
-  font-size: 11px;
+  font-size: 13px;
   transition: background 0.12s ease, color 0.12s ease;
 }
 .ag-mini-btn:hover {
@@ -4786,8 +4829,8 @@
 .ag-mini-btn.ag-mini-play {
   background: var(--ag-accent);
   color: var(--ag-on-accent, #0f1115);
-  width: 26px;
-  height: 26px;
+  width: 34px;
+  height: 34px;
 }
 .ag-mini-btn.ag-mini-play:hover {
   filter: brightness(1.08);
