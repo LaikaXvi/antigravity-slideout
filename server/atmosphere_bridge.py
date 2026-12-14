@@ -1094,6 +1094,16 @@ def build_app(state: PersistentAgyBridge, abl_state: AblBridgeState | None = Non
                 pass
             return True
 
+        meta_file = ws_root / ".agents" / "audio_metadata.json"
+        sidecar_meta: dict[str, dict] = {}
+        if meta_file.is_file():
+            try:
+                raw_m = json.loads(meta_file.read_text(encoding="utf-8"))
+                if isinstance(raw_m, dict):
+                    sidecar_meta = raw_m
+            except Exception:
+                sidecar_meta = {}
+
         if ws_root.exists():
             for root_dir, dirs, filenames in os.walk(ws_root):
                 rel_dir_path = Path(root_dir).resolve().relative_to(ws_root)
@@ -1127,7 +1137,7 @@ def build_app(state: PersistentAgyBridge, abl_state: AblBridgeState | None = Non
                         "file"
                     )
                     parent_dir = rel.rsplit("/", 1)[0] if "/" in rel else ""
-                    items.append({
+                    item = {
                         "path": rel,
                         "name": fn,
                         "dir": parent_dir,
@@ -1138,9 +1148,131 @@ def build_app(state: PersistentAgyBridge, abl_state: AblBridgeState | None = Non
                         "isAudio": is_aud,
                         "isVideo": is_vid,
                         "category": cat,
-                    })
+                    }
+                    if is_aud:
+                        sc = sidecar_meta.get(rel)
+                        if isinstance(sc, dict):
+                            if sc.get("artist"):
+                                item["artist"] = str(sc["artist"]).strip()
+                            if sc.get("title"):
+                                item["title"] = str(sc["title"]).strip()
+                    items.append(item)
         items.sort(key=lambda x: x["modified"], reverse=True)
         return JSONResponse({"ok": True, "workspace": str(ws_root), "files": items[:500]})
+
+    def _load_audio_meta(ws_root: Path) -> dict:
+        mf = ws_root / ".agents" / "audio_metadata.json"
+        if mf.is_file():
+            try:
+                data = json.loads(mf.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    return data
+            except Exception:
+                pass
+        return {}
+
+    def _save_audio_meta(ws_root: Path, data: dict) -> None:
+        mf = ws_root / ".agents" / "audio_metadata.json"
+        mf.parent.mkdir(parents=True, exist_ok=True)
+        mf.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+    async def move_workspace_file(request: Request):
+        if not check_auth(request):
+            return JSONResponse({"ok": False, "error": "Unauthorized"}, status_code=401)
+        body = await request.json()
+        from_rel = str(body.get("from") or "").replace("\\", "/").strip().strip("/")
+        to_rel = str(body.get("to") or "").replace("\\", "/").strip().strip("/")
+        if not from_rel or not to_rel:
+            return JSONResponse({"ok": False, "error": "Missing source or destination path"}, status_code=400)
+        ws_root = Path(state.workspace).resolve()
+        src = (ws_root / from_rel).resolve()
+        dst = (ws_root / to_rel).resolve()
+        try:
+            src.relative_to(ws_root)
+            dst.relative_to(ws_root)
+        except ValueError:
+            return JSONResponse({"ok": False, "error": "Access denied"}, status_code=403)
+        if src == ws_root or dst == ws_root:
+            return JSONResponse({"ok": False, "error": "Access denied"}, status_code=403)
+        if not src.exists():
+            return JSONResponse({"ok": False, "error": "Source not found"}, status_code=404)
+        if src == dst:
+            return JSONResponse({"ok": True, "from": from_rel, "to": to_rel})
+        if src.is_dir() and str(dst).startswith(str(src) + os.sep):
+            return JSONResponse({"ok": False, "error": "Cannot move a folder into itself"}, status_code=400)
+        if dst.exists() and str(src).lower() != str(dst).lower():
+            return JSONResponse({"ok": False, "error": "Destination already exists"}, status_code=409)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        import shutil
+        shutil.move(str(src), str(dst))
+        meta = _load_audio_meta(ws_root)
+        if meta:
+            prefix = f"{from_rel}/"
+            new_meta = {}
+            changed = False
+            for k, v in meta.items():
+                if k == from_rel:
+                    new_meta[to_rel] = v
+                    changed = True
+                elif k.startswith(prefix):
+                    new_meta[f"{to_rel}/{k[len(prefix):]}"] = v
+                    changed = True
+                else:
+                    new_meta[k] = v
+            if changed:
+                _save_audio_meta(ws_root, new_meta)
+        return JSONResponse({"ok": True, "from": from_rel, "to": dst.relative_to(ws_root).as_posix()})
+
+    async def update_audio_metadata(request: Request):
+        if not check_auth(request):
+            return JSONResponse({"ok": False, "error": "Unauthorized"}, status_code=401)
+        body = await request.json()
+        rel = str(body.get("path") or "").replace("\\", "/").strip().strip("/")
+        artist = str(body.get("artist") or "").strip()
+        has_title = "title" in body and body.get("title") is not None
+        title = str(body.get("title") or "").strip() if has_title else None
+        if not rel:
+            return JSONResponse({"ok": False, "error": "Missing path"}, status_code=400)
+        ws_root = Path(state.workspace).resolve()
+        target = (ws_root / rel).resolve()
+        try:
+            target.relative_to(ws_root)
+        except ValueError:
+            return JSONResponse({"ok": False, "error": "Access denied"}, status_code=403)
+        if target == ws_root or not target.is_file():
+            return JSONResponse({"ok": False, "error": "Audio file not found"}, status_code=404)
+        embedded = False
+        import shutil
+        ffmpeg_bin = shutil.which("ffmpeg")
+        if ffmpeg_bin and target.suffix.lower() in {".mp3", ".m4a", ".mp4", ".aac", ".ogg", ".opus", ".flac", ".wav", ".webm", ".mkv", ".mka"}:
+            tmp_out = target.parent / f".meta_{int(time.time() * 1000)}_{target.name}"
+            cmd = [ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error", "-i", str(target), "-map", "0", "-c", "copy", "-map_metadata", "0", "-metadata", f"artist={artist}"]
+            if title is not None:
+                cmd += ["-metadata", f"title={title}"]
+            if target.suffix.lower() in {".mp4", ".m4a"}:
+                cmd += ["-movflags", "+faststart"]
+            cmd.append(str(tmp_out))
+            try:
+                r = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+                if r.returncode == 0 and tmp_out.is_file() and tmp_out.stat().st_size > 0:
+                    os.replace(tmp_out, target)
+                    embedded = True
+                elif tmp_out.exists():
+                    tmp_out.unlink()
+            except Exception:
+                try:
+                    if tmp_out.exists():
+                        tmp_out.unlink()
+                except Exception:
+                    pass
+        meta = _load_audio_meta(ws_root)
+        entry = meta.get(rel) if isinstance(meta.get(rel), dict) else {}
+        entry["artist"] = artist
+        if title is not None:
+            entry["title"] = title
+        meta[rel] = entry
+        _save_audio_meta(ws_root, meta)
+        return JSONResponse({"ok": True, "path": rel, "artist": artist, "title": entry.get("title", ""), "embedded": embedded})
 
     async def delete_workspace_file(request: Request):
         if not check_auth(request):
@@ -1199,6 +1331,8 @@ def build_app(state: PersistentAgyBridge, abl_state: AblBridgeState | None = Non
             Route("/models", models, methods=["GET"]),
             Route("/tools", tools_exec, methods=["POST"]),
             Route("/files", list_workspace_files, methods=["GET"]),
+            Route("/files/move", move_workspace_file, methods=["POST"]),
+            Route("/files/metadata", update_audio_metadata, methods=["POST"]),
             Route("/files/{relpath:path}", serve_workspace_file, methods=["GET"]),
             Route("/files/{relpath:path}", delete_workspace_file, methods=["DELETE"]),
             Route("/file", serve_any_file, methods=["GET"]),
@@ -1212,7 +1346,7 @@ def build_app(state: PersistentAgyBridge, abl_state: AblBridgeState | None = Non
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
-        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "Authorization", "Accept"],
     )
     return app

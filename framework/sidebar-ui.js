@@ -1275,6 +1275,9 @@
       this.filesQuery = "";
       this.filesIncludeHidden = false;
       this.selectedWorkspaceFile = null;
+      this._fileClipboard = null;
+      this._ctxMenuEl = null;
+      this._fileModalEl = null;
       this.playlists = [];
       this.activePlaylistId = null;
       this.playlistCreateOpen = false;
@@ -5066,7 +5069,9 @@
             const plName = this.activePlaylistId
               ? (this.playlists.find((x) => x.id === this.activePlaylistId)?.name || "Playlist")
               : "All Audio";
-            subEl.textContent = `Track ${pos} of ${qLen} · ${plName}`;
+            subEl.textContent = p.track.artist
+              ? `${p.track.artist} · Track ${pos} of ${qLen}`
+              : `Track ${pos} of ${qLen} · ${plName}`;
           } else {
             subEl.textContent = "Auto-plays next track in queue";
           }
@@ -5141,7 +5146,13 @@
         ? activePl.tracks.map((tp) => byPath.get(tp)).filter(Boolean)
         : allAudio;
       const visibleTracks = q
-        ? baseList.filter((f) => f.name.toLowerCase().includes(q) || f.path.toLowerCase().includes(q))
+        ? baseList.filter(
+            (f) =>
+              f.name.toLowerCase().includes(q) ||
+              f.path.toLowerCase().includes(q) ||
+              (f.artist && f.artist.toLowerCase().includes(q)) ||
+              (f.title && f.title.toLowerCase().includes(q))
+          )
         : baseList;
 
       const pct = this._getMediaVolumePct();
@@ -5219,12 +5230,13 @@
       } else {
         tracksHtml = `<div class="ag-track-list">` + visibleTracks.map((f, i) => {
           const isCur = p.track && p.track.path === f.path;
+          const isCut = this._fileClipboard?.mode === "cut" && this._fileClipboard.path === f.path;
           const idxLabel = isCur ? (p.playing ? "▶" : "❚❚") : String(i + 1);
           const removeBtn = activePl
             ? `<button type="button" class="ag-track-act-btn" data-track-pl-remove="${escapeHtml(f.path)}" title="Remove from playlist">&minus;</button>`
             : "";
           return (
-            `<div class="ag-track-row${isCur ? " is-current" : ""}" data-track-play="${escapeHtml(f.path)}">` +
+            `<div class="ag-track-row${isCur ? " is-current" : ""}${isCut ? " is-cut" : ""}" data-track-play="${escapeHtml(f.path)}">` +
             `<div class="ag-track-thumb">${isCur ? (p.playing ? "▶" : "❚❚") : "♪"}</div>` +
             `<div class="ag-track-main">` +
             `<span class="ag-track-name" title="${escapeHtml(f.path)}">${escapeHtml(f.title || f.name)}</span>` +
@@ -5438,6 +5450,8 @@
         isVideo,
         isMedia: isImage || isAudio || isVideo,
         category,
+        artist: String(raw?.artist || "").trim(),
+        title: String(raw?.title || "").trim(),
       };
     }
 
@@ -5630,11 +5644,13 @@
       }
 
       const selectedPath = this.selectedWorkspaceFile?.path || "";
+      const cutPath = this._fileClipboard?.mode === "cut" ? this._fileClipboard.path : "";
       if (this.filesView === "grid") {
         let html = `<div class="ag-files-grid">`;
         for (const d of subDirs) {
+          const isCut = cutPath && cutPath === d.path;
           html +=
-            `<button type="button" class="ag-file-card" data-open-dir="${escapeHtml(d.path)}">` +
+            `<button type="button" class="ag-file-card${isCut ? " is-cut" : ""}" data-open-dir="${escapeHtml(d.path)}">` +
             `<div class="ag-file-thumb"><div class="ag-file-thumb-icon">` +
             `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>` +
             `<span>FOLDER</span></div></div>` +
@@ -5645,6 +5661,7 @@
         }
         for (const f of displayFiles) {
           const isSel = f.path === selectedPath;
+          const isCut = cutPath && cutPath === f.path;
           const fileUrl = this._workspaceFileUrl(f.path);
           const meta = fileTypeMeta(f.name);
           let thumbHtml = "";
@@ -5670,7 +5687,7 @@
               `</div>`;
           }
           html +=
-            `<button type="button" class="ag-file-card${isSel ? " is-selected" : ""}" data-open-file="${escapeHtml(f.path)}">` +
+            `<button type="button" class="ag-file-card${isSel ? " is-selected" : ""}${isCut ? " is-cut" : ""}" data-open-file="${escapeHtml(f.path)}">` +
             `<div class="ag-file-thumb">${thumbHtml}</div>` +
             `<div class="ag-file-card-meta">` +
             `<span class="ag-file-card-name" title="${escapeHtml(f.path)}">${escapeHtml(f.name)}</span>` +
@@ -5682,8 +5699,9 @@
       } else {
         let html = `<div class="ag-files-list">`;
         for (const d of subDirs) {
+          const isCut = cutPath && cutPath === d.path;
           html +=
-            `<button type="button" class="ag-file-row" data-open-dir="${escapeHtml(d.path)}">` +
+            `<button type="button" class="ag-file-row${isCut ? " is-cut" : ""}" data-open-dir="${escapeHtml(d.path)}">` +
             `<span class="ag-file-row-thumb" style="color:var(--ag-accent)">DIR</span>` +
             `<span class="ag-file-row-main">` +
             `<span class="ag-file-row-name">${escapeHtml(d.name)}</span>` +
@@ -5692,6 +5710,7 @@
         }
         for (const f of displayFiles) {
           const isSel = f.path === selectedPath;
+          const isCut = cutPath && cutPath === f.path;
           const fileUrl = this._workspaceFileUrl(f.path);
           const meta = fileTypeMeta(f.name);
           let thumbHtml = "";
@@ -5706,7 +5725,7 @@
             thumbHtml = `<span style="color:${meta.color}">${escapeHtml(meta.glyph)}</span>`;
           }
           html +=
-            `<button type="button" class="ag-file-row${isSel ? " is-selected" : ""}" data-open-file="${escapeHtml(f.path)}">` +
+            `<button type="button" class="ag-file-row${isSel ? " is-selected" : ""}${isCut ? " is-cut" : ""}" data-open-file="${escapeHtml(f.path)}">` +
             `<span class="ag-file-row-thumb">${thumbHtml}</span>` +
             `<span class="ag-file-row-main">` +
             `<span class="ag-file-row-name">${escapeHtml(f.name)}</span>` +
@@ -5888,18 +5907,21 @@
       } catch {}
     }
 
-    async _deleteWorkspaceFile(file) {
+    async _deleteWorkspaceFile(file, isDir = false) {
       if (!file) return;
+      const targetPath = typeof file === "string" ? file : file.path;
+      if (!targetPath) return;
       const base = this._nodeBaseUrl();
       if (!base) return;
-      if (!confirm(`Delete /workspace/${file.path}?`)) return;
+      if (!confirm(`Delete ${isDir ? "folder " : ""}/workspace/${targetPath}?`)) return;
       try {
-        const encoded = file.path.split("/").map(encodeURIComponent).join("/");
+        const encoded = targetPath.split("/").map(encodeURIComponent).join("/");
         const headers = {};
         if (this.config.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
         const tokQ = this.config?.apiKey ? `?token=${encodeURIComponent(this.config.apiKey)}` : "";
         const res = await this._proxyFetch(`${base}/files/${encoded}${tokQ}`, { method: "DELETE", headers });
         if (!res?.ok) throw new Error(res?.error || `HTTP ${res?.status || 0}`);
+        if (this._fileClipboard?.path === targetPath) this._fileClipboard = null;
         this._clearWorkspacePreview();
         await this.refreshWorkspaceFiles();
       } catch (err) {
@@ -5909,8 +5931,619 @@
       }
     }
 
+    _closeFileContextMenu() {
+      if (this._ctxMenuEl) {
+        this._ctxMenuEl.remove();
+        this._ctxMenuEl = null;
+      }
+      if (this._ctxCleanup) {
+        try { this._ctxCleanup(); } catch {}
+        this._ctxCleanup = null;
+      }
+    }
+
+    _closeFilePromptModal() {
+      if (this._fileModalEl) {
+        this._fileModalEl.remove();
+        this._fileModalEl = null;
+      }
+    }
+
+    _openFilePromptModal({ title, subtitle = "", value = "", placeholder = "", confirmText = "Save", selectStem = false }) {
+      this._closeFilePromptModal();
+      return new Promise((resolve) => {
+        const backdrop = document.createElement("div");
+        backdrop.className = "ag-file-modal-backdrop";
+        backdrop.innerHTML =
+          `<div class="ag-file-modal" role="dialog" aria-modal="true">` +
+          `<div class="ag-file-modal-title">${escapeHtml(title)}</div>` +
+          (subtitle ? `<div class="ag-file-modal-sub" title="${escapeHtml(subtitle)}">${escapeHtml(subtitle)}</div>` : "") +
+          `<input type="text" class="ag-file-modal-input" value="${escapeHtml(value)}" placeholder="${escapeHtml(placeholder)}" />` +
+          `<div class="ag-file-modal-actions">` +
+          `<button type="button" class="ag-btn" data-modal-cancel="1">Cancel</button>` +
+          `<button type="button" class="ag-btn ag-btn-primary" data-modal-ok="1">${escapeHtml(confirmText)}</button>` +
+          `</div></div>`;
+        const input = backdrop.querySelector(".ag-file-modal-input");
+        const finish = (val) => {
+          document.removeEventListener("keydown", onKey, true);
+          backdrop.remove();
+          if (this._fileModalEl === backdrop) this._fileModalEl = null;
+          resolve(val);
+        };
+        const onKey = (ev) => {
+          if (ev.key === "Escape") {
+            ev.preventDefault();
+            ev.stopPropagation();
+            finish(null);
+          } else if (ev.key === "Enter" && ev.target === input) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            finish(input.value);
+          }
+        };
+        backdrop.addEventListener("click", (ev) => {
+          if (ev.target === backdrop || ev.target.closest("[data-modal-cancel]")) {
+            finish(null);
+          } else if (ev.target.closest("[data-modal-ok]")) {
+            finish(input.value);
+          }
+        });
+        document.addEventListener("keydown", onKey, true);
+        this.rootEl.appendChild(backdrop);
+        this._fileModalEl = backdrop;
+        setTimeout(() => {
+          input?.focus();
+          if (input) {
+            if (selectStem && value.includes(".") && !value.startsWith(".")) {
+              input.setSelectionRange(0, value.lastIndexOf("."));
+            } else {
+              input.select();
+            }
+          }
+        }, 15);
+      });
+    }
+
+    _rewriteLocalPathReferences(fromPath, toPath) {
+      const prefix = `${fromPath}/`;
+      const remap = (p) => {
+        if (!p) return p;
+        if (p === fromPath) return toPath;
+        if (p.startsWith(prefix)) return `${toPath}/${p.slice(prefix.length)}`;
+        return p;
+      };
+      // Update playlists so renamed/moved tracks never become orphaned
+      let plChanged = false;
+      for (const pl of this.playlists || []) {
+        if (!Array.isArray(pl.tracks)) continue;
+        pl.tracks = pl.tracks.map((tp) => {
+          const next = remap(tp);
+          if (next !== tp) plChanged = true;
+          return next;
+        });
+      }
+      if (plChanged) this._savePlaylists?.();
+
+      // Update active player track & queue references
+      const p = this._player;
+      if (p?.track) {
+        const nextP = remap(p.track.path);
+        if (nextP !== p.track.path) {
+          p.track = {
+            ...p.track,
+            path: nextP,
+            name: nextP.split("/").pop() || p.track.name,
+            dir: nextP.includes("/") ? nextP.slice(0, nextP.lastIndexOf("/")) : "",
+          };
+        }
+      }
+      if (Array.isArray(p?.queue)) {
+        p.queue = p.queue.map((tr) => {
+          if (!tr) return tr;
+          const nextP = remap(tr.path);
+          if (nextP === tr.path) return tr;
+          return {
+            ...tr,
+            path: nextP,
+            name: nextP.split("/").pop() || tr.name,
+            dir: nextP.includes("/") ? nextP.slice(0, nextP.lastIndexOf("/")) : "",
+          };
+        });
+      }
+      if (this.selectedWorkspaceFile) {
+        const nextSel = remap(this.selectedWorkspaceFile.path);
+        if (nextSel !== this.selectedWorkspaceFile.path) {
+          this.selectedWorkspaceFile = {
+            ...this.selectedWorkspaceFile,
+            path: nextSel,
+            name: nextSel.split("/").pop() || this.selectedWorkspaceFile.name,
+            dir: nextSel.includes("/") ? nextSel.slice(0, nextSel.lastIndexOf("/")) : "",
+          };
+        }
+      }
+      if (this.filesDir) {
+        this.filesDir = remap(this.filesDir);
+      }
+    }
+
+    async _moveWorkspacePath(fromPath, toPath) {
+      const base = this._nodeBaseUrl();
+      if (!base) throw new Error("Not connected to a World");
+      const headers = { "Content-Type": "application/json", Accept: "application/json" };
+      if (this.config.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
+      const tokQ = this.config?.apiKey ? `?token=${encodeURIComponent(this.config.apiKey)}` : "";
+      let res = await this._proxyFetch(`${base}/files/move${tokQ}`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ from: fromPath, to: toPath }),
+      });
+      if (res?.status === 404) {
+        // Fallback for older desktop bridges exposing move_file via POST /tools
+        res = await this._proxyFetch(`${base}/tools`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ name: "move_file", args: { src: fromPath, dst: toPath } }),
+        });
+      }
+      if (!res?.ok) {
+        let msg = res?.error || `HTTP ${res?.status || 0}`;
+        try {
+          const j = JSON.parse(res?.text || "{}");
+          if (j?.error) msg = j.error;
+        } catch {}
+        throw new Error(msg);
+      }
+      let finalTo = toPath;
+      try {
+        const j = JSON.parse(res.text || "{}");
+        if (j?.to) finalTo = String(j.to);
+      } catch {}
+      this._rewriteLocalPathReferences(fromPath, finalTo);
+      return finalTo;
+    }
+
+    _cutWorkspaceItem(path, name, isDir = false) {
+      if (!path) return;
+      this._fileClipboard = {
+        mode: "cut",
+        path,
+        name: name || path.split("/").pop() || path,
+        isDir: Boolean(isDir),
+      };
+      if (this.els?.filesFooterStatus) {
+        this.els.filesFooterStatus.textContent = `Cut "${this._fileClipboard.name}" — right-click a folder to Paste`;
+      }
+      this._renderFilesBrowser();
+    }
+
+    async _pasteWorkspaceItem(destDir = "") {
+      const clip = this._fileClipboard;
+      if (!clip || clip.mode !== "cut") return;
+      const cleanDestDir = String(destDir || "").replace(/^\/+|\/+$/g, "");
+      const targetPath = cleanDestDir ? `${cleanDestDir}/${clip.name}` : clip.name;
+      if (targetPath === clip.path) {
+        this._fileClipboard = null;
+        if (this.els?.filesFooterStatus) {
+          this.els.filesFooterStatus.textContent = `"${clip.name}" is already in this folder`;
+        }
+        this._renderFilesBrowser();
+        return;
+      }
+      if (clip.isDir && targetPath.startsWith(`${clip.path}/`)) {
+        if (this.els?.filesFooterStatus) {
+          this.els.filesFooterStatus.textContent = "Cannot paste a folder inside itself";
+        }
+        return;
+      }
+      if (this.els?.filesFooterStatus) {
+        this.els.filesFooterStatus.textContent = `Moving "${clip.name}"…`;
+      }
+      try {
+        const finalTo = await this._moveWorkspacePath(clip.path, targetPath);
+        this._fileClipboard = null;
+        await this.refreshWorkspaceFiles();
+        this._syncMusicPlayerUI();
+        if (this.els?.filesFooterStatus) {
+          this.els.filesFooterStatus.textContent = `Moved to /workspace/${finalTo}`;
+        }
+      } catch (err) {
+        if (this.els?.filesFooterStatus) {
+          this.els.filesFooterStatus.textContent = `Paste failed: ${err.message || err}`;
+        }
+      }
+    }
+
+    async _renameWorkspaceItem(path, currentName, isDir = false) {
+      if (!path) return;
+      const name = currentName || path.split("/").pop() || path;
+      const nextRaw = await this._openFilePromptModal({
+        title: isDir ? "Rename Folder" : "Rename File",
+        subtitle: `/workspace/${path}`,
+        value: name,
+        placeholder: isDir ? "Folder name" : "File name",
+        confirmText: "Rename",
+        selectStem: !isDir,
+      });
+      if (nextRaw === null) return;
+      const nextName = String(nextRaw).trim();
+      if (!nextName || nextName === name) return;
+      if (nextName.includes("/") || nextName.includes("\\") || nextName === "." || nextName === "..") {
+        if (this.els?.filesFooterStatus) {
+          this.els.filesFooterStatus.textContent = "Name cannot contain slashes or relative segments";
+        }
+        return;
+      }
+      const parentDir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+      const toPath = parentDir ? `${parentDir}/${nextName}` : nextName;
+      if (this.els?.filesFooterStatus) {
+        this.els.filesFooterStatus.textContent = `Renaming to "${nextName}"…`;
+      }
+      try {
+        const finalTo = await this._moveWorkspacePath(path, toPath);
+        if (this._fileClipboard?.path === path) {
+          this._fileClipboard = { ...this._fileClipboard, path: finalTo, name: nextName };
+        }
+        await this.refreshWorkspaceFiles();
+        this._syncMusicPlayerUI();
+        if (this.els?.filesFooterStatus) {
+          this.els.filesFooterStatus.textContent = `Renamed to ${nextName}`;
+        }
+      } catch (err) {
+        if (this.els?.filesFooterStatus) {
+          this.els.filesFooterStatus.textContent = `Rename failed: ${err.message || err}`;
+        }
+      }
+    }
+
+    async _editAudioArtist(file) {
+      if (!file || !file.path) return;
+      const nextRaw = await this._openFilePromptModal({
+        title: "Change Artist Metadata",
+        subtitle: file.title || file.name,
+        value: file.artist || "",
+        placeholder: "Artist name (leave blank to clear)",
+        confirmText: "Save Artist",
+        selectStem: false,
+      });
+      if (nextRaw === null) return;
+      const nextArtist = String(nextRaw).trim();
+      const base = this._nodeBaseUrl();
+      if (!base) return;
+      if (this.els?.filesFooterStatus) {
+        this.els.filesFooterStatus.textContent = `Updating artist metadata…`;
+      }
+      try {
+        const headers = { "Content-Type": "application/json", Accept: "application/json" };
+        if (this.config.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
+        const tokQ = this.config?.apiKey ? `?token=${encodeURIComponent(this.config.apiKey)}` : "";
+        const res = await this._proxyFetch(`${base}/files/metadata${tokQ}`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ path: file.path, artist: nextArtist }),
+        });
+        if (!res?.ok) {
+          let msg = res?.error || `HTTP ${res?.status || 0}`;
+          try {
+            const j = JSON.parse(res?.text || "{}");
+            if (j?.error) msg = j.error;
+          } catch {}
+          throw new Error(msg);
+        }
+        file.artist = nextArtist;
+        const found = this.workspaceFiles.find((x) => x.path === file.path);
+        if (found) found.artist = nextArtist;
+        if (this._player?.track?.path === file.path) {
+          this._player.track = { ...this._player.track, artist: nextArtist };
+        }
+        if (Array.isArray(this._player?.queue)) {
+          this._player.queue = this._player.queue.map((tr) =>
+            tr && tr.path === file.path ? { ...tr, artist: nextArtist } : tr
+          );
+        }
+        this._renderFilesBrowser();
+        this._syncMusicPlayerUI();
+        if (this.els?.filesFooterStatus) {
+          this.els.filesFooterStatus.textContent = nextArtist
+            ? `Artist set to "${nextArtist}"`
+            : "Cleared artist metadata";
+        }
+      } catch (err) {
+        if (this.els?.filesFooterStatus) {
+          this.els.filesFooterStatus.textContent = `Metadata update failed: ${err.message || err}`;
+        }
+      }
+    }
+
+    _showFileContextMenu(clientX, clientY, headerText, items) {
+      this._closeFileContextMenu();
+      const menu = document.createElement("div");
+      menu.className = "ag-ctx-menu";
+      menu.setAttribute("role", "menu");
+      if (headerText) {
+        const hdr = document.createElement("div");
+        hdr.className = "ag-ctx-header";
+        hdr.textContent = headerText;
+        hdr.title = headerText;
+        menu.appendChild(hdr);
+      }
+      for (const item of items) {
+        if (item.sep) {
+          const sep = document.createElement("div");
+          sep.className = "ag-ctx-sep";
+          menu.appendChild(sep);
+          continue;
+        }
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className =
+          "ag-ctx-item" +
+          (item.danger ? " is-danger" : item.accent ? " is-accent" : "");
+        btn.disabled = Boolean(item.disabled);
+        const left = document.createElement("span");
+        left.className = "ag-ctx-item-left";
+        left.textContent = item.label;
+        btn.appendChild(left);
+        if (item.hint) {
+          const hint = document.createElement("span");
+          hint.className = "ag-ctx-item-hint";
+          hint.textContent = item.hint;
+          btn.appendChild(hint);
+        }
+        btn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          this._closeFileContextMenu();
+          if (!item.disabled && typeof item.onClick === "function") {
+            item.onClick();
+          }
+        });
+        menu.appendChild(btn);
+      }
+
+      menu.style.left = `${clientX}px`;
+      menu.style.top = `${clientY}px`;
+      this.rootEl.appendChild(menu);
+      this._ctxMenuEl = menu;
+
+      // Clamp inside viewport so menu never clips off the edge of the slide-out
+      const rect = menu.getBoundingClientRect();
+      const vw = window.innerWidth || document.documentElement.clientWidth || 400;
+      const vh = window.innerHeight || document.documentElement.clientHeight || 700;
+      const clampedX = Math.max(8, Math.min(clientX, vw - rect.width - 8));
+      const clampedY = Math.max(8, Math.min(clientY, vh - rect.height - 8));
+      menu.style.left = `${clampedX}px`;
+      menu.style.top = `${clampedY}px`;
+
+      const onOutside = (ev) => {
+        if (!menu.contains(ev.target)) this._closeFileContextMenu();
+      };
+      const onKey = (ev) => {
+        if (ev.key === "Escape") {
+          ev.stopPropagation();
+          this._closeFileContextMenu();
+        }
+      };
+      const onScroll = () => this._closeFileContextMenu();
+      setTimeout(() => {
+        document.addEventListener("pointerdown", onOutside, true);
+        document.addEventListener("keydown", onKey, true);
+        this.els?.filesBody?.addEventListener("scroll", onScroll, { passive: true });
+      }, 0);
+      this._ctxCleanup = () => {
+        document.removeEventListener("pointerdown", onOutside, true);
+        document.removeEventListener("keydown", onKey, true);
+        this.els?.filesBody?.removeEventListener("scroll", onScroll);
+      };
+    }
+
+    _handleFilesContextMenu(e) {
+      if (!this.filesOpen) return;
+      if (e.target.closest("input, textarea")) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      const clip = this._fileClipboard;
+      const hasClip = Boolean(clip && clip.mode === "cut");
+      const clipHint = hasClip ? clip.name : "";
+
+      // 1. Audio Music Player track row
+      const trackEl = e.target.closest("[data-track-play]");
+      if (trackEl) {
+        const trackPath = trackEl.dataset.trackPlay || "";
+        const file = this.workspaceFiles.find((f) => f.path === trackPath);
+        if (!file) return;
+        const isPlayingThis = this._player.track?.path === file.path && this._player.playing;
+        const targetDir = file.dir || "";
+        const items = [
+          {
+            label: isPlayingThis ? "Pause" : "Play",
+            onClick: () => {
+              if (this._player.track?.path === file.path) this._toggleMusicPlayPause();
+              else this._playAudioTrack(file, this._getActiveAudioQueue());
+            },
+          },
+          {
+            label: "Change Artist…",
+            hint: file.artist || "None",
+            accent: true,
+            onClick: () => this._editAudioArtist(file),
+          },
+          { sep: true },
+          {
+            label: "Cut",
+            onClick: () => this._cutWorkspaceItem(file.path, file.name, false),
+          },
+          {
+            label: "Paste",
+            hint: clipHint,
+            disabled: !hasClip,
+            onClick: () => this._pasteWorkspaceItem(targetDir),
+          },
+          {
+            label: "Rename…",
+            onClick: () => this._renameWorkspaceItem(file.path, file.name, false),
+          },
+          { sep: true },
+          {
+            label: "Add to Playlist…",
+            onClick: () => {
+              this.playlistPickerTrackPath = file.path;
+              this._renderFilesBrowser();
+            },
+          },
+          {
+            label: "Attach to Chat",
+            onClick: () => this._attachWorkspaceFileToChat(file),
+          },
+          {
+            label: "Download",
+            onClick: () => this._downloadWorkspaceFile(file),
+          },
+          {
+            label: "Delete",
+            danger: true,
+            onClick: () => this._deleteWorkspaceFile(file, false),
+          },
+        ];
+        this._showFileContextMenu(e.clientX, e.clientY, file.title || file.name, items);
+        return;
+      }
+
+      // 2. Regular workspace file card / row
+      const fileEl = e.target.closest("[data-open-file]");
+      if (fileEl) {
+        const filePath = fileEl.dataset.openFile || "";
+        const file = this.workspaceFiles.find((f) => f.path === filePath);
+        if (!file) return;
+        const targetDir = file.dir || this.filesDir || "";
+        const items = [
+          {
+            label: "Cut",
+            onClick: () => this._cutWorkspaceItem(file.path, file.name, false),
+          },
+          {
+            label: "Paste",
+            hint: clipHint,
+            disabled: !hasClip,
+            onClick: () => this._pasteWorkspaceItem(targetDir),
+          },
+          {
+            label: "Rename…",
+            onClick: () => this._renameWorkspaceItem(file.path, file.name, false),
+          },
+        ];
+        if (file.isAudio) {
+          items.push({
+            label: "Change Artist…",
+            hint: file.artist || "None",
+            accent: true,
+            onClick: () => this._editAudioArtist(file),
+          });
+        }
+        items.push(
+          { sep: true },
+          {
+            label: "Attach to Chat",
+            onClick: () => this._attachWorkspaceFileToChat(file),
+          },
+          {
+            label: "Download",
+            onClick: () => this._downloadWorkspaceFile(file),
+          },
+          {
+            label: "Copy Path",
+            onClick: async () => {
+              const p = `/workspace/${file.path}`;
+              try {
+                await navigator.clipboard.writeText(p);
+                if (this.els?.filesFooterStatus) this.els.filesFooterStatus.textContent = `Copied ${p}`;
+              } catch {}
+            },
+          },
+          {
+            label: "Delete",
+            danger: true,
+            onClick: () => this._deleteWorkspaceFile(file, false),
+          }
+        );
+        this._showFileContextMenu(e.clientX, e.clientY, file.name, items);
+        return;
+      }
+
+      // 3. Folder card / row
+      const dirEl = e.target.closest("[data-open-dir]");
+      if (dirEl) {
+        const dirPath = dirEl.dataset.openDir || "";
+        if (!dirPath) return;
+        const dirName = dirPath.split("/").pop() || dirPath;
+        const items = [
+          {
+            label: "Open Folder",
+            onClick: () => {
+              this.filesDir = dirPath;
+              this._renderFilesBrowser();
+            },
+          },
+          { sep: true },
+          {
+            label: "Cut",
+            onClick: () => this._cutWorkspaceItem(dirPath, dirName, true),
+          },
+          {
+            label: "Paste into Folder",
+            hint: clipHint,
+            disabled: !hasClip,
+            accent: hasClip,
+            onClick: () => this._pasteWorkspaceItem(dirPath),
+          },
+          {
+            label: "Rename…",
+            onClick: () => this._renameWorkspaceItem(dirPath, dirName, true),
+          },
+          { sep: true },
+          {
+            label: "Delete Folder",
+            danger: true,
+            onClick: () => this._deleteWorkspaceFile(dirPath, true),
+          },
+        ];
+        this._showFileContextMenu(e.clientX, e.clientY, `${dirName}/`, items);
+        return;
+      }
+
+      // 4. Empty area inside filesBody
+      const curDir = this.filesFilter === "all" ? (this.filesDir || "") : "";
+      const items = [
+        {
+          label: curDir ? `Paste into ${curDir.split("/").pop()}/` : "Paste here",
+          hint: clipHint,
+          disabled: !hasClip,
+          accent: hasClip,
+          onClick: () => this._pasteWorkspaceItem(curDir),
+        },
+      ];
+      if (hasClip) {
+        items.push({
+          label: "Cancel Cut",
+          onClick: () => {
+            this._fileClipboard = null;
+            if (this.els?.filesFooterStatus) this.els.filesFooterStatus.textContent = "Cut cancelled";
+            this._renderFilesBrowser();
+          },
+        });
+      }
+      items.push(
+        { sep: true },
+        {
+          label: "Refresh",
+          onClick: () => this.refreshWorkspaceFiles(),
+        }
+      );
+      this._showFileContextMenu(e.clientX, e.clientY, curDir ? `/workspace/${curDir}` : "/workspace", items);
+    }
+
     _bindFilesBrowserEvents() {
       const { els } = this;
+      els?.filesBody?.addEventListener("contextmenu", (e) => this._handleFilesContextMenu(e));
       els?.filesBackdrop?.addEventListener("click", () => this.closeFilesBrowser());
       els?.filesCloseBtn?.addEventListener("click", () => this.closeFilesBrowser());
       els?.filesRefreshBtn?.addEventListener("click", () => this.refreshWorkspaceFiles());
