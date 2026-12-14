@@ -36,7 +36,7 @@
   };
 
   (async () => {
-    const sidebar = new window.AntigravitySlideOut.SlideOutSidebar({
+    const sidebar = new window.AtmosphereSlideOut.SlideOutSidebar({
       cssUrl: chrome.runtime.getURL("framework/sidebar.css"),
       fontUrl: chrome.runtime.getURL("framework/fonts/FiraCode-VF.woff2"),
       storage: chromeStorageBridge,

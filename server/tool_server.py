@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Local companion tool server for Antigravity Slide-Out.
+Local companion tool server for Atmosphere.
 Provides workspace-confined file editing and shell/code execution over HTTP+JSON
 with bearer-token authentication. Zero external dependencies (Python 3 stdlib only).
 
@@ -198,7 +198,7 @@ def make_handler(root: Path, token: str):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Antigravity Slide-Out local tool server")
+    parser = argparse.ArgumentParser(description="Atmosphere local tool server")
     parser.add_argument("--root", default=os.getcwd(), help="Workspace root directory")
     parser.add_argument("--host", default="127.0.0.1", help="Bind address (default 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8765, help="Port (default 8765)")
@@ -213,7 +213,7 @@ def main():
     token = args.token or secrets.token_urlsafe(24)
     server = ThreadingHTTPServer((args.host, args.port), make_handler(root, token))
 
-    print("Antigravity Slide-Out Local Tool Server")
+    print("Atmosphere Local Tool Server")
     print(f"  URL:       http://{args.host}:{args.port}")
     print(f"  Workspace: {root}")
     print(f"  Token:     {token}")

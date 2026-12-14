@@ -1,6 +1,6 @@
 /**
- * Antigravity Slide-Out Sidebar UI Framework (Vanilla HTML/JS/CSS + Shadow DOM)
- * Mirrors the Antigravity side-panel chat layout with bottom model selector,
+ * Atmosphere Sidebar UI Framework (Vanilla HTML/JS/CSS + Shadow DOM)
+ * Mirrors the Atmosphere side-panel chat layout with bottom model selector,
  * collapsible tool steps, inline approval prompts, and full keyboard isolation.
  */
 (function (global) {
@@ -66,7 +66,7 @@
 
   function formatPlaintextStep(t) {
     const fallback = t?.name
-      ? global.AntigravityAdapters?.formatActionLabel?.(t.name, t.args || {}) || t.name
+      ? global.AtmosphereAdapters?.formatActionLabel?.(t.name, t.args || {}) || t.name
       : "Working";
     const raw = String(t?.label || fallback).trim();
     if (t?.status === "running") {
@@ -99,7 +99,7 @@
       const t0 = list[0];
       if (t0.status === "error" || t0.status === "denied") {
         const cleaned = String(
-          t0.label || global.AntigravityAdapters?.formatActionLabel?.(t0.name, t0.args || {}) || t0.name || "action"
+          t0.label || global.AtmosphereAdapters?.formatActionLabel?.(t0.name, t0.args || {}) || t0.name || "action"
         )
           .trim()
           .replace(/(?:\.\.\.|…)+$/, "")
@@ -296,8 +296,8 @@
       isSystem: true,
     },
     {
-      id: "antigravity",
-      name: "Antigravity",
+      id: "Atmosphere",
+      name: "Atmosphere",
       sub: "Classic dark blue",
       swatch: "linear-gradient(135deg, #3b6fd8, #8ab4f8)",
       isLight: false,
@@ -1212,7 +1212,7 @@
     constructor(options = {}) {
       this.options = options;
       this.storage = options.storage || createLocalStorageBridge();
-      this.adapters = options.adapters || global.AntigravityAdapters;
+      this.adapters = options.adapters || global.AtmosphereAdapters;
       this.cssText = options.cssText || "";
       this.cssUrl = options.cssUrl || "";
       this.fontUrl = options.fontUrl || "";
@@ -1329,7 +1329,7 @@
         const merged = { ...this.config, ...saved.agConfig };
         if (!merged.apiKey && this.config.apiKey) merged.apiKey = this.config.apiKey;
         this.config = merged;
-        if (this.config.adapter === "antigravity-tab") {
+        if (this.config.adapter === "atmosphere-tab") {
           this.config.adapter = "gemini";
         }
       }
@@ -1389,7 +1389,7 @@
       }
 
       this.hostEl = document.createElement("div");
-      this.hostEl.id = "antigravity-slideout-host";
+      this.hostEl.id = "atmosphere-slideout-host";
       this.hostEl.setAttribute("data-darkreader-ignore", "true");
       this.shadow = this.hostEl.attachShadow({ mode: "closed" });
 
@@ -1521,7 +1521,7 @@
           </div>
         </header>
 
-        <div class="ag-auth-gate" id="agAuthGate" role="dialog" aria-modal="true" aria-label="Sign in to Antigravity">
+        <div class="ag-auth-gate" id="agAuthGate" role="dialog" aria-modal="true" aria-label="Sign in to Atmosphere">
           <div class="ag-auth-gate-card">
             <button type="button" class="ag-icon-btn ag-auth-gate-close" id="agGateCloseBtn" title="Close sidebar" aria-label="Close">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1537,7 +1537,7 @@
                 </svg>
               </div>
               <div>
-                <div class="ag-auth-gate-title">Antigravity</div>
+                <div class="ag-auth-gate-title">Atmosphere</div>
                 <div class="ag-auth-gate-sub">Sign in or create an account to continue</div>
               </div>
             </div>
@@ -1760,9 +1760,9 @@
               <div class="ag-settings-cat" data-cat-pane="node" hidden>
                 <div class="ag-quick-pair" id="agQuickPairBox">
                   <div class="ag-field">
-                    <label for="agQuickPairInput">Quick Pair (6-char code, short link, agpair://, or QR)</label>
+                    <label for="agQuickPairInput">Quick Pair (6-char code, short link, atmpair://, or QR)</label>
                     <div class="ag-quick-pair-row">
-                      <input id="agQuickPairInput" type="text" placeholder="6-char code (k7m4p9), spoo.me/…, or agpair://" />
+                      <input id="agQuickPairInput" type="text" placeholder="6-char code (k7m4p9), spoo.me/…, or atmpair://" />
                       <button type="button" class="ag-btn ag-btn-primary" id="agQuickPairBtn">Pair</button>
                     </div>
                     <div class="ag-quick-pair-row">
@@ -1775,10 +1775,10 @@
                 </div>
                 <div class="ag-share-node" id="agShareNodeBox" hidden>
                   <div class="ag-field">
-                    <label>Share Active Node (to Android / Sidebar)</label>
+                    <label>Share Active World (to Android / Sidebar)</label>
                     <div class="ag-share-row">
                       <button type="button" class="ag-btn ag-btn-primary" id="agShareShortBtn">6-Char Code</button>
-                      <button type="button" class="ag-btn" id="agShareCodeBtn">Copy agpair://</button>
+                      <button type="button" class="ag-btn" id="agShareCodeBtn">Copy atmpair://</button>
                       <button type="button" class="ag-btn" id="agShareUrlBtn">Copy /pair#</button>
                       <button type="button" class="ag-btn" id="agShareQrBtn">Show QR</button>
                     </div>
@@ -1800,7 +1800,7 @@
                 <div class="ag-field">
                   <label for="agAdapterSelect">Backend</label>
                   <select id="agAdapterSelect">
-                    <option value="http">Antigravity Node / Custom HTTP</option>
+                    <option value="http">Atmosphere World / Custom HTTP</option>
                     <option value="gemini">Google Gemini API</option>
                     <option value="demo">Demo</option>
                   </select>
@@ -2401,7 +2401,7 @@
             if (typeof e.button === "number" && e.button !== 0) return;
             const path = typeof e.composedPath === "function" ? e.composedPath() : [];
             if (path.includes(this.hostEl)) return;
-            const opHost = document.getElementById("antigravity-operating-host");
+            const opHost = document.getElementById("atmosphere-operating-host");
             if (opHost && path.includes(opHost)) return;
             if (e.target && this.hostEl && this.hostEl.contains(e.target)) return;
             this.close();
@@ -2994,14 +2994,14 @@
       const url = (this.els?.endpointInput?.value || this.config.endpointUrl || "").trim();
       const token = (this.els?.apiKeyInput?.value || this.config.apiKey || "").trim();
       if (!url || !/^https?:\/\//i.test(url)) return null;
-      const json = JSON.stringify({ url, token, name: "Antigravity Node" });
+      const json = JSON.stringify({ url, token, name: "Atmosphere World" });
       const b64 = btoa(unescape(encodeURIComponent(json)))
         .replace(/\+/g, "-")
         .replace(/\//g, "_")
         .replace(/=+$/, "");
       const base = url.replace(/\/chat\/?$/, "").replace(/\/+$/, "");
       return {
-        code: `agpair://${b64}`,
+        code: `atmpair://${b64}`,
         url: `${base}/pair#${b64}`,
         endpoint: url,
         token,
@@ -3012,8 +3012,8 @@
     async _proxyFetch(url, options = {}) {
       const method = options.method || "GET";
       const headers = { ...(options.headers || {}) };
-      if (this.authSession?.sessionToken && !headers["X-AG-Session"] && (headers["Authorization"] || headers["authorization"])) {
-        headers["X-AG-Session"] = this.authSession.sessionToken;
+      if (this.authSession?.sessionToken && !headers["X-Atmosphere-Session"] && (headers["Authorization"] || headers["authorization"])) {
+        headers["X-Atmosphere-Session"] = this.authSession.sessionToken;
       }
       const body = options.body;
       if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
@@ -3644,7 +3644,7 @@
 
       if (!provider || provider === "ntfy.sh") {
         const res = await this._proxyFetch(
-          `https://ntfy.sh/agpair-${encodeURIComponent(lower)}/json?poll=1&since=30m`,
+          `https://ntfy.sh/atmpair-${encodeURIComponent(lower)}/json?poll=1&since=30m`,
           { method: "GET", headers: { Accept: "application/x-ndjson" } }
         );
         if (res.ok && res.text) {
@@ -3741,7 +3741,7 @@
       if (/\/p\/[A-Za-z0-9_-]{6,32}/i.test(expanded)) {
         return await this._redeemPairTicketUrl(expanded);
       }
-      throw new Error("Short link does not point to an Antigravity Node");
+      throw new Error("Short link does not point to an Atmosphere World");
     }
 
     async _copyActiveShortText(kind) {
@@ -3762,7 +3762,7 @@
     async _generateActiveShortCode() {
       const payload = this._buildActivePairPayload();
       if (!payload) {
-        this.els.settingsStatus.textContent = "Set an active HTTP node endpoint first";
+        this.els.settingsStatus.textContent = "Set an active HTTP World Endpoint first";
         this.els.settingsStatus.classList.add("ag-error");
         return;
       }
@@ -3838,7 +3838,7 @@
 
         // 3. Universal fallback: ntfy.sh (works for Quick Tunnels, Named Tunnels, AND LAN Wi-Fi IPs)
         if (!result) {
-          const ntfyRes = await this._proxyFetch(`https://ntfy.sh/agpair-${preferredCode}`, {
+          const ntfyRes = await this._proxyFetch(`https://ntfy.sh/atmpair-${preferredCode}`, {
             method: "POST",
             headers: { "Content-Type": "text/plain; charset=utf-8", "X-Cache": "yes" },
             body: targetUrl,
@@ -3897,7 +3897,7 @@
     async _copyActiveNodeShare(kind) {
       const payload = this._buildActivePairPayload();
       if (!payload) {
-        this.els.settingsStatus.textContent = "Set an active HTTP node endpoint first";
+        this.els.settingsStatus.textContent = "Set an active HTTP World Endpoint first";
         this.els.settingsStatus.classList.add("ag-error");
         return;
       }
@@ -3905,7 +3905,7 @@
       try {
         await navigator.clipboard.writeText(text);
         this.els.settingsStatus.textContent =
-          kind === "url" ? "Copied /pair# link" : "Copied agpair:// code";
+          kind === "url" ? "Copied /pair# link" : "Copied atmpair:// code";
         this.els.settingsStatus.classList.remove("ag-error");
       } catch {
         this.els.settingsStatus.textContent = "Clipboard blocked — use Show QR";
@@ -3926,20 +3926,20 @@
       }
       const payload = this._buildActivePairPayload();
       if (!payload) {
-        this.els.settingsStatus.textContent = "Set an active HTTP node endpoint first";
+        this.els.settingsStatus.textContent = "Set an active HTTP World Endpoint first";
         this.els.settingsStatus.classList.add("ag-error");
         return;
       }
-      if (!global.AntigravityQR || typeof global.AntigravityQR.renderToCanvas !== "function") {
-        this.els.settingsStatus.textContent = "QR generator unavailable — copy agpair:// instead";
+      if (!global.AtmosphereQR || typeof global.AtmosphereQR.renderToCanvas !== "function") {
+        this.els.settingsStatus.textContent = "QR generator unavailable — copy atmpair:// instead";
         this.els.settingsStatus.classList.add("ag-error");
         return;
       }
       try {
-        global.AntigravityQR.renderToCanvas(canvas, payload.url, 220, 3);
+        global.AtmosphereQR.renderToCanvas(canvas, payload.url, 220, 3);
         wrap.hidden = false;
         btn.textContent = "Hide QR";
-        this.els.settingsStatus.textContent = "Active node QR ready to scan";
+        this.els.settingsStatus.textContent = "Active World QR ready to scan";
         this.els.settingsStatus.classList.remove("ag-error");
       } catch (err) {
         this.els.settingsStatus.textContent = `QR error: ${err.message}`;
@@ -3950,23 +3950,23 @@
     _downloadActiveNodeQr() {
       const payload = this._buildActivePairPayload();
       if (!payload) {
-        this.els.settingsStatus.textContent = "Set an active HTTP node endpoint first";
+        this.els.settingsStatus.textContent = "Set an active HTTP World Endpoint first";
         this.els.settingsStatus.classList.add("ag-error");
         return;
       }
-      if (!global.AntigravityQR || typeof global.AntigravityQR.renderToCanvas !== "function") {
+      if (!global.AtmosphereQR || typeof global.AtmosphereQR.renderToCanvas !== "function") {
         this.els.settingsStatus.textContent = "QR generator unavailable";
         this.els.settingsStatus.classList.add("ag-error");
         return;
       }
       try {
         const exportCanvas = document.createElement("canvas");
-        global.AntigravityQR.renderToCanvas(exportCanvas, payload.url, 640, 4);
+        global.AtmosphereQR.renderToCanvas(exportCanvas, payload.url, 640, 4);
         const link = document.createElement("a");
-        link.download = "antigravity-node-qr.png";
+        link.download = "atmosphere-world-qr.png";
         link.href = exportCanvas.toDataURL("image/png");
         link.click();
-        this.els.settingsStatus.textContent = "Downloaded antigravity-node-qr.png";
+        this.els.settingsStatus.textContent = "Downloaded atmosphere-world-qr.png";
         this.els.settingsStatus.classList.remove("ag-error");
       } catch (err) {
         this.els.settingsStatus.textContent = `QR download failed: ${err.message}`;
@@ -4138,7 +4138,7 @@
       const hasNative = typeof window.BarcodeDetector !== "undefined";
       const hasJsQr = typeof window.jsQR === "function";
       if (!hasNative && !hasJsQr) {
-        this.els.settingsStatus.textContent = "QR decoder unavailable — paste agpair:// code.";
+        this.els.settingsStatus.textContent = "QR decoder unavailable — paste atmpair:// code.";
         this.els.settingsStatus.classList.add("ag-error");
         return;
       }
@@ -5288,7 +5288,7 @@
       this.workspaceFiles = [];
       this._clearWorkspacePreview();
 
-      // Re-render chat so existing audio pills and images re-bind to the new node URL/token
+      // Re-render chat so existing audio pills and images re-bind to the new World URL/token
       this._renderMessages();
       this._syncProfileToNode(true).catch(() => {});
       this._syncNodeConversations().catch(() => {});
@@ -6448,7 +6448,7 @@
     _authHeaders(extra = {}) {
       const h = { ...extra };
       if (this.config.apiKey) h["Authorization"] = `Bearer ${this.config.apiKey}`;
-      if (this.authSession?.sessionToken) h["X-AG-Session"] = this.authSession.sessionToken;
+      if (this.authSession?.sessionToken) h["X-Atmosphere-Session"] = this.authSession.sessionToken;
       return h;
     }
 
@@ -6902,7 +6902,7 @@
         const data = JSON.parse(res.text);
         this.nodeUsers = Array.isArray(data.users) ? data.users : [];
         if (!this.nodeUsers.length) {
-          listEl.innerHTML = `<div class="ag-share-qr-hint">No users registered on this node yet. Save your profile to join.</div>`;
+          listEl.innerHTML = `<div class="ag-share-qr-hint">No users registered on this world yet. Save your profile to join.</div>`;
           return;
         }
         listEl.innerHTML = this.nodeUsers
@@ -7101,7 +7101,7 @@
         let inspected = 0;
         for (const el of sampleNodes) {
           if (inspected >= 48) break;
-          if (el.id === "antigravity-slideout-host" || el.id === "antigravity-operating-host") continue;
+          if (el.id === "atmosphere-slideout-host" || el.id === "atmosphere-operating-host") continue;
           inspected++;
           const cs = getComputedStyle(el);
           for (const prop of ["backgroundColor", "color", "borderColor"]) {
@@ -7358,8 +7358,8 @@
           }
           if (this.els.shareQrWrap && !this.els.shareQrWrap.hidden) {
             const payload = this._buildActivePairPayload();
-            if (payload && global.AntigravityQR?.renderToCanvas) {
-              try { global.AntigravityQR.renderToCanvas(this.els.shareQrCanvas, payload.url, 220, 3); } catch {}
+            if (payload && global.AtmosphereQR?.renderToCanvas) {
+              try { global.AtmosphereQR.renderToCanvas(this.els.shareQrCanvas, payload.url, 220, 3); } catch {}
             }
           }
         }
@@ -7483,7 +7483,7 @@
         if (data?.ok && Array.isArray(data.conversations)) {
           this.nodeConversations = data.conversations;
           this.nodeActiveConversationId = data.activeConversationId || null;
-          this.nodeConvSourceName = data.nodeName || "Active Node";
+          this.nodeConvSourceName = data.nodeName || "Active World";
           this._renderChatList();
         }
       } catch {}
@@ -8166,7 +8166,7 @@
         try {
           const clone = document.body.cloneNode(true);
           clone
-            .querySelectorAll("#antigravity-slideout-host, script, style, noscript")
+            .querySelectorAll("#atmosphere-slideout-host, script, style, noscript")
             .forEach((n) => n.remove());
           const snippet = (clone.innerText || clone.textContent || "")
             .replace(/\s+\n/g, "\n")
@@ -8931,7 +8931,7 @@
       }
       const baseUrl = this._nodeBaseUrl();
       if (!baseUrl) {
-        body.innerHTML = `<div class="ag-diff-line ctx">(Connect to a Node to inspect full file contents.)</div>`;
+        body.innerHTML = `<div class="ag-diff-line ctx">(Connect to a world to inspect full file contents.)</div>`;
         return;
       }
       body.innerHTML = `<div class="ag-diff-line ctx">Loading ${escapeHtml(cur.relPath || cur.filePath)}…</div>`;
@@ -9107,7 +9107,7 @@
       let text = this.els.input.value.trim();
       const outboundAttachments = this.pendingAttachments.slice();
       if ((!text && !outboundAttachments.length) || this.abortController) return;
-      global.AntigravityTools?.resumePageInteraction?.();
+      global.AtmosphereTools?.resumePageInteraction?.();
       this._syncBrowserRelay();
 
       this.els.input.value = "";
@@ -9277,7 +9277,7 @@
       const shouldTriggerAgent =
         this.config.adapter !== "http" ||
         !mentionOnly ||
-        /@(agy|ai|antigravity)\b/i.test(effectiveText);
+        /@(agy|ai|Atmosphere)\b/i.test(effectiveText);
 
       this.messages.push({
         role: "user",
@@ -9561,5 +9561,5 @@
     };
   }
 
-  global.AntigravitySlideOut = { SlideOutSidebar, renderMarkdown };
+  global.AtmosphereSlideOut = { SlideOutSidebar, renderMarkdown };
 })(typeof window !== "undefined" ? window : globalThis);

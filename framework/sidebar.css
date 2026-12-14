@@ -166,7 +166,7 @@
   background: var(--ag-accent);
 }
 
-/* Minimalist Antigravity Header */
+/* Minimalist Atmosphere Header */
 .ag-header {
   flex: 0 0 42px;
   display: flex;
@@ -577,7 +577,7 @@
   background: var(--ag-glass-surface-2);
 }
 
-/* Messages — Antigravity style: rounded card for user, clean prose for assistant */
+/* Messages — Atmosphere style: rounded card for user, clean prose for assistant */
 .ag-msg {
   display: flex;
   flex-direction: column;
@@ -797,7 +797,7 @@
   .ag-tok-com { color: #64748b; }
 }
 
-/* Antigravity-parity working dialog: plaintext actions collapsed into shimmering status text */
+/* Atmosphere-parity working dialog: plaintext actions collapsed into shimmering status text */
 .ag-work {
   margin: 6px 0 0 0;
 }
@@ -1207,7 +1207,7 @@
   text-decoration: underline;
 }
 
-/* Tool activity pills (collapsible, Antigravity style) */
+/* Tool activity pills (collapsible, Atmosphere style) */
 .ag-tool-list {
   display: flex;
   flex-direction: column;
@@ -1301,7 +1301,7 @@
   gap: 6px;
 }
 
-/* Antigravity Bottom Composer Card */
+/* Atmosphere Bottom Composer Card */
 .ag-composer-wrap {
   position: relative;
   flex: 0 0 auto;
@@ -2020,7 +2020,7 @@
 }
 
 
-/* ── Full-Page Antigravity Workspace Mode (app.html) ────────────────── */
+/* ── Full-Page Atmosphere Workspace Mode (app.html) ────────────────── */
 .ag-root.ag-fullpage {
   --ag-rail-w: 272px;
   --ag-settings-w: 340px;

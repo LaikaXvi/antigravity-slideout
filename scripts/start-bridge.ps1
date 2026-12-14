@@ -1,8 +1,8 @@
-﻿<#
+<#
 .SYNOPSIS
-  Starts the bare-machine Antigravity CLI bridge and a Cloudflare HTTPS tunnel
+  Starts the bare-machine Atmosphere CLI bridge and a Cloudflare HTTPS tunnel
   (remote-accessible by default, bearer-token protected) from a standalone
-  Windows PowerShell session outside Antigravity IDE.
+  Windows PowerShell session outside Atmosphere IDE.
 
 .EXAMPLE
   .\scripts\start-bridge.ps1
@@ -20,7 +20,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 # Persistent local bearer token (stored outside git in user profile)
-$tokenFile = Join-Path $env:USERPROFILE ".antigravity-slideout-token"
+$tokenFile = Join-Path $env:USERPROFILE ".atmosphere-slideout-token"
 if (Test-Path $tokenFile) {
     $token = (Get-Content $tokenFile -Raw).Trim()
 } else {
@@ -39,7 +39,7 @@ if ($conn) {
     Start-Sleep -Milliseconds 400
 }
 
-$bridgeScript = Join-Path (Split-Path -Parent $PSScriptRoot) "server\antigravity_bridge.py"
+$bridgeScript = Join-Path (Split-Path -Parent $PSScriptRoot) "server\atmosphere_bridge.py"
 $argsList = @(
     "-u", $bridgeScript,
     "--workspace", $Workspace,
@@ -67,7 +67,7 @@ Write-Host "Bearer Token:   $token" -ForegroundColor Yellow
 Write-Host "(Saved in $tokenFile — same token across restarts)" -ForegroundColor DarkGray
 Write-Host ""
 
-$ablKeyFile = Join-Path $env:USERPROFILE ".antigravity-abl-key"
+$ablKeyFile = Join-Path $env:USERPROFILE ".Atmosphere-abl-key"
 if (-not $env:ABL_API_KEY -and (Test-Path $ablKeyFile)) {
     $env:ABL_API_KEY = (Get-Content $ablKeyFile -Raw).Trim()
 }

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Pulls the latest continuous GitHub Actions build of Antigravity Slide-Out
+  Pulls the latest continuous GitHub Actions build of Atmosphere
   straight into this unpacked extension folder while preserving framework/local-config.js.
 #>
 param(
@@ -8,8 +8,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$zipUrl = "https://github.com/LaikaXvi/antigravity-slideout/releases/download/latest/antigravity-slideout.zip"
-$tmpZip = Join-Path $env:TEMP "antigravity-slideout-latest.zip"
+$zipUrl = "https://github.com/LaikaXvi/antigravity-slideout/releases/download/latest/atmosphere-slideout.zip"
+$tmpZip = Join-Path $env:TEMP "atmosphere-slideout-latest.zip"
 $localCfg = Join-Path $TargetDir "framework\local-config.js"
 $savedLocalCfg = if (Test-Path $localCfg) { Get-Content $localCfg -Raw } else { $null }
 

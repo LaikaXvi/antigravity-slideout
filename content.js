@@ -44,7 +44,7 @@
 
   async function ensureSidebar() {
     if (sidebarInstance) return sidebarInstance;
-    sidebarInstance = new window.AntigravitySlideOut.SlideOutSidebar({
+    sidebarInstance = new window.AtmosphereSlideOut.SlideOutSidebar({
       cssUrl: chrome.runtime.getURL("framework/sidebar.css"),
       fontUrl: chrome.runtime.getURL("framework/fonts/FiraCode-VF.woff2"),
       storage: chromeStorageBridge,
@@ -100,9 +100,9 @@
     }
 
     if (msg?.type === "AG_EXEC_BROWSER_TOOL") {
-      const api = window.AntigravityTools;
+      const api = window.AtmosphereTools;
       if (!api?.executeBrowserTool) {
-        sendResponse({ ok: false, error: "AntigravityTools not loaded in tab." });
+        sendResponse({ ok: false, error: "AtmosphereTools not loaded in tab." });
         return false;
       }
       Promise.resolve(api.executeBrowserTool(msg.name, msg.args || {}))

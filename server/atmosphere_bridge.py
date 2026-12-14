@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-Antigravity Slide-Out Persistent CLI Bridge Server (Google AI Ultra).
+Atmosphere Persistent CLI Bridge Server (Google AI Ultra).
 Keeps a single warm `agy --input-format stream-json --output-format stream-json`
 process running in memory for fast, reliable, real-time SSE streaming with
 live tool-call updates and Cloudflare-safe keep-alive heartbeats.
 
 Usage:
-  python server/antigravity_bridge.py --workspace "C:\\Users\\You\\Documents\\remote" --port 8766
+  python server/atmosphere_bridge.py --workspace "C:\\Users\\You\\Documents\\remote" --port 8766
 """
 
 import argparse
@@ -59,7 +59,7 @@ def find_agy_binary(explicit: str | None = None) -> str:
     if win_default.exists():
         return str(win_default)
     raise FileNotFoundError(
-        "Could not find `agy` CLI. Install it via: irm https://antigravity.google/cli/install.ps1 | iex"
+        "Could not find `agy` CLI. Install it via: irm https://Atmosphere.google/cli/install.ps1 | iex"
     )
 
 
@@ -210,7 +210,7 @@ class PersistentAgyBridge:
         self.proc: asyncio.subprocess.Process | None = None
         self.stderr_task: asyncio.Task | None = None
         self.active_model: str | None = None
-        self.state_file = Path.home() / ".antigravity_slideout_sessions.json"
+        self.state_file = Path.home() / ".Atmosphere_slideout_sessions.json"
         self.conversation_id: str | None = self._load_saved_conversation_id()
         self.session_is_fresh: bool = self.conversation_id is None
         self.cached_models: list[dict] | None = None
@@ -960,7 +960,7 @@ def build_app(state: PersistentAgyBridge, abl_state: AblBridgeState | None = Non
                 "<!doctype html><html><body style='background:#0f1115;color:#e6e8ec;"
                 "font-family:system-ui;display:grid;place-items:center;min-height:100vh'>"
                 "<div style='max-width:400px;text-align:center'><h2>Pairing Code Expired</h2>"
-                "<p style='color:#8e96a4'>Generate a fresh 6-character code on your Antigravity Node.</p>"
+                "<p style='color:#8e96a4'>Generate a fresh 6-character code on your Atmosphere Node.</p>"
                 "</div></body></html>"
             )
             return HTMLResponse(expired_html, status_code=410)
@@ -971,7 +971,7 @@ def build_app(state: PersistentAgyBridge, abl_state: AblBridgeState | None = Non
 
         base = public_base_url(request)
         endpoint = f"{base}/chat"
-        node_name = "Antigravity Desktop Bridge"
+        node_name = "Atmosphere Desktop Bridge"
         if wants_json:
             return JSONResponse(
                 {
@@ -984,10 +984,10 @@ def build_app(state: PersistentAgyBridge, abl_state: AblBridgeState | None = Non
 
         raw_payload = json.dumps({"url": endpoint, "token": state.token, "name": node_name}).encode("utf-8")
         b64 = base64.urlsafe_b64encode(raw_payload).decode("ascii").rstrip("=")
-        pair_code = f"agpair://{b64}"
+        pair_code = f"atmpair://{b64}"
         html = f"""<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Pair Antigravity Node</title>
+<title>Pair Atmosphere Node</title>
 <style>
   body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f1115;color:#e6e8ec;font-family:system-ui,sans-serif;padding:20px}}
   .card{{max-width:440px;width:100%;background:#161920;border:1px solid #252a35;border-radius:14px;padding:22px;display:flex;flex-direction:column;gap:12px}}
@@ -995,8 +995,8 @@ def build_app(state: PersistentAgyBridge, abl_state: AblBridgeState | None = Non
   .mono{{font-family:monospace;font-size:12px;background:#0a0c10;border:1px solid #252a35;border-radius:8px;padding:10px;word-break:break-all}}
   button{{padding:10px 14px;border:none;border-radius:9px;background:#8ab4f8;color:#0f1115;font-weight:700;font-size:13.5px;cursor:pointer}}
 </style></head><body><div class="card">
-  <h1>Pair with Antigravity Node</h1>
-  <p>Copy the pairing code below and paste it into <b>Quick Pair</b> in Antigravity Slide-Out Settings or another Android Node client.</p>
+  <h1>Pair with Atmosphere Node</h1>
+  <p>Copy the pairing code below and paste it into <b>Quick Pair</b> in Atmosphere Settings or another Android Node client.</p>
   <div class="mono" id="codeBox"></div>
   <button id="copyBtn">Copy Pairing Code</button>
 </div><script>
@@ -1013,7 +1013,7 @@ def build_app(state: PersistentAgyBridge, abl_state: AblBridgeState | None = Non
     async def pair_page(_request: Request):
         html = """<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Pair Antigravity Node</title>
+<title>Pair Atmosphere Node</title>
 <style>
   body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f1115;color:#e6e8ec;font-family:system-ui,sans-serif;padding:20px}
   .card{max-width:440px;width:100%;background:#161920;border:1px solid #252a35;border-radius:14px;padding:22px;display:flex;flex-direction:column;gap:12px}
@@ -1021,13 +1021,13 @@ def build_app(state: PersistentAgyBridge, abl_state: AblBridgeState | None = Non
   .mono{font-family:monospace;font-size:12px;background:#0a0c10;border:1px solid #252a35;border-radius:8px;padding:10px;word-break:break-all}
   button{padding:10px 14px;border:none;border-radius:9px;background:#8ab4f8;color:#0f1115;font-weight:700;font-size:13.5px;cursor:pointer}
 </style></head><body><div class="card">
-  <h1>Pair with Antigravity Node</h1>
-  <p>Copy the single pairing code below and paste it into <b>Quick Pair</b> in Antigravity Slide-Out Settings or another Android Node client.</p>
+  <h1>Pair with Atmosphere Node</h1>
+  <p>Copy the single pairing code below and paste it into <b>Quick Pair</b> in Atmosphere Settings or another Android Node client.</p>
   <div class="mono" id="codeBox">Reading pairing fragment…</div>
   <button id="copyBtn">Copy Pairing Code</button>
 </div><script>
   const frag = (location.hash || "").replace(/^#/, "");
-  const code = frag ? "agpair://" + frag : "";
+  const code = frag ? "atmpair://" + frag : "";
   document.getElementById("codeBox").textContent = code || "Missing #fragment in URL.";
   document.getElementById("copyBtn").onclick = () => {
     if (!code) return;
@@ -1170,7 +1170,7 @@ def build_app(state: PersistentAgyBridge, abl_state: AblBridgeState | None = Non
         if not rel:
             return JSONResponse({"ok": False, "error": "Missing path"}, status_code=400)
         ws_root = Path(state.workspace)
-        brain_root = Path.home() / ".gemini" / "antigravity-cli" / "brain"
+        brain_root = Path.home() / ".gemini" / "Atmosphere-cli" / "brain"
         return _safe_file_response(ws_root / rel, [ws_root, brain_root])
 
     async def serve_any_file(request: Request):
@@ -1184,7 +1184,7 @@ def build_app(state: PersistentAgyBridge, abl_state: AblBridgeState | None = Non
             if len(raw_path) >= 3 and raw_path[0] == "/" and raw_path[2] == ":":
                 raw_path = raw_path[1:]
         ws_root = Path(state.workspace)
-        brain_root = Path.home() / ".gemini" / "antigravity-cli" / "brain"
+        brain_root = Path.home() / ".gemini" / "Atmosphere-cli" / "brain"
         target = Path(raw_path)
         if not target.is_absolute():
             target = ws_root / target
@@ -1219,7 +1219,7 @@ def build_app(state: PersistentAgyBridge, abl_state: AblBridgeState | None = Non
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Antigravity Slide-Out Persistent CLI Bridge")
+    parser = argparse.ArgumentParser(description="Atmosphere Persistent CLI Bridge")
     parser.add_argument("--workspace", default=os.getcwd(), help="Workspace directory")
     parser.add_argument("--host", default="127.0.0.1", help="Bind address (default 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8766, help="Port (default 8766)")
@@ -1232,7 +1232,7 @@ def main():
     )
     parser.add_argument("--token", default="", help="Bearer token (auto-generated if omitted)")
     parser.add_argument("--abl-base", default=os.environ.get("ABL_BASE_URL", DEFAULT_ABL_BASE), help="Abliteration.ai base URL")
-    parser.add_argument("--abl-key", default="", help="Abliteration.ai API key (or ABL_API_KEY / ~/.antigravity-abl-key)")
+    parser.add_argument("--abl-key", default="", help="Abliteration.ai API key (or ABL_API_KEY / ~/.Atmosphere-abl-key)")
     parser.add_argument("--abl-model", default="", help="Default ABL model ID")
     args = parser.parse_args()
 
@@ -1246,7 +1246,7 @@ def main():
     workspace = str(Path(args.workspace).resolve())
     token = args.token or secrets.token_urlsafe(24)
 
-    print("Antigravity Slide-Out Persistent CLI Bridge (Google AI Ultra + Windows ABL)")
+    print("Atmosphere Persistent CLI Bridge (Google AI Ultra + Windows ABL)")
     print(f"  agy:       {agy_bin or '(not installed — ABL mode)'}")
     print(f"  ABL:       {'configured' if abl_key else 'not configured'} ({args.abl_base})")
     print(f"  Endpoint:  http://{args.host}:{args.port}/chat")

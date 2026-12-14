@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   Starts the Windows ABL Bridge Backend (scripts + file creation/management/removal)
-  for Antigravity Slide-Out with optional Cloudflare HTTPS tunnel.
+  for Atmosphere with optional Cloudflare HTTPS tunnel.
 #>
 param(
     [string]$Workspace = (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)),
@@ -14,7 +14,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 # Persistent local bearer token
-$tokenFile = Join-Path $env:USERPROFILE ".antigravity-slideout-token"
+$tokenFile = Join-Path $env:USERPROFILE ".atmosphere-slideout-token"
 if (Test-Path $tokenFile) {
     $token = (Get-Content $tokenFile -Raw).Trim()
 } else {
@@ -25,7 +25,7 @@ if (Test-Path $tokenFile) {
 }
 
 # Persistent ABL API key (stored only in user profile, never in git)
-$ablKeyFile = Join-Path $env:USERPROFILE ".antigravity-abl-key"
+$ablKeyFile = Join-Path $env:USERPROFILE ".Atmosphere-abl-key"
 if ($env:ABL_API_KEY) {
     $ablKey = $env:ABL_API_KEY.Trim()
 } elseif (Test-Path $ablKeyFile) {

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-Antigravity Windows ABL Bridge Server.
+Atmosphere Windows ABL Bridge Server.
 Connects Abliteration.ai (OpenAI-compatible) models to a workspace-confined
 Windows backend capable of running scripts (PowerShell, cmd, Python) and
 creating, editing, moving, listing, searching, and removing files, while
-streaming Antigravity-compatible SSE events (`status`, `phase`, `steps`, `tool`, `delta`).
+streaming Atmosphere-compatible SSE events (`status`, `phase`, `steps`, `tool`, `delta`).
 
 Usage:
   python server/abl_bridge.py --workspace "C:\\path\\to\\workspace" --port 8767
@@ -44,7 +44,7 @@ def load_abl_key(explicit: str | None = None) -> str:
     env_key = os.environ.get("ABL_API_KEY", "").strip()
     if env_key:
         return env_key
-    key_file = Path.home() / ".antigravity-abl-key"
+    key_file = Path.home() / ".Atmosphere-abl-key"
     if key_file.exists():
         return key_file.read_text(encoding="utf-8").strip()
     return ""
@@ -394,7 +394,7 @@ def execute_windows_tool(root: Path, name: str, args: dict[str, Any]) -> dict[st
             if not img_bytes:
                 enc_p = urllib.parse.quote(prompt, safe="")
                 poll_url = f"https://image.pollinations.ai/prompt/{enc_p}?width={width}&height={height}&nologo=true&seed={secrets.randbelow(100000)}"
-                req = urllib.request.Request(poll_url, headers={"User-Agent": "AntigravityBridge/1.0"})
+                req = urllib.request.Request(poll_url, headers={"User-Agent": "AtmosphereBridge/1.0"})
                 with urllib.request.urlopen(req, timeout=60) as resp:
                     img_bytes = resp.read()
 
@@ -689,7 +689,7 @@ def parse_fallback_tool_calls(text: str) -> list[tuple[str, dict[str, Any]]]:
 
 class AblBridgeState:
     DEFAULT_SYSTEM_PROMPT = (
-        "You are Antigravity running on a Windows host.\n"
+        "You are Atmosphere running on a Windows host.\n"
         "You can run scripts (run_command, run_powershell, run_python) and create, edit, move, "
         "list, search, and remove files (write_file, edit_file, delete_file, move_file, make_dir, read_file, list_dir, search_files).\n"
         "Rules:\n"
@@ -1225,7 +1225,7 @@ def create_app(state: AblBridgeState, token: str) -> Starlette:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Antigravity Windows ABL Bridge Server")
+    parser = argparse.ArgumentParser(description="Atmosphere Windows ABL Bridge Server")
     parser.add_argument("--workspace", default=os.getcwd(), help="Workspace root directory")
     parser.add_argument("--port", type=int, default=8767, help="Port to listen on")
     parser.add_argument("--host", default="127.0.0.1", help="Host to bind")

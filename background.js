@@ -119,12 +119,12 @@ async function checkForUpdates() {
       await chrome.action.setBadgeText({ text: "NEW" });
       await chrome.action.setBadgeBackgroundColor({ color: "#1a73e8" });
       await chrome.action.setTitle({
-        title: `Antigravity Slide-Out (Update v${data.version} available)`,
+        title: `Atmosphere (Update v${data.version} available)`,
       });
     } else {
       await chrome.action.setBadgeText({ text: "" });
       await chrome.action.setTitle({
-        title: "Toggle Antigravity Slide-Out (Alt+Shift+A)",
+        title: "Toggle Atmosphere (Alt+Shift+A)",
       });
     }
     return {
@@ -145,7 +145,7 @@ function registerContextMenus() {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({
       id: MENU_SEARCH_SELECTION,
-      title: 'Search with Antigravity: "%s"',
+      title: 'Search with Atmosphere: "%s"',
       contexts: ["selection"],
     });
   });

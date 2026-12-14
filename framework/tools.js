@@ -15,12 +15,12 @@
 
   function isInsideSlideOut(el) {
     return Boolean(
-      el?.closest?.("#antigravity-slideout-host") ||
-      el?.closest?.("#antigravity-operating-host")
+      el?.closest?.("#atmosphere-slideout-host") ||
+      el?.closest?.("#atmosphere-operating-host")
     );
   }
 
-  const OPERATING_HOST_ID = "antigravity-operating-host";
+  const OPERATING_HOST_ID = "atmosphere-operating-host";
   let operatingShadow = null;
   let operatingHideTimer = null;
   let pageInteractionStopped = false;
@@ -137,8 +137,8 @@
             <div class="ag-op-vignette" aria-hidden="true"></div>
             <div class="ag-op-pill" role="status" aria-live="polite">
               <span class="ag-op-dot"></span>
-              <span>antigravity is operating this page</span>
-              <button type="button" class="ag-op-stop" id="agOpStopBtn" title="Stop Antigravity page interaction immediately">Stop</button>
+              <span>Atmosphere is operating this page</span>
+              <button type="button" class="ag-op-stop" id="agOpStopBtn" title="Stop Atmosphere page interaction immediately">Stop</button>
             </div>
           </div>
         `;
@@ -218,7 +218,7 @@
   function readPage(args = {}) {
     const maxChars = Math.min(12000, Math.max(500, Number(args.max_chars) || 6000));
     const clone = document.body.cloneNode(true);
-    clone.querySelectorAll("#antigravity-slideout-host, #antigravity-operating-host, script, style, noscript").forEach((n) => n.remove());
+    clone.querySelectorAll("#atmosphere-slideout-host, #atmosphere-operating-host, script, style, noscript").forEach((n) => n.remove());
     const text = (clone.innerText || clone.textContent || "")
       .replace(/\s+\n/g, "\n")
       .replace(/\n{3,}/g, "\n\n")
@@ -860,7 +860,7 @@
   const PLAN_TOOL_NAMES = new Set(PLAN_TOOL_DECLARATIONS.map((d) => d.name));
   const SENSITIVE_TOOLS = new Set(["write_file", "edit_file", "run_command", "click_element", "type_text", "navigate", "edit_dom", "inject_css"]);
 
-  global.AntigravityTools = {
+  global.AtmosphereTools = {
     BROWSER_TOOL_DECLARATIONS,
     LOCAL_TOOL_DECLARATIONS,
     PLAN_TOOL_DECLARATIONS,

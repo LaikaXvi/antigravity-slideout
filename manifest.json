@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "Antigravity Slide-Out",
+  "name": "Atmosphere",
   "version": "1.7.21",
   "description": "In-browser HTML/JS/CSS slide-out AI sidebar with context menu search, agent DOM inspection/editing tools, and code execution.",
   "update_url": "https://github.com/LaikaXvi/antigravity-slideout/releases/download/latest/updates.xml",
@@ -24,7 +24,7 @@
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "Toggle Antigravity Slide-Out (Alt+Shift+A)",
+    "default_title": "Toggle Atmosphere (Alt+Shift+A)",
     "default_icon": {
       "16": "icons/icon16.png",
       "32": "icons/icon32.png",
@@ -37,7 +37,7 @@
       "suggested_key": {
         "default": "Alt+Shift+A"
       },
-      "description": "Toggle the Antigravity slide-out sidebar"
+      "description": "Toggle the Atmosphere sidebar"
     }
   },
   "web_accessible_resources": [

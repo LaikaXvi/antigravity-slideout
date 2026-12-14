@@ -1,5 +1,5 @@
 /**
- * Pluggable transport adapters for Antigravity Slide-Out Framework.
+ * Pluggable transport adapters for Atmosphere Framework.
  * Includes a full Gemini Function Calling + Code Execution agent loop.
  */
 (function (global) {
@@ -244,7 +244,7 @@
         throw new Error("Enter your Gemini API key in Settings (gear icon).");
       }
 
-      const toolsLib = global.AntigravityTools;
+      const toolsLib = global.AtmosphereTools;
       const model = encodeURIComponent(config.model || "gemini-2.5-flash");
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
         config.apiKey
@@ -704,7 +704,7 @@
         headers["Authorization"] = `Bearer ${config.apiKey}`;
       }
       if (config.sessionToken) {
-        headers["X-AG-Session"] = config.sessionToken;
+        headers["X-Atmosphere-Session"] = config.sessionToken;
       }
 
       let outboundMessages = messages;
@@ -1003,7 +1003,7 @@
     const modelsUrl = endpointUrl.replace(/\/chat\/?$/, "/models");
     const headers = {};
     if (token) headers["Authorization"] = `Bearer ${token}`;
-    if (sessionToken) headers["X-AG-Session"] = sessionToken;
+    if (sessionToken) headers["X-Atmosphere-Session"] = sessionToken;
     const res = await crossOriginFetch(modelsUrl, { method: "GET", headers });
     const data = JSON.parse(res.text);
     return Array.isArray(data.models) ? data.models : [];
@@ -1014,11 +1014,11 @@
     const resetUrl = endpointUrl.replace(/\/chat\/?$/, "/reset");
     const headers = { "Content-Type": "application/json" };
     if (token) headers["Authorization"] = `Bearer ${token}`;
-    if (sessionToken) headers["X-AG-Session"] = sessionToken;
+    if (sessionToken) headers["X-Atmosphere-Session"] = sessionToken;
     await crossOriginFetch(resetUrl, { method: "POST", headers, body: "{}" });
   }
 
-  global.AntigravityAdapters = {
+  global.AtmosphereAdapters = {
     register,
     get,
     formatActionLabel,

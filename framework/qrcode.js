@@ -1,6 +1,6 @@
 /**
  * Minimal, zero-dependency ISO/IEC 18004 QR Code generator (Byte mode, EC Level L/M, Versions 1..20).
- * Used by Antigravity Slide-Out to share the active connected node with Android clients & other sidebars.
+ * Used by Atmosphere to share the active connected node with Android clients & other sidebars.
  */
 (function (global) {
   "use strict";
@@ -430,5 +430,5 @@
     return qr;
   }
 
-  global.AntigravityQR = { encode, renderToCanvas };
+  global.AtmosphereQR = { encode, renderToCanvas };
 })(typeof window !== "undefined" ? window : globalThis);

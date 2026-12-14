@@ -8,7 +8,7 @@ Usage:
 
 Then add the contents of crx3.pem as the GitHub Actions repository secret:
   CRX_PRIVATE_KEY
-so .github/workflows/release.yml automatically signs antigravity-slideout.crx
+so .github/workflows/release.yml automatically signs atmosphere-slideout.crx
 and publishes updates.xml + version.json (hasCrx: true) on every push to main.
 """
 
@@ -38,7 +38,7 @@ def main():
     print("  1. Copy the full contents of", out_path)
     print("  2. GitHub Repo -> Settings -> Secrets and variables -> Actions -> New repository secret")
     print("  3. Name: CRX_PRIVATE_KEY")
-    print("  4. Push any commit to main -> CI will publish antigravity-slideout.crx + updates.xml!")
+    print("  4. Push any commit to main -> CI will publish atmosphere-slideout.crx + updates.xml!")
 
 
 if __name__ == "__main__":
