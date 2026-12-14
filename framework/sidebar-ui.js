@@ -1295,6 +1295,8 @@
         loadSeq: 0,
         errorMsg: "",
       };
+      this._tunnelRecoverPromise = null;
+      this._lastTunnelRecoverFailAt = 0;
       this.abortController = null;
       this.pendingConfirm = null;
       this.isOpen = false;
@@ -3012,7 +3014,145 @@
       };
     }
 
-    async _proxyFetch(url, options = {}) {
+    _isTunnelDropResult(res) {
+      if (!res) return false;
+      if (res.status === 530 || res.status === 0) return true;
+      const combined = `${res.error || ""} ${String(res.text || "").slice(0, 260)}`;
+      return /HTTP\s*530\b|Error\s*1033|error-1033|Cloudflare Tunnel error/i.test(combined);
+    }
+
+    async _discoverTunnelBeaconDirect(token, currentEndpoint, waitRetry = false) {
+      const cleanTok = String(token || "").trim();
+      if (!cleanTok || !globalThis.crypto?.subtle) return { ok: false, url: null, changed: false };
+      const enc = new TextEncoder();
+      const shaHex = async (s) => {
+        const buf = await crypto.subtle.digest("SHA-256", enc.encode(s));
+        return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
+      };
+      const hmacHex = async (secret, msg) => {
+        const key = await crypto.subtle.importKey(
+          "raw",
+          enc.encode(secret),
+          { name: "HMAC", hash: "SHA-256" },
+          false,
+          ["sign"]
+        );
+        const buf = await crypto.subtle.sign("HMAC", key, enc.encode(msg));
+        return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
+      };
+      const curNorm = String(currentEndpoint || "").trim().replace(/\/+$/, "");
+      const topic = `atmsync-${(await shaHex(`atmosphere-tunnel-beacon-v1:${cleanTok}`)).slice(0, 24)}`;
+
+      const pollOnce = async () => {
+        const res = await this._proxyFetchOnce(`https://ntfy.sh/${topic}/json?poll=1&since=all`, {
+          method: "GET",
+          headers: { Accept: "application/x-ndjson" },
+        });
+        if (!res?.ok || !res.text) return null;
+        const now = Date.now();
+        const valid = [];
+        for (const line of res.text.split(/\r?\n/)) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+          try {
+            const env = JSON.parse(trimmed);
+            if (env?.event !== "message" || !env.message) continue;
+            const payload = JSON.parse(String(env.message));
+            const u = String(payload?.url || "").trim().replace(/\/+$/, "");
+            const ts = Number(payload?.ts || 0);
+            const sig = String(payload?.sig || "").trim().toLowerCase();
+            if (!u.startsWith("https://") || !ts || !sig) continue;
+            if (Math.abs(now - ts) > 24 * 60 * 60 * 1000) continue;
+            if ((await hmacHex(cleanTok, `${u}|${ts}`)) !== sig) continue;
+            valid.push({ url: u, ts });
+          } catch {}
+        }
+        if (!valid.length) return null;
+        valid.sort((a, b) => b.ts - a.ts);
+        const seen = new Set();
+        const freshDiff = [];
+        const sameList = [];
+        for (const item of valid) {
+          if (seen.has(item.url)) continue;
+          seen.add(item.url);
+          if (item.url !== curNorm) freshDiff.push(item.url);
+          else sameList.push(item.url);
+          if (seen.size >= 3) break;
+        }
+        for (const cand of [...freshDiff, ...sameList]) {
+          const base = cand.replace(/\/chat\/?$/, "").replace(/\/+$/, "");
+          const probe = await this._proxyFetchOnce(`${base}/health`, { method: "GET" });
+          if (probe?.ok) return { ok: true, url: cand, changed: cand !== curNorm };
+        }
+        return null;
+      };
+
+      const first = await pollOnce();
+      if (first) return first;
+      if (waitRetry) {
+        await new Promise((r) => setTimeout(r, 2500));
+        const second = await pollOnce();
+        if (second) return second;
+      }
+      return { ok: false, url: null, changed: false };
+    }
+
+    async _discoverLiveTunnelEndpoint(waitRetry = false) {
+      if (this.config?.adapter !== "http") return { ok: false, url: null, changed: false };
+      const token = String(this.config?.apiKey || "").trim();
+      const curEp = String(this.config?.endpointUrl || "").trim();
+      if (!token || !curEp || /^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/i.test(curEp)) {
+        return { ok: false, url: null, changed: false };
+      }
+      if (!waitRetry && Date.now() - (this._lastTunnelRecoverFailAt || 0) < 8000) {
+        return { ok: false, url: null, changed: false };
+      }
+      if (this._tunnelRecoverPromise) return this._tunnelRecoverPromise;
+
+      const task = (async () => {
+        let res = null;
+        if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+          try {
+            res = await chrome.runtime.sendMessage({
+              type: "AG_DISCOVER_TUNNEL_BEACON",
+              token,
+              currentEndpoint: curEp,
+              waitRetry: Boolean(waitRetry),
+            });
+          } catch {
+            res = null;
+          }
+        }
+        if (!res || typeof res.ok !== "boolean") {
+          res = await this._discoverTunnelBeaconDirect(token, curEp, waitRetry);
+        }
+        if (res?.ok && res.url) {
+          this._lastTunnelRecoverFailAt = 0;
+          const prevBase = this._nodeBaseUrl();
+          if (res.url !== this.config.endpointUrl) {
+            this.config.endpointUrl = res.url;
+            if (this.els?.endpointInput) this.els.endpointInput.value = res.url;
+            this.storage.set({ agConfig: this.config }).catch(() => {});
+            const nextBase = this._nodeBaseUrl();
+            if (prevBase && nextBase && prevBase !== nextBase) {
+              for (const k of Array.from(this._imageCache.keys())) {
+                if (k.startsWith(prevBase)) this._imageCache.delete(k);
+              }
+            }
+            this._showToast?.("Reconnected to updated node tunnel");
+          }
+          return { ok: true, url: res.url, changed: Boolean(res.changed) };
+        }
+        this._lastTunnelRecoverFailAt = Date.now();
+        return { ok: false, url: null, changed: false };
+      })().finally(() => {
+        if (this._tunnelRecoverPromise === task) this._tunnelRecoverPromise = null;
+      });
+      this._tunnelRecoverPromise = task;
+      return task;
+    }
+
+    async _proxyFetchOnce(url, options = {}) {
       const method = options.method || "GET";
       const headers = { ...(options.headers || {}) };
       if (this.authSession?.sessionToken && !headers["X-Atmosphere-Session"] && (headers["Authorization"] || headers["authorization"])) {
@@ -3048,6 +3188,29 @@
       } catch (err) {
         return { ok: false, status: 0, text: "", location: "", finalUrl: "", error: err.message || String(err) };
       }
+    }
+
+    async _proxyFetch(url, options = {}) {
+      const res = await this._proxyFetchOnce(url, options);
+      if (res?.ok || options._noTunnelRecover) return res;
+      const base = this._nodeBaseUrl();
+      if (base && typeof url === "string" && url.startsWith(base) && this._isTunnelDropResult(res)) {
+        const rec = await this._discoverLiveTunnelEndpoint(false);
+        if (rec?.ok && rec.url) {
+          const newBase = this._nodeBaseUrl();
+          if (newBase) {
+            const rewritten = `${newBase}${url.slice(base.length)}`;
+            return this._proxyFetchOnce(rewritten, options);
+          }
+        }
+        if (res.status === 530 || /Error\s*1033|error-1033/i.test(`${res.error || ""} ${res.text || ""}`)) {
+          return {
+            ...res,
+            error: "Cloudflare Tunnel offline (Error 1033) — make sure Atmosphere is running on your phone and retry.",
+          };
+        }
+      }
+      return res;
     }
 
     async _proxyFetchMedia(url) {
@@ -4232,11 +4395,28 @@
     async _refreshModels() {
       let live = [];
       if (this.config.adapter === "http" && this.adapters?.listBridgeModels && this.config.endpointUrl) {
-        live = await this.adapters.listBridgeModels(
-          this.config.endpointUrl,
-          this.config.apiKey,
-          this.authSession?.sessionToken || ""
-        );
+        try {
+          live = await this.adapters.listBridgeModels(
+            this.config.endpointUrl,
+            this.config.apiKey,
+            this.authSession?.sessionToken || ""
+          );
+        } catch (err) {
+          if (/HTTP\s*(?:530|502|503|504)\b|1033|Failed to fetch|NetworkError/i.test(String(err?.message || err || ""))) {
+            const rec = await this._discoverLiveTunnelEndpoint(false);
+            if (rec?.ok && rec.url) {
+              live = await this.adapters.listBridgeModels(
+                rec.url,
+                this.config.apiKey,
+                this.authSession?.sessionToken || ""
+              );
+            } else {
+              throw err;
+            }
+          } else {
+            throw err;
+          }
+        }
       } else if (this.config.adapter === "gemini" && this.adapters?.listGeminiModels && this.config.apiKey) {
         live = await this.adapters.listGeminiModels(this.config.apiKey);
       }
@@ -10033,6 +10213,7 @@
           sender,
           isGroup,
           triggerAgent: shouldTriggerAgent,
+          onRecoverEndpoint: () => this._discoverLiveTunnelEndpoint(true),
           onConversationId: (cid) => {
             if (this.abortController !== controller) return;
             if (cid && cid !== this.conversationId) {

@@ -674,6 +674,24 @@
     });
   }
 
+  function isCloudflareTunnelDisconnect(errOrText, status = 0) {
+    if (status === 530 || status === 502 || status === 503 || status === 504) return true;
+    const msg = String(errOrText?.message || errOrText || "");
+    return /HTTP\s*(?:530|502|503|504)\b|Error\s*1033|error-1033|Cloudflare Tunnel error|Failed to fetch|NetworkError|Load failed/i.test(
+      msg
+    );
+  }
+
+  function formatTunnelAwareError(err) {
+    const msg = String(err?.message || err || "Request failed");
+    if (/HTTP\s*530\b|Error\s*1033|error-1033|Cloudflare Tunnel error/i.test(msg)) {
+      return new Error(
+        "Cloudflare Tunnel offline (Error 1033) — the host node's tunnel disconnected or rotated and auto-reconnect could not reach a live endpoint yet. Make sure Atmosphere is running on your phone, then retry."
+      );
+    }
+    return err instanceof Error ? err : new Error(msg);
+  }
+
   // 2. Custom HTTP JSON / SSE Endpoint adapter (streams SSE live when supported)
   register("http", {
     async send({
@@ -692,10 +710,12 @@
       onPhaseEvent,
       onStepsEvent,
       onStatus,
+      onRecoverEndpoint,
     }) {
       if (!config.endpointUrl) {
         throw new Error("Set an Endpoint URL in Settings first.");
       }
+      let activeEndpoint = config.endpointUrl;
       const headers = {
         "Content-Type": "application/json",
         Accept: "text/event-stream, application/json",
@@ -718,7 +738,7 @@
       };
 
       if (messages.length > 1) {
-        const health = await getBridgeHealth(config.endpointUrl, config.apiKey, signal);
+        const health = await getBridgeHealth(activeEndpoint, config.apiKey, signal);
         if (health && health.ok) {
           healthCid = health.conversationId || null;
           const serverHandlesResume = Boolean(health.supportsHistoryResume);
@@ -759,7 +779,7 @@
           reportCid(healthCid);
           return;
         }
-        const health = await getBridgeHealth(config.endpointUrl, config.apiKey, signal);
+        const health = await getBridgeHealth(activeEndpoint, config.apiKey, signal);
         if (health?.conversationId) {
           reportCid(health.conversationId);
         }
@@ -863,33 +883,28 @@
         }
       };
 
-      // Prefer direct streaming fetch (bridge sends Access-Control-Allow-Origin: *)
-      // so tokens and tool cards render live in real time without waiting for EOF.
-      // Skip direct fetch immediately on https -> http mixed content (browsers always block it),
-      // and use background extension streaming port (`ag-sse-stream`) when available so
-      // exploring/planning statuses, phase events, and checklists still stream in real time.
-      try {
-        const isMixedContent =
-          typeof window !== "undefined" &&
-          window.location?.protocol === "https:" &&
-          /^http:\/\//i.test(config.endpointUrl) &&
-          !/^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(config.endpointUrl);
-        if (isMixedContent) {
-          throw new Error("MIXED_CONTENT_USE_PROXY");
-        }
-        let response = null;
-        for (let attempt = 0; attempt < 2; attempt++) {
-          if (attempt > 0) {
-            onStatus?.("Reconnecting to node…");
-            await new Promise((r) => setTimeout(r, 1500));
-            if (signal?.aborted) {
-              const err = new Error("Aborted");
-              err.name = "AbortError";
-              throw err;
-            }
+      const executeAgainstEndpoint = async (endpointUrl) => {
+        try {
+          const isMixedContent =
+            typeof window !== "undefined" &&
+            window.location?.protocol === "https:" &&
+            /^http:\/\//i.test(endpointUrl) &&
+            !/^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(endpointUrl);
+          if (isMixedContent) {
+            throw new Error("MIXED_CONTENT_USE_PROXY");
           }
-          try {
-            const res = await fetch(config.endpointUrl, {
+          let response = null;
+          for (let attempt = 0; attempt < 2; attempt++) {
+            if (attempt > 0) {
+              onStatus?.("Reconnecting to node…");
+              await new Promise((r) => setTimeout(r, 1500));
+              if (signal?.aborted) {
+                const err = new Error("Aborted");
+                err.name = "AbortError";
+                throw err;
+              }
+            }
+            const res = await fetch(endpointUrl, {
               method: "POST",
               headers,
               body: payload,
@@ -899,57 +914,94 @@
               const transient = res.status === 502 || res.status === 503 || res.status === 504;
               if (transient && attempt === 0) continue;
               const errText = await res.text();
-              throw new Error(`HTTP ${res.status}: ${errText.slice(0, 240)}`);
+              const httpErr = new Error(`HTTP ${res.status}: ${errText.slice(0, 240)}`);
+              httpErr.httpStatus = res.status;
+              throw httpErr;
             }
             response = res;
             break;
-          } catch (attemptErr) {
-            if (attemptErr.name === "AbortError") throw attemptErr;
-            throw attemptErr;
           }
-        }
-        const ct = response.headers.get("content-type") || "";
+          const ct = response.headers.get("content-type") || "";
 
-        if (ct.includes("text/event-stream") && response.body) {
-          const reader = response.body.getReader();
-          const decoder = new TextDecoder();
-          while (true) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            processSseChunk(decoder.decode(value, { stream: true }));
-          }
-          const tail = decoder.decode();
-          if (tail) processSseChunk(tail + "\n");
-          await finalizeCid();
-          return acc || finalReply || "(No response)";
-        }
-
-        const text = await response.text();
-        return applyJsonPayload(text);
-      } catch (directErr) {
-        if (directErr.name === "AbortError") throw directErr;
-        try {
-          const streamed = await proxySseStream(
-            config.endpointUrl,
-            { method: "POST", headers, body: payload },
-            signal,
-            processSseChunk,
-            () => onStatus?.("Reconnecting to node…")
-          );
-          if ((streamed.contentType || "").includes("text/event-stream")) {
-            if (sseBuf.trim()) processSseChunk("\n");
+          if (ct.includes("text/event-stream") && response.body) {
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder();
+            while (true) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              processSseChunk(decoder.decode(value, { stream: true }));
+            }
+            const tail = decoder.decode();
+            if (tail) processSseChunk(tail + "\n");
             await finalizeCid();
             return acc || finalReply || "(No response)";
           }
-          return applyJsonPayload(streamed.text || "");
-        } catch (portErr) {
-          if (portErr.name === "AbortError") throw portErr;
-          const res = await crossOriginFetch(
-            config.endpointUrl,
-            { method: "POST", headers: { ...headers, Accept: "application/json" }, body: payload },
-            signal
-          );
-          return applyJsonPayload(res.text);
+
+          const text = await response.text();
+          return applyJsonPayload(text);
+        } catch (directErr) {
+          if (directErr.name === "AbortError") throw directErr;
+          // If direct fetch received an explicit HTTP response (e.g. 530/1033, 401, 500),
+          // don't hammer the same dead URL via proxy fallbacks — let tunnel recovery handle it.
+          if (typeof directErr.httpStatus === "number" && directErr.httpStatus > 0) {
+            throw directErr;
+          }
+          try {
+            const streamed = await proxySseStream(
+              endpointUrl,
+              { method: "POST", headers, body: payload },
+              signal,
+              processSseChunk,
+              () => onStatus?.("Reconnecting to node…")
+            );
+            if ((streamed.contentType || "").includes("text/event-stream")) {
+              if (sseBuf.trim()) processSseChunk("\n");
+              await finalizeCid();
+              return acc || finalReply || "(No response)";
+            }
+            return applyJsonPayload(streamed.text || "");
+          } catch (portErr) {
+            if (portErr.name === "AbortError") throw portErr;
+            if (isCloudflareTunnelDisconnect(portErr)) throw portErr;
+            const res = await crossOriginFetch(
+              endpointUrl,
+              { method: "POST", headers: { ...headers, Accept: "application/json" }, body: payload },
+              signal
+            );
+            return applyJsonPayload(res.text);
+          }
+        }
+      };
+
+      for (let recoveryPass = 0; recoveryPass < 2; recoveryPass++) {
+        try {
+          return await executeAgainstEndpoint(activeEndpoint);
+        } catch (err) {
+          if (err?.name === "AbortError") throw err;
+          const canRecover =
+            recoveryPass === 0 &&
+            !acc &&
+            typeof onRecoverEndpoint === "function" &&
+            isCloudflareTunnelDisconnect(err, err?.httpStatus || 0);
+          if (canRecover) {
+            onStatus?.("Tunnel interrupted — finding live node…");
+            try {
+              const rec = await onRecoverEndpoint(activeEndpoint, err);
+              if (rec?.ok && rec.url) {
+                activeEndpoint = rec.url;
+                sseBuf = "";
+                onStatus?.(
+                  rec.changed
+                    ? "Reconnected to updated node tunnel…"
+                    : "Node tunnel restored — retrying…"
+                );
+                continue;
+              }
+            } catch {
+              // fall through to clean error
+            }
+          }
+          throw formatTunnelAwareError(err);
         }
       }
     },

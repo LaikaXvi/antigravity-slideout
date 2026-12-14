@@ -265,6 +265,119 @@ async function sha256Hex(str) {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+async function hmacSha256Hex(secret, message) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sigBuf = await crypto.subtle.sign("HMAC", key, enc.encode(message));
+  return Array.from(new Uint8Array(sigBuf), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function probeEndpointHealth(endpointUrl, timeoutMs = 6000) {
+  const base = String(endpointUrl || "").trim().replace(/\/chat\/?$/, "").replace(/\/+$/, "");
+  if (!base.startsWith("https://") && !base.startsWith("http://")) return false;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${base}/health`, {
+      method: "GET",
+      cache: "no-store",
+      signal: ctrl.signal,
+    });
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function discoverTunnelBeacon(token, currentEndpoint, waitRetry = false) {
+  const cleanTok = String(token || "").trim();
+  if (!cleanTok) return { ok: false, url: null, changed: false };
+  const curNorm = String(currentEndpoint || "").trim().replace(/\/+$/, "");
+  const topicDigest = await sha256Hex(`atmosphere-tunnel-beacon-v1:${cleanTok}`);
+  const topic = `atmsync-${topicDigest.slice(0, 24)}`;
+
+  const pollOnce = async () => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 7000);
+    let raw = "";
+    try {
+      const res = await fetch(`${NTFY_BASE}/${topic}/json?poll=1&since=all`, {
+        method: "GET",
+        headers: { Accept: "application/x-ndjson" },
+        cache: "no-store",
+        signal: ctrl.signal,
+      });
+      if (!res.ok) return null;
+      raw = await res.text();
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+
+    const now = Date.now();
+    const valid = [];
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const env = JSON.parse(trimmed);
+        if (env?.event !== "message" || !env.message) continue;
+        const payload = JSON.parse(String(env.message));
+        const u = String(payload?.url || "").trim().replace(/\/+$/, "");
+        const ts = Number(payload?.ts || 0);
+        const sig = String(payload?.sig || "").trim().toLowerCase();
+        if (!u.startsWith("https://") || !ts || !sig) continue;
+        // Ignore stale beacons older than 24h
+        if (Math.abs(now - ts) > 24 * 60 * 60 * 1000) continue;
+        const expected = await hmacSha256Hex(cleanTok, `${u}|${ts}`);
+        if (expected !== sig) continue;
+        valid.push({ url: u, ts });
+      } catch {
+        // ignore malformed lines
+      }
+    }
+    if (!valid.length) return null;
+    valid.sort((a, b) => b.ts - a.ts);
+
+    // Deduplicate newest-first, trying candidates different from dead URL first
+    const seen = new Set();
+    const freshDiff = [];
+    const sameList = [];
+    for (const item of valid) {
+      if (seen.has(item.url)) continue;
+      seen.add(item.url);
+      if (item.url !== curNorm) freshDiff.push(item.url);
+      else sameList.push(item.url);
+      if (seen.size >= 3) break;
+    }
+    const candidates = [...freshDiff, ...sameList];
+    for (const cand of candidates) {
+      if (await probeEndpointHealth(cand, 6000)) {
+        return { ok: true, url: cand, changed: cand !== curNorm };
+      }
+    }
+    return null;
+  };
+
+  const first = await pollOnce();
+  if (first) return first;
+  if (waitRetry) {
+    await new Promise((r) => setTimeout(r, 2500));
+    const second = await pollOnce();
+    if (second) return second;
+  }
+  return { ok: false, url: null, changed: false };
+}
+
 function bytesToBase64(bytes) {
   let bin = "";
   const chunk = 0x8000;
@@ -612,6 +725,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg?.type === "AG_CHECK_UPDATES") {
     checkForUpdates().then((info) => sendResponse(info || { error: "Could not reach GitHub." }));
+    return true;
+  }
+
+  if (msg?.type === "AG_DISCOVER_TUNNEL_BEACON") {
+    discoverTunnelBeacon(msg.token, msg.currentEndpoint, Boolean(msg.waitRetry))
+      .then((res) => sendResponse(res || { ok: false, url: null, changed: false }))
+      .catch(() => sendResponse({ ok: false, url: null, changed: false }));
     return true;
   }
 
