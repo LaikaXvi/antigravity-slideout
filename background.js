@@ -622,8 +622,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           method: msg.method || "POST",
           headers: msg.headers || {},
           body: msg.body || undefined,
+          redirect: msg.redirect || "follow",
         });
         const contentType = response.headers.get("content-type") || "";
+        const location = response.headers.get("location") || "";
+        const finalUrl = response.url || "";
         if (msg.responseType === "dataUrl") {
           if (!response.ok) {
             const errText = await response.text().catch(() => "");
@@ -631,6 +634,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               ok: false,
               status: response.status,
               contentType,
+              location,
+              finalUrl,
               error: `HTTP ${response.status}: ${errText.slice(0, 240)}`,
             });
             return;
@@ -647,6 +652,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             ok: true,
             status: response.status,
             contentType,
+            location,
+            finalUrl,
             dataUrl: `data:${mime};base64,${btoa(binary)}`,
             error: null,
           });
@@ -657,6 +664,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           ok: response.ok,
           status: response.status,
           contentType,
+          location,
+          finalUrl,
           text,
           error: response.ok ? null : `HTTP ${response.status}: ${text.slice(0, 240)}`,
         });

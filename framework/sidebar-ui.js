@@ -2963,7 +2963,7 @@
     _parsePairPayload(raw) {
       const s = String(raw || "").trim();
       if (!s) return null;
-      const agMatch = s.match(/agpair:\/\/([A-Za-z0-9_\-+/=]+)/);
+      const agMatch = s.match(/(?:atm|ag)pair:\/\/([A-Za-z0-9_\-+/=]+)/i);
       const urlMatchFrag = s.match(/\/pair#([A-Za-z0-9_\-+/=]+)/);
       const b64 = (agMatch && agMatch[1]) || (urlMatchFrag && urlMatchFrag[1]) || null;
       if (b64) {
@@ -3016,6 +3016,7 @@
         headers["X-Atmosphere-Session"] = this.authSession.sessionToken;
       }
       const body = options.body;
+      const redirect = options.redirect || "follow";
       if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
         try {
           const res = await chrome.runtime.sendMessage({
@@ -3024,22 +3025,25 @@
             method,
             headers,
             body,
+            redirect,
           });
           if (res && typeof res.status === "number") return res;
         } catch {}
       }
       try {
-        const res = await fetch(url, { method, headers, body });
+        const res = await fetch(url, { method, headers, body, redirect });
         const text = await res.text();
         return {
           ok: res.ok,
           status: res.status,
           contentType: res.headers.get("content-type") || "",
+          location: res.headers.get("location") || "",
+          finalUrl: res.url || "",
           text,
           error: res.ok ? null : `HTTP ${res.status}: ${text.slice(0, 200)}`,
         };
       } catch (err) {
-        return { ok: false, status: 0, text: "", error: err.message || String(err) };
+        return { ok: false, status: 0, text: "", location: "", finalUrl: "", error: err.message || String(err) };
       }
     }
 
@@ -3625,6 +3629,7 @@
 
     async _expandShortCode(provider, slug) {
       const lower = String(slug || "").toLowerCase();
+      const targetRe = /^(https?:\/\/|(?:atm|ag)pair:\/\/)/i;
 
       if (!provider || provider === "spoo.me") {
         const candidates = slug !== lower ? [slug, lower] : [slug];
@@ -3636,32 +3641,53 @@
           if (res.ok && res.text) {
             try {
               const data = JSON.parse(res.text);
-              if (data.url && /^https?:\/\//i.test(data.url)) return data.url;
+              if (data.url && targetRe.test(data.url)) return data.url;
             } catch {}
+          }
+          // Fallback: resolve HTTP 302 Location directly if /stats/ is rate-limited or blocked
+          const redirRes = await this._proxyFetch(`https://spoo.me/${encodeURIComponent(cand)}`, {
+            method: "GET",
+            redirect: "manual",
+          });
+          if (redirRes.location && targetRe.test(redirRes.location)) return redirRes.location;
+          if (redirRes.finalUrl && !/spoo\.me/i.test(redirRes.finalUrl) && targetRe.test(redirRes.finalUrl)) {
+            return redirRes.finalUrl;
           }
         }
       }
 
-      if (!provider || provider === "ntfy.sh") {
-        const res = await this._proxyFetch(
-          `https://ntfy.sh/atmpair-${encodeURIComponent(lower)}/json?poll=1&since=30m`,
-          { method: "GET", headers: { Accept: "application/x-ndjson" } }
-        );
-        if (res.ok && res.text) {
-          let latest = null;
-          for (const line of res.text.split("\n")) {
-            const t = line.trim();
-            if (!t.startsWith("{")) continue;
-            try {
-              const obj = JSON.parse(t);
-              if (obj.event === "message") {
-                const msg = String(obj.message || "").trim();
-                if (/^(https?:\/\/|agpair:\/\/)/i.test(msg)) latest = msg;
+      if (!provider || provider === "ntfy.sh" || provider === "spoo.me") {
+        const topics = [`atmpair-${encodeURIComponent(lower)}`, `agpair-${encodeURIComponent(lower)}`];
+        const pollTopics = async () => {
+          for (const topic of topics) {
+            const res = await this._proxyFetch(
+              `https://ntfy.sh/${topic}/json?poll=1&since=all`,
+              { method: "GET", headers: { Accept: "application/x-ndjson" } }
+            );
+            if (res.ok && res.text) {
+              let latest = null;
+              for (const line of res.text.split("\n")) {
+                const t = line.trim();
+                if (!t.startsWith("{")) continue;
+                try {
+                  const obj = JSON.parse(t);
+                  if (obj.event === "message") {
+                    const msg = String(obj.message || "").trim();
+                    if (targetRe.test(msg)) latest = msg;
+                  }
+                } catch {}
               }
-            } catch {}
+              if (latest) return latest;
+            }
           }
-          if (latest) return latest;
-        }
+          return null;
+        };
+        const firstHit = await pollTopics();
+        if (firstHit) return firstHit;
+        // ntfy.sh flushes its message cache asynchronously (~1s after POST); retry once for brand-new codes
+        await new Promise((r) => setTimeout(r, 1300));
+        const retryHit = await pollTopics();
+        if (retryHit) return retryHit;
       }
 
       if (!provider || provider === "dpaste.org") {
@@ -3669,7 +3695,7 @@
           method: "GET",
         });
         const expanded = String(res.text || "").trim().split("\n")[0]?.trim() || "";
-        if (res.ok && /^(https?:\/\/|agpair:\/\/)/i.test(expanded)) return expanded;
+        if (res.ok && targetRe.test(expanded)) return expanded;
       }
 
       if (!provider || provider === "is.gd") {
@@ -3680,7 +3706,7 @@
         if (res.ok && res.text) {
           try {
             const data = JSON.parse(res.text);
-            if (data.url && /^https?:\/\//i.test(data.url)) return data.url;
+            if (data.url && targetRe.test(data.url)) return data.url;
           } catch {}
         }
       }
@@ -3690,7 +3716,7 @@
           method: "GET",
         });
         const expanded = String(res.text || "").trim();
-        if (res.ok && /^https?:\/\//i.test(expanded)) return expanded;
+        if (res.ok && targetRe.test(expanded)) return expanded;
       }
 
       return null;
@@ -3706,13 +3732,14 @@
         return await this._redeemPairTicketUrl(ticketMatch[0]);
       }
 
-      // 2. Short URL (spoo.me/<code>, dpaste.org/<code>, is.gd/<code>, da.gd/<code>) or bare 4-6 char code
+      // 2. Short URL (spoo.me/<code>, dpaste.org/<code>, is.gd/<code>, da.gd/<code>), hint text, or bare 4-6 char code
       let provider = null;
       let slug = null;
       const spooMatch = s.match(/(?:https?:\/\/)?(?:www\.)?spoo\.me\/([A-Za-z0-9_-]{1,12})/i);
       const dpasteMatch = s.match(/(?:https?:\/\/)?(?:www\.)?dpaste\.org\/([A-Za-z0-9_-]{1,12})/i);
       const isGdMatch = s.match(/(?:https?:\/\/)?(?:www\.)?is\.gd\/([A-Za-z0-9_-]{1,12})/i);
       const daGdMatch = s.match(/(?:https?:\/\/)?(?:www\.)?da\.gd\/([A-Za-z0-9_-]{1,12})/i);
+      const hintCodeMatch = s.match(/(?:pair\s*code\s*:|wi-fi\s*code\s*[·:-]\s*(?:type\s+)?|type(?:\s+code)?\s+)\s*([A-Za-z0-9]{4,6})\b/i);
       const bareMatch = s.match(/^([A-Za-z0-9]{4,6})$/);
       if (spooMatch) {
         provider = "spoo.me";
@@ -3728,6 +3755,8 @@
         slug = daGdMatch[1];
       } else if (bareMatch) {
         slug = bareMatch[1];
+      } else if (hintCodeMatch) {
+        slug = hintCodeMatch[1];
       } else {
         return null;
       }
@@ -3829,6 +3858,12 @@
                 const parsed = this._extractShortSlug(data.short_url);
                 if (parsed && parsed.code.length <= 6) {
                   result = parsed;
+                  // Best-effort mirror to ntfy.sh so receivers still resolve even if spoo.me rate-limits
+                  this._proxyFetch(`https://ntfy.sh/atmpair-${parsed.code.toLowerCase()}`, {
+                    method: "POST",
+                    headers: { "Content-Type": "text/plain; charset=utf-8", "X-Cache": "yes" },
+                    body: targetUrl,
+                  }).catch(() => {});
                   break;
                 }
               } catch {}
@@ -3853,12 +3888,12 @@
           }
         }
 
-        // 4. Secondary fallback: dpaste.org (5-char code, auto-expires)
+        // 4. Secondary fallback: dpaste.org (valid expire value is 3600s)
         if (!result) {
           const dpasteRes = await this._proxyFetch("https://dpaste.org/api/", {
             method: "POST",
             headers: { "Content-Type": "application/x-www-form-urlencoded" },
-            body: `content=${encodeURIComponent(targetUrl)}&expires=900&format=url`,
+            body: `content=${encodeURIComponent(targetUrl)}&expires=3600&format=url`,
           });
           if (dpasteRes.ok && dpasteRes.text) {
             const parsed = this._extractShortSlug(dpasteRes.text.trim().split("\n")[0]);
