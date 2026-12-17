@@ -187,6 +187,26 @@
   flex: 1 1 auto;
 }
 
+.ag-brand-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.ag-world-status {
+  font-size: 10.5px;
+  line-height: 1.2;
+  color: var(--ag-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ag-world-status.is-busy {
+  color: var(--ag-accent);
+}
+
 .ag-logo-btn {
   flex: 0 0 auto;
   width: 28px;

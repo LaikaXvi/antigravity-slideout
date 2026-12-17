@@ -1458,7 +1458,10 @@
                 <circle cx="12" cy="15.5" r="1.4" fill="currentColor" stroke="none"></circle>
               </svg>
             </button>
-            <span class="ag-title ag-title-editable" id="agConvTitle" title="Click to rename conversation">New Conversation</span>
+            <div class="ag-brand-col">
+              <span class="ag-title ag-title-editable" id="agConvTitle" title="Click to rename conversation">New Conversation</span>
+              <span class="ag-world-status" id="agWorldStatus">Not connected · Ready</span>
+            </div>
           </div>
           <div class="ag-header-actions">
             <div class="ag-vol-wrap" id="agVolWrap">
@@ -2209,6 +2212,7 @@
         drawerNewBtn: $("#agDrawerNewBtn"),
         chatList: $("#agChatList"),
         convTitle: $("#agConvTitle"),
+        worldStatus: $("#agWorldStatus"),
         volWrap: $("#agVolWrap"),
         volBtn: $("#agVolBtn"),
         volPopover: $("#agVolPopover"),
@@ -2458,6 +2462,12 @@
               this._syncSettingsUI();
               if (connChanged) {
                 this._onNodeConnectionChanged();
+      this._refreshTopWorldStatus?.();
+      if (!this._worldStatusTimer) {
+        this._worldStatusTimer = setInterval(() => {
+          if (this.isOpen) this._refreshTopWorldStatus?.();
+        }, 6000);
+      }
               }
             }
             return;
@@ -2742,6 +2752,12 @@
           prevKey !== this.config.apiKey
         ) {
           this._onNodeConnectionChanged();
+      this._refreshTopWorldStatus?.();
+      if (!this._worldStatusTimer) {
+        this._worldStatusTimer = setInterval(() => {
+          if (this.isOpen) this._refreshTopWorldStatus?.();
+        }, 6000);
+      }
         }
         els.settingsStatus.textContent = "Saved";
         els.settingsStatus.classList.remove("ag-error");
@@ -4284,6 +4300,44 @@
       }
     }
 
+    async _refreshTopWorldStatus() {
+      const el = this.els?.worldStatus;
+      if (!el) return;
+      const adapter = this.config?.adapter || "http";
+      if (adapter !== "http") {
+        const label = adapter === "gemini" ? "Gemini API" : adapter === "openai" ? "OpenAI API" : adapter;
+        const busy = Boolean(this.abortController);
+        el.textContent = `${label} · ${busy ? "Thinking…" : "Ready"}`;
+        el.classList.toggle("is-busy", busy);
+        return;
+      }
+      const base = this._nodeBaseUrl ? this._nodeBaseUrl() : "";
+      if (!base) {
+        el.textContent = "No world connected · Idle";
+        el.classList.remove("is-busy");
+        return;
+      }
+      const fallbackHost = base.replace(/^https?:\/\//i, "").split("/")[0].slice(0, 22);
+      const localBusy = Boolean(this.abortController);
+      try {
+        const headers = {};
+        if (this.config?.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
+        const res = await this._proxyFetch(`${base}/health`, { method: "GET", headers, _noTunnelRecover: true });
+        if (res?.ok && res.text) {
+          const data = JSON.parse(res.text);
+          const worldName = data.nodeName || data.nodeTag || data.name || fallbackHost;
+          const st = localBusy
+            ? (data.currentFocus ? `Working: ${data.currentFocus}` : "Thinking…")
+            : (data.agentStatus || (data.busy ? "Working…" : "Ready"));
+          el.textContent = `${worldName} · ${st}`;
+          el.classList.toggle("is-busy", Boolean(localBusy || data.busy || (data.activeTaskCount || 0) > 0));
+          return;
+        }
+      } catch {}
+      el.textContent = `${fallbackHost} · ${localBusy ? "Thinking…" : "Offline"}`;
+      el.classList.toggle("is-busy", localBusy);
+    }
+
     async _applyQuickPair(raw) {
       let parsed = this._parsePairPayload(raw);
       if (!parsed) {
@@ -4331,6 +4385,12 @@
       this.els.quickPairInput.value = "";
       this._syncSettingsUI();
       this._onNodeConnectionChanged();
+      this._refreshTopWorldStatus?.();
+      if (!this._worldStatusTimer) {
+        this._worldStatusTimer = setInterval(() => {
+          if (this.isOpen) this._refreshTopWorldStatus?.();
+        }, 6000);
+      }
       this.els.settingsStatus.textContent = "Paired! Loading models…";
       this.els.settingsStatus.classList.remove("ag-error");
       this._refreshModels().then(() => {
