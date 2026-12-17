@@ -3215,7 +3215,8 @@
       if (res?.ok || options._noTunnelRecover) return res;
       const base = this._nodeBaseUrl();
       if (base && typeof url === "string" && url.startsWith(base) && this._isTunnelDropResult(res)) {
-        const rec = await this._discoverLiveTunnelEndpoint(false);
+        const is1033 = res.status === 530 || /Error\s*1033|error-1033/i.test(`${res.error || ""} ${res.text || ""}`);
+        const rec = await this._discoverLiveTunnelEndpoint(is1033);
         if (rec?.ok && rec.url) {
           const newBase = this._nodeBaseUrl();
           if (newBase) {
@@ -3799,6 +3800,7 @@
       const res = await this._proxyFetch(`${clean}${sep}format=json`, {
         method: "GET",
         headers: { Accept: "application/json" },
+        _noTunnelRecover: true,
       });
       if (res.status === 410) {
         throw new Error("Pairing code expired or already used");
@@ -4305,11 +4307,15 @@
       }
       const prevEndpoint = this.config.endpointUrl || "";
       const wasGeminiPreset = MODEL_PRESETS.some((m) => m.id === this.config.model);
+      this._lastTunnelRecoverFailAt = 0;
+      this._tunnelRecoverPromise = null;
+      this._imageCache?.clear?.();
       this.config.adapter = "http";
       this.config.endpointUrl = parsed.url;
       this.config.apiKey = parsed.token;
       if (prevEndpoint && prevEndpoint !== parsed.url) {
         this.conversationId = null;
+        this.authSession = null;
       }
       if (!this.config.model || wasGeminiPreset) {
         this.config.model = "default";

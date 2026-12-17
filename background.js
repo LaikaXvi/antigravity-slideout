@@ -772,6 +772,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           headers: msg.headers || {},
           body: fetchBody,
           redirect: msg.redirect || "follow",
+          cache: "no-store",
         });
         const contentType = response.headers.get("content-type") || "";
         const location = response.headers.get("location") || "";
