@@ -1987,6 +1987,21 @@
                 <span class="ag-files-count" id="agFilesCount">0</span>
               </div>
               <div class="ag-files-head-actions">
+                <input type="file" id="agFilesUploadInput" multiple hidden />
+                <button type="button" class="ag-icon-btn" id="agFilesUploadBtn" title="Upload files to workspace (up to 250 MB)" aria-label="Upload files">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                    <polyline points="17 8 12 3 7 8"></polyline>
+                    <line x1="12" y1="3" x2="12" y2="15"></line>
+                  </svg>
+                </button>
+                <button type="button" class="ag-icon-btn" id="agFilesMkdirBtn" title="New folder" aria-label="New folder">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+                    <line x1="12" y1="11" x2="12" y2="17"></line>
+                    <line x1="9" y1="14" x2="15" y2="14"></line>
+                  </svg>
+                </button>
                 <button type="button" class="ag-icon-btn" id="agFilesHiddenBtn" title="Show hidden files (.agents)" aria-label="Show hidden files" aria-pressed="false">
                   <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
@@ -2065,6 +2080,7 @@
                 <div class="ag-files-preview-actions">
                   <button type="button" class="ag-btn ag-btn-primary" id="agFilesAttachBtn">Attach</button>
                   <button type="button" class="ag-btn" id="agFilesDownloadBtn">Download</button>
+                  <button type="button" class="ag-btn" id="agFilesRenameBtn">Rename</button>
                   <button type="button" class="ag-btn" id="agFilesCopyPathBtn">Copy path</button>
                   <button type="button" class="ag-btn ag-btn-danger" id="agFilesDeleteBtn">Delete</button>
                   <span class="ag-files-preview-meta" id="agFilesPreviewMeta"></span>
@@ -2232,6 +2248,9 @@
         filesPanel: $("#agFilesPanel"),
         filesCount: $("#agFilesCount"),
         filesHiddenBtn: $("#agFilesHiddenBtn"),
+        filesUploadInput: $("#agFilesUploadInput"),
+        filesUploadBtn: $("#agFilesUploadBtn"),
+        filesMkdirBtn: $("#agFilesMkdirBtn"),
         filesRefreshBtn: $("#agFilesRefreshBtn"),
         filesCloseBtn: $("#agFilesCloseBtn"),
         filesSearchInput: $("#agFilesSearchInput"),
@@ -2247,6 +2266,7 @@
         filesPreviewStage: $("#agFilesPreviewStage"),
         filesAttachBtn: $("#agFilesAttachBtn"),
         filesDownloadBtn: $("#agFilesDownloadBtn"),
+        filesRenameBtn: $("#agFilesRenameBtn"),
         filesCopyPathBtn: $("#agFilesCopyPathBtn"),
         filesDeleteBtn: $("#agFilesDeleteBtn"),
         filesPreviewMeta: $("#agFilesPreviewMeta"),
@@ -5661,10 +5681,12 @@
         if (seq !== this._filesReqSeq) return;
 
         let rawList = null;
+        let rawDirs = [];
         let wsLabel = "";
         if (res?.ok && res.text) {
           const data = JSON.parse(res.text);
           rawList = Array.isArray(data?.files) ? data.files : [];
+          rawDirs = Array.isArray(data?.dirs) ? data.dirs : [];
           wsLabel = data?.workspace || "";
         } else if (res?.status === 404) {
           // Fallback for older bridge instances without GET /files: use POST /tools list_dir
@@ -5688,6 +5710,7 @@
           throw new Error(res?.error || `HTTP ${res?.status || 0}`);
         }
         this.workspaceFiles = rawList.map((f) => this._normalizeWorkspaceFile(f)).filter((f) => f.path);
+        this.workspaceDirs = rawDirs.map((d) => String(d || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "")).filter(Boolean);
         this.filesLoadError = "";
         if (els?.filesFooterStatus) {
           els.filesFooterStatus.textContent = wsLabel
@@ -5782,6 +5805,14 @@
           } else {
             directFiles.push(f);
           }
+        }
+        for (const d of this.workspaceDirs || []) {
+          if (curDir && !d.startsWith(prefix)) continue;
+          const rest = curDir ? d.slice(prefix.length) : d;
+          if (!rest) continue;
+          const childName = rest.split("/")[0];
+          const childPath = curDir ? `${curDir}/${childName}` : childName;
+          if (!dirMap.has(childPath)) dirMap.set(childPath, 0);
         }
         subDirs = Array.from(dirMap.entries())
           .sort((a, b) => a[0].localeCompare(b[0]))
@@ -6049,6 +6080,24 @@
 
     async _attachWorkspaceFileToChat(file) {
       if (!file) return;
+      const base = this._nodeBaseUrl();
+      // Fast path: when connected to an Android Node / HTTP bridge, reference the file already on disk
+      // instead of downloading + base64-reuploading it (works for 250 MB files instantly!)
+      if (base && this.config.adapter === "http" && file.path) {
+        this.pendingAttachments.push({
+          name: file.name || file.path.split("/").pop() || "file",
+          mimeType: file.mime || "application/octet-stream",
+          size: file.size || 0,
+          workspacePath: file.path,
+          dataBase64: "",
+          textContent: "",
+          previewUrl: "",
+        });
+        this._renderPendingAttachments();
+        this.closeFilesBrowser();
+        this.els?.input?.focus();
+        return;
+      }
       const url = this._workspaceFileUrl(file.path);
       if (!url) return;
       const btn = this.els?.filesAttachBtn;
@@ -6075,16 +6124,220 @@
       if (!file) return;
       const url = this._workspaceFileUrl(file.path);
       if (!url) return;
+      const dlUrl = `${url}${url.includes("?") ? "&" : "?"}download=1`;
+      if (this.els?.filesFooterStatus) {
+        this.els.filesFooterStatus.textContent = `Downloading ${file.name}…`;
+      }
       try {
-        const mediaSrc = (await this._fetchMediaBlobUrl(url)) || (await this._proxyFetchMedia(url));
+        // 1. Prefer Chrome's native downloads API via background worker (streams any size, no CORS/base64 cap)
+        if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+          const res = await chrome.runtime.sendMessage({
+            type: "AG_DOWNLOAD_FILE",
+            url: dlUrl,
+            filename: file.name,
+            saveAs: false,
+          }).catch(() => null);
+          if (res?.ok) {
+            if (this.els?.filesFooterStatus) {
+              this.els.filesFooterStatus.textContent = `Started download: ${file.name}`;
+            }
+            return;
+          }
+        }
+        // 2. Fallback: fetch Blob and trigger same-origin ObjectURL download (no target="_blank"!)
+        const headers = {};
+        if (this.config?.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
+        let blob = null;
+        try {
+          const resp = await fetch(dlUrl, { method: "GET", headers });
+          if (resp.ok) blob = await resp.blob();
+        } catch {}
+        if (!blob) {
+          const mediaSrc = (await this._fetchMediaBlobUrl(url)) || (await this._proxyFetchMedia(url));
+          if (mediaSrc) {
+            const r2 = await fetch(mediaSrc);
+            if (r2.ok) blob = await r2.blob();
+          }
+        }
+        if (!blob) throw new Error("Could not fetch file for download");
+        const objUrl = URL.createObjectURL(blob);
         const a = document.createElement("a");
-        a.href = mediaSrc || url;
+        a.href = objUrl;
         a.download = file.name;
-        a.target = "_blank";
+        a.style.display = "none";
         document.body.appendChild(a);
         a.click();
-        a.remove();
-      } catch {}
+        setTimeout(() => {
+          a.remove();
+          try { URL.revokeObjectURL(objUrl); } catch {}
+        }, 2000);
+        if (this.els?.filesFooterStatus) {
+          this.els.filesFooterStatus.textContent = `Downloaded ${file.name}`;
+        }
+      } catch (err) {
+        if (this.els?.filesFooterStatus) {
+          this.els.filesFooterStatus.textContent = `Download failed: ${err?.message || err}`;
+        }
+      }
+    }
+
+    async _uploadFileToWorkspace(file, targetRelPath) {
+      const base = this._nodeBaseUrl();
+      if (!base || this.config.adapter !== "http") {
+        throw new Error("Connect to an Android Node or HTTP bridge first");
+      }
+      const cleanRel = String(targetRelPath || "").replace(/\\/g, "/").replace(/^\/+/, "");
+      const encoded = cleanRel.split("/").map(encodeURIComponent).join("/");
+      const tokQ = this.config?.apiKey ? `?token=${encodeURIComponent(this.config.apiKey)}` : "";
+      const putUrl = `${base}/files/${encoded}${tokQ}`;
+      const headers = {
+        "Content-Type": file.type || "application/octet-stream",
+      };
+      if (this.config?.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
+
+      // 1. Direct streaming binary PUT (zero base64 overhead, works up to 250 MB in sidePanel & HTTPS tunnels)
+      try {
+        const resp = await fetch(putUrl, { method: "PUT", headers, body: file });
+        const txt = await resp.text().catch(() => "");
+        if (resp.ok) {
+          const data = txt ? JSON.parse(txt) : {};
+          return data?.path || cleanRel;
+        }
+        if (resp.status !== 0 && resp.status !== 405) {
+          let errMsg = `HTTP ${resp.status}`;
+          try { const j = JSON.parse(txt); if (j?.error) errMsg = j.error; } catch {}
+          throw new Error(errMsg);
+        }
+      } catch (directErr) {
+        // 2. Fallback via background worker when mixed-content blocks direct HTTP fetch in content scripts
+        if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage && file.size <= 45 * 1024 * 1024) {
+          const dataUrl = await this._readFileAsDataUrl(file);
+          const comma = dataUrl.indexOf(",");
+          const bodyBase64 = comma >= 0 ? dataUrl.slice(comma + 1) : "";
+          const res = await chrome.runtime.sendMessage({
+            type: "AG_PROXY_FETCH",
+            url: putUrl,
+            method: "PUT",
+            headers,
+            bodyBase64,
+          });
+          if (res?.ok) {
+            const data = res.text ? JSON.parse(res.text) : {};
+            return data?.path || cleanRel;
+          }
+          throw new Error(res?.error || directErr?.message || "Upload failed");
+        }
+        throw directErr;
+      }
+      return cleanRel;
+    }
+
+    async _uploadWorkspaceFiles(fileList) {
+      const files = Array.from(fileList || []).filter(Boolean);
+      if (!files.length) return;
+      const base = this._nodeBaseUrl();
+      if (!base || this.config.adapter !== "http") {
+        if (this.els?.filesFooterStatus) {
+          this.els.filesFooterStatus.textContent = "Connect to an Android Node or HTTP bridge to upload files.";
+        }
+        return;
+      }
+      const maxBytes = 250 * 1024 * 1024;
+      const targetDir = this.filesFilter === "all" ? (this.filesDir || "") : "";
+      let uploaded = 0;
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
+        if (f.size > maxBytes) {
+          if (this.els?.filesFooterStatus) {
+            this.els.filesFooterStatus.textContent = `Skipped "${f.name}" — exceeds 250 MB limit.`;
+          }
+          continue;
+        }
+        const safeName = (f.name || `upload_${Date.now()}`).replace(/[\\/]+/g, "_");
+        const relPath = targetDir ? `${targetDir}/${safeName}` : safeName;
+        if (this.els?.filesFooterStatus) {
+          this.els.filesFooterStatus.textContent = `Uploading ${i + 1}/${files.length}: ${safeName} (${formatFileSize(f.size)})…`;
+        }
+        try {
+          await this._uploadFileToWorkspace(f, relPath);
+          uploaded++;
+        } catch (err) {
+          if (this.els?.filesFooterStatus) {
+            this.els.filesFooterStatus.textContent = `Upload failed for ${safeName}: ${err?.message || err}`;
+          }
+        }
+      }
+      if (uploaded > 0) {
+        await this.refreshWorkspaceFiles();
+        if (this.els?.filesFooterStatus) {
+          this.els.filesFooterStatus.textContent = `Uploaded ${uploaded} file${uploaded === 1 ? "" : "s"} to ${targetDir ? `/workspace/${targetDir}` : "/workspace"}`;
+        }
+      }
+    }
+
+    async _createWorkspaceFolder() {
+      const base = this._nodeBaseUrl();
+      if (!base || this.config.adapter !== "http") return;
+      const curDir = this.filesFilter === "all" ? (this.filesDir || "") : "";
+      const folderName = await this._openFilePromptModal({
+        title: "New Folder",
+        subtitle: curDir ? `/workspace/${curDir}` : "/workspace",
+        placeholder: "folder-name",
+        confirmText: "Create",
+      });
+      if (!folderName) return;
+      const clean = folderName.trim().replace(/^\/+|\/+$/g, "");
+      if (!clean) return;
+      const rel = curDir ? `${curDir}/${clean}` : clean;
+      try {
+        const headers = { "Content-Type": "application/json" };
+        if (this.config?.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
+        const tokQ = this.config?.apiKey ? `?token=${encodeURIComponent(this.config.apiKey)}` : "";
+        const res = await this._proxyFetch(`${base}/files/mkdir${tokQ}`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ path: rel }),
+        });
+        if (!res?.ok) throw new Error(res?.error || `HTTP ${res?.status || 0}`);
+        await this.refreshWorkspaceFiles();
+        if (this.els?.filesFooterStatus) {
+          this.els.filesFooterStatus.textContent = `Created /workspace/${rel}/`;
+        }
+      } catch (err) {
+        if (this.els?.filesFooterStatus) {
+          this.els.filesFooterStatus.textContent = `Create folder failed: ${err?.message || err}`;
+        }
+      }
+    }
+
+    async _trainVoiceOnWorkspaceFile(file) {
+      if (!file?.path) return;
+      const base = this._nodeBaseUrl();
+      if (!base || this.config.adapter !== "http") return;
+      if (this.els?.filesFooterStatus) {
+        this.els.filesFooterStatus.textContent = `Training voice on ${file.name}…`;
+      }
+      try {
+        const headers = { "Content-Type": "application/json" };
+        if (this.config?.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
+        const tokQ = this.config?.apiKey ? `?token=${encodeURIComponent(this.config.apiKey)}` : "";
+        const res = await this._proxyFetch(`${base}/voice/train${tokQ}`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ path: file.path }),
+        });
+        const data = res?.text ? JSON.parse(res.text) : {};
+        if (!res?.ok || data?.ok === false) {
+          throw new Error(data?.output || res?.error || `HTTP ${res?.status || 0}`);
+        }
+        if (this.els?.filesFooterStatus) {
+          this.els.filesFooterStatus.textContent = `Voice trained on ${file.name}`;
+        }
+      } catch (err) {
+        if (this.els?.filesFooterStatus) {
+          this.els.filesFooterStatus.textContent = `Voice train failed: ${err?.message || err}`;
+        }
+      }
     }
 
     async _deleteWorkspaceFile(file, isDir = false) {
@@ -6571,6 +6824,11 @@
             },
           },
           {
+            label: "Train Voice on Clip",
+            accent: true,
+            onClick: () => this._trainVoiceOnWorkspaceFile(file),
+          },
+          {
             label: "Attach to Chat",
             onClick: () => this._attachWorkspaceFileToChat(file),
           },
@@ -6612,6 +6870,11 @@
           },
         ];
         if (file.isAudio) {
+          items.push({
+            label: "Train Voice on Clip",
+            accent: true,
+            onClick: () => this._trainVoiceOnWorkspaceFile(file),
+          });
           items.push({
             label: "Change Artist…",
             hint: file.artist || "None",
@@ -6694,6 +6957,16 @@
       const curDir = this.filesFilter === "all" ? (this.filesDir || "") : "";
       const items = [
         {
+          label: "Upload Files…",
+          accent: true,
+          onClick: () => this.els?.filesUploadInput?.click(),
+        },
+        {
+          label: "New Folder…",
+          onClick: () => this._createWorkspaceFolder(),
+        },
+        { sep: true },
+        {
           label: curDir ? `Paste into ${curDir.split("/").pop()}/` : "Paste here",
           hint: clipHint,
           disabled: !hasClip,
@@ -6726,6 +6999,34 @@
       els?.filesBody?.addEventListener("contextmenu", (e) => this._handleFilesContextMenu(e));
       els?.filesBackdrop?.addEventListener("click", () => this.closeFilesBrowser());
       els?.filesCloseBtn?.addEventListener("click", () => this.closeFilesBrowser());
+      els?.filesUploadBtn?.addEventListener("click", () => els?.filesUploadInput?.click());
+      els?.filesUploadInput?.addEventListener("change", () => {
+        const list = els.filesUploadInput.files;
+        if (list && list.length) this._uploadWorkspaceFiles(list);
+        els.filesUploadInput.value = "";
+      });
+      els?.filesMkdirBtn?.addEventListener("click", () => this._createWorkspaceFolder());
+      if (els?.filesPanel) {
+        els.filesPanel.addEventListener("dragover", (e) => {
+          if (e.dataTransfer?.types && Array.from(e.dataTransfer.types).includes("Files")) {
+            e.preventDefault();
+            els.filesPanel.classList.add("ag-drag-over");
+          }
+        });
+        els.filesPanel.addEventListener("dragleave", (e) => {
+          if (!els.filesPanel.contains(e.relatedTarget)) {
+            els.filesPanel.classList.remove("ag-drag-over");
+          }
+        });
+        els.filesPanel.addEventListener("drop", (e) => {
+          els.filesPanel.classList.remove("ag-drag-over");
+          const files = e.dataTransfer?.files;
+          if (files && files.length) {
+            e.preventDefault();
+            this._uploadWorkspaceFiles(files);
+          }
+        });
+      }
       els?.filesRefreshBtn?.addEventListener("click", () => this.refreshWorkspaceFiles());
       els?.filesHiddenBtn?.addEventListener("click", () => {
         this.filesIncludeHidden = !this.filesIncludeHidden;
@@ -6946,6 +7247,10 @@
       els?.filesNextBtn?.addEventListener("click", () => stepPreview(1));
       els?.filesAttachBtn?.addEventListener("click", () => this._attachWorkspaceFileToChat(this.selectedWorkspaceFile));
       els?.filesDownloadBtn?.addEventListener("click", () => this._downloadWorkspaceFile(this.selectedWorkspaceFile));
+      els?.filesRenameBtn?.addEventListener("click", () => {
+        if (!this.selectedWorkspaceFile) return;
+        this._renameWorkspaceItem(this.selectedWorkspaceFile.path, this.selectedWorkspaceFile.name, false);
+      });
       els?.filesCopyPathBtn?.addEventListener("click", async () => {
         if (!this.selectedWorkspaceFile) return;
         const p = `/workspace/${this.selectedWorkspaceFile.path}`;
@@ -9062,23 +9367,41 @@
     }
 
     async _addChatFiles(files) {
-      const maxBytes = 15 * 1024 * 1024;
+      const hasHttpBridge = Boolean(this._nodeBaseUrl() && this.config.adapter === "http");
+      const maxBytes = hasHttpBridge ? 250 * 1024 * 1024 : 30 * 1024 * 1024;
+      const inlineThreshold = 8 * 1024 * 1024;
       for (const file of files) {
         if (!file) continue;
         if (file.size > maxBytes) {
           this.messages.push({
             role: "assistant",
-            content: `Skipped "${file.name}" — exceeds 15 MB attachment limit.`,
+            content: `Skipped "${file.name}" — exceeds ${Math.round(maxBytes / (1024 * 1024))} MB attachment limit.`,
             isError: true,
           });
           this._renderMessages();
           continue;
         }
         try {
+          const mimeType = file.type || "application/octet-stream";
+          // Stream large files directly to workspace/uploads/ so huge audio/video clips avoid base64 JSON caps
+          if (hasHttpBridge && file.size > inlineThreshold) {
+            const safeName = (file.name || "attachment").replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 80);
+            const relTarget = `uploads/${Date.now()}_${safeName}`;
+            const uploadedPath = await this._uploadFileToWorkspace(file, relTarget);
+            this.pendingAttachments.push({
+              name: file.name || "attachment",
+              mimeType,
+              size: file.size || 0,
+              workspacePath: uploadedPath,
+              dataBase64: "",
+              textContent: "",
+              previewUrl: "",
+            });
+            continue;
+          }
           const dataUrl = await this._readFileAsDataUrl(file);
           const comma = dataUrl.indexOf(",");
           const dataBase64 = comma >= 0 ? dataUrl.slice(comma + 1) : "";
-          const mimeType = file.type || "application/octet-stream";
           const previewUrl = mimeType.startsWith("image/") ? await this._makeImageThumb(dataUrl) : "";
           let textContent = "";
           if (isTextLikeFile(mimeType, file.name) && file.size <= 40 * 1024) {
@@ -9090,11 +9413,19 @@
             name: file.name || "attachment",
             mimeType,
             size: file.size || 0,
+            workspacePath: "",
             dataBase64,
             textContent,
             previewUrl,
           });
-        } catch {}
+        } catch (err) {
+          this.messages.push({
+            role: "assistant",
+            content: `Failed to attach "${file.name}": ${err?.message || err}`,
+            isError: true,
+          });
+          this._renderMessages();
+        }
       }
       this._renderPendingAttachments();
       this.els.input.focus();

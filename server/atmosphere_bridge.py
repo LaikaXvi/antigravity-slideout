@@ -1322,6 +1322,55 @@ def build_app(state: PersistentAgyBridge, abl_state: AblBridgeState | None = Non
             target = ws_root / target
         return _safe_file_response(target, [ws_root, brain_root])
 
+    async def upload_workspace_file(request: Request):
+        if not check_auth(request):
+            return JSONResponse({"ok": False, "error": "Unauthorized"}, status_code=401)
+        rel = request.path_params.get("relpath", "").lstrip("/\\")
+        if not rel or rel.endswith("/"):
+            return JSONResponse({"ok": False, "error": "Missing target path"}, status_code=400)
+        ws_root = Path(state.workspace).resolve()
+        target = (ws_root / rel).resolve()
+        if target == ws_root or ws_root not in target.parents:
+            return JSONResponse({"ok": False, "error": "Access denied"}, status_code=403)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        max_bytes = 250 * 1024 * 1024
+        written = 0
+        tmp = target.with_name(f".upload_{target.name}.tmp")
+        try:
+            with open(tmp, "wb") as f:
+                async for chunk in request.stream():
+                    written += len(chunk)
+                    if written > max_bytes:
+                        raise ValueError("File too large (max 250 MB)")
+                    f.write(chunk)
+            tmp.replace(target)
+        except ValueError as ve:
+            if tmp.exists():
+                tmp.unlink(missing_ok=True)
+            return JSONResponse({"ok": False, "error": str(ve)}, status_code=413)
+        except Exception as e:
+            if tmp.exists():
+                tmp.unlink(missing_ok=True)
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+        return JSONResponse({"ok": True, "path": target.relative_to(ws_root).as_posix(), "name": target.name, "size": written})
+
+    async def mkdir_workspace_dir(request: Request):
+        if not check_auth(request):
+            return JSONResponse({"ok": False, "error": "Unauthorized"}, status_code=401)
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        rel = str(body.get("path") or "").strip().strip("/\\")
+        if not rel:
+            return JSONResponse({"ok": False, "error": "Missing folder path"}, status_code=400)
+        ws_root = Path(state.workspace).resolve()
+        target = (ws_root / rel).resolve()
+        if target == ws_root or ws_root not in target.parents:
+            return JSONResponse({"ok": False, "error": "Access denied"}, status_code=403)
+        target.mkdir(parents=True, exist_ok=True)
+        return JSONResponse({"ok": True, "path": target.relative_to(ws_root).as_posix()})
+
     app = Starlette(
         routes=[
             Route("/health", health, methods=["GET"]),
@@ -1331,9 +1380,11 @@ def build_app(state: PersistentAgyBridge, abl_state: AblBridgeState | None = Non
             Route("/models", models, methods=["GET"]),
             Route("/tools", tools_exec, methods=["POST"]),
             Route("/files", list_workspace_files, methods=["GET"]),
+            Route("/files/mkdir", mkdir_workspace_dir, methods=["POST"]),
             Route("/files/move", move_workspace_file, methods=["POST"]),
             Route("/files/metadata", update_audio_metadata, methods=["POST"]),
             Route("/files/{relpath:path}", serve_workspace_file, methods=["GET"]),
+            Route("/files/{relpath:path}", upload_workspace_file, methods=["PUT"]),
             Route("/files/{relpath:path}", delete_workspace_file, methods=["DELETE"]),
             Route("/file", serve_any_file, methods=["GET"]),
             Route("/system-prompt", system_prompt_ep, methods=["GET", "POST"]),
@@ -1346,8 +1397,8 @@ def build_app(state: PersistentAgyBridge, abl_state: AblBridgeState | None = Non
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
-        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type", "Authorization", "Accept"],
+        allow_methods=["GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "Authorization", "Accept", "X-Atmosphere-Session", "X-File-Path"],
     )
     return app
 

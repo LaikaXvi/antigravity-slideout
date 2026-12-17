@@ -767,6 +767,7 @@
                 name: a.name,
                 mimeType: a.mimeType,
                 size: a.size,
+                workspacePath: a.workspacePath || "",
                 dataBase64: a.dataBase64 || "",
                 textContent: a.textContent || "",
               }))

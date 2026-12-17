@@ -735,13 +735,42 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  if (msg?.type === "AG_DOWNLOAD_FILE") {
+    (async () => {
+      try {
+        if (!chrome.downloads?.download) {
+          sendResponse({ ok: false, error: "chrome.downloads unavailable" });
+          return;
+        }
+        const rawName = String(msg.filename || "download").replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").trim() || "download";
+        const downloadId = await chrome.downloads.download({
+          url: msg.url,
+          filename: rawName,
+          conflictAction: "uniquify",
+          saveAs: Boolean(msg.saveAs),
+        });
+        sendResponse({ ok: true, downloadId });
+      } catch (err) {
+        sendResponse({ ok: false, error: err?.message || String(err) });
+      }
+    })();
+    return true;
+  }
+
   if (msg?.type === "AG_PROXY_FETCH") {
     (async () => {
       try {
+        let fetchBody = msg.body || undefined;
+        if (msg.bodyBase64) {
+          const bin = atob(msg.bodyBase64);
+          const arr = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+          fetchBody = arr;
+        }
         const response = await fetch(msg.url, {
           method: msg.method || "POST",
           headers: msg.headers || {},
-          body: msg.body || undefined,
+          body: fetchBody,
           redirect: msg.redirect || "follow",
         });
         const contentType = response.headers.get("content-type") || "";

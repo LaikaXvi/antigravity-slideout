@@ -1333,6 +1333,55 @@ def create_app(state: AblBridgeState, token: str) -> Starlette:
                 final_item = item
         return JSONResponse({"ok": True, **(final_item or {})})
 
+    async def upload_file(request: Request):
+        if not check_auth(request):
+            return JSONResponse({"ok": False, "error": "Unauthorized"}, status_code=401)
+        rel = request.path_params.get("relpath", "").lstrip("/\\")
+        if not rel or rel.endswith("/"):
+            return JSONResponse({"ok": False, "error": "Missing target path"}, status_code=400)
+        ws_root = Path(state.workspace).resolve()
+        target = (ws_root / rel).resolve()
+        if target == ws_root or ws_root not in target.parents:
+            return JSONResponse({"ok": False, "error": "Access denied"}, status_code=403)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        max_bytes = 250 * 1024 * 1024
+        written = 0
+        tmp = target.with_name(f".upload_{target.name}.tmp")
+        try:
+            with open(tmp, "wb") as f:
+                async for chunk in request.stream():
+                    written += len(chunk)
+                    if written > max_bytes:
+                        raise ValueError("File too large (max 250 MB)")
+                    f.write(chunk)
+            tmp.replace(target)
+        except ValueError as ve:
+            if tmp.exists():
+                tmp.unlink(missing_ok=True)
+            return JSONResponse({"ok": False, "error": str(ve)}, status_code=413)
+        except Exception as e:
+            if tmp.exists():
+                tmp.unlink(missing_ok=True)
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+        return JSONResponse({"ok": True, "path": target.relative_to(ws_root).as_posix(), "name": target.name, "size": written})
+
+    async def mkdir_dir(request: Request):
+        if not check_auth(request):
+            return JSONResponse({"ok": False, "error": "Unauthorized"}, status_code=401)
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        rel = str(body.get("path") or "").strip().strip("/\\")
+        if not rel:
+            return JSONResponse({"ok": False, "error": "Missing folder path"}, status_code=400)
+        ws_root = Path(state.workspace).resolve()
+        target = (ws_root / rel).resolve()
+        if target == ws_root or ws_root not in target.parents:
+            return JSONResponse({"ok": False, "error": "Access denied"}, status_code=403)
+        target.mkdir(parents=True, exist_ok=True)
+        return JSONResponse({"ok": True, "path": target.relative_to(ws_root).as_posix()})
+
     app = Starlette(
         routes=[
             Route("/health", health, methods=["GET"]),
@@ -1342,9 +1391,11 @@ def create_app(state: AblBridgeState, token: str) -> Starlette:
             Route("/system-prompt", system_prompt_ep, methods=["GET", "POST"]),
             Route("/reset", reset, methods=["POST"]),
             Route("/files", list_files, methods=["GET"]),
+            Route("/files/mkdir", mkdir_dir, methods=["POST"]),
             Route("/files/move", move_file, methods=["POST"]),
             Route("/files/metadata", update_audio_metadata, methods=["POST"]),
             Route("/files/{relpath:path}", serve_file, methods=["GET"]),
+            Route("/files/{relpath:path}", upload_file, methods=["PUT"]),
             Route("/files/{relpath:path}", delete_file, methods=["DELETE"]),
             Route("/chat", chat, methods=["POST"]),
         ]
