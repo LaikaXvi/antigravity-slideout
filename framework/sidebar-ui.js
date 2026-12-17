@@ -3197,17 +3197,32 @@
       const body = options.body;
       const redirect = options.redirect || "follow";
       if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
-        try {
-          const res = await chrome.runtime.sendMessage({
-            type: "AG_PROXY_FETCH",
-            url,
-            method,
-            headers,
-            body,
-            redirect,
-          });
-          if (res && typeof res.status === "number") return res;
-        } catch {}
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const res = await chrome.runtime.sendMessage({
+              type: "AG_PROXY_FETCH",
+              url,
+              method,
+              headers,
+              body,
+              redirect,
+            });
+            if (res && typeof res.status === "number") return res;
+          } catch (err) {
+            const msg = String(err?.message || err || "");
+            if (/Extension context invalidated/i.test(msg)) {
+              return {
+                ok: false,
+                status: 0,
+                text: "",
+                location: "",
+                finalUrl: "",
+                error: "Extension updated — refresh this tab to reconnect.",
+              };
+            }
+          }
+          if (attempt === 0) await new Promise((r) => setTimeout(r, 120));
+        }
       }
       try {
         const res = await fetch(url, { method, headers, body, redirect });
@@ -3848,11 +3863,23 @@
               if (data.url && targetRe.test(data.url)) return data.url;
             } catch {}
           }
-          // Fallback: resolve HTTP 302 Location directly if /stats/ is rate-limited or blocked
+          // Fallback: resolve HTTP 302 redirect directly via follow + Accept: application/json
           const redirRes = await this._proxyFetch(`https://spoo.me/${encodeURIComponent(cand)}`, {
             method: "GET",
-            redirect: "manual",
+            headers: { Accept: "application/json" },
+            redirect: "follow",
+            _noTunnelRecover: true,
           });
+          if (redirRes.ok && redirRes.text && redirRes.text.trim().startsWith("{")) {
+            try {
+              const pData = JSON.parse(redirRes.text);
+              const pUrl = pData.url || pData.endpointUrl;
+              const pTok = pData.token || pData.apiKey || "";
+              if (pUrl && /^https?:\/\//i.test(pUrl)) {
+                return `atmpair://${btoa(JSON.stringify({ url: pUrl, token: pTok }))}`;
+              }
+            } catch {}
+          }
           if (redirRes.location && targetRe.test(redirRes.location)) return redirRes.location;
           if (redirRes.finalUrl && !/spoo\.me/i.test(redirRes.finalUrl) && targetRe.test(redirRes.finalUrl)) {
             return redirRes.finalUrl;
