@@ -27,13 +27,24 @@
         err.name = "AbortError";
         throw err;
       }
-      const res = await chrome.runtime.sendMessage({
-        type: "AG_PROXY_FETCH",
-        url,
-        method: init.method || "POST",
-        headers: init.headers || {},
-        body: init.body || null,
-      });
+      let res = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          res = await chrome.runtime.sendMessage({
+            type: "AG_PROXY_FETCH",
+            url,
+            method: init.method || "POST",
+            headers: init.headers || {},
+            body: init.body || null,
+          });
+          if (res && typeof res.status === "number") break;
+        } catch (err) {
+          if (/Extension context invalidated/i.test(String(err?.message || err || ""))) {
+            throw new Error("Extension updated — refresh this tab to reconnect.");
+          }
+        }
+        if (attempt === 0) await new Promise((r) => setTimeout(r, 120));
+      }
       if (!res || !res.ok) {
         throw new Error(res?.error || `HTTP ${res?.status || "error"}`);
       }
@@ -563,16 +574,10 @@
     const headers = {};
     if (token) headers["Authorization"] = `Bearer ${token}`;
     try {
-      const response = await fetch(healthUrl, { method: "GET", headers, signal });
-      if (!response.ok) return null;
-      return await response.json();
+      const res = await crossOriginFetch(healthUrl, { method: "GET", headers }, signal);
+      return JSON.parse(res.text);
     } catch {
-      try {
-        const res = await crossOriginFetch(healthUrl, { method: "GET", headers }, signal);
-        return JSON.parse(res.text);
-      } catch {
-        return null;
-      }
+      return null;
     }
   }
 

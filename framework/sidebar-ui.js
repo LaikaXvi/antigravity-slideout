@@ -9278,13 +9278,13 @@
         try {
           const headers = { "Content-Type": "application/json" };
           if (this.config.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
-          const res = await fetch(`${base}/conversations/create`, {
+          const res = await this._proxyFetch(`${base}/conversations/create`, {
             method: "POST",
             headers,
             body: JSON.stringify({ title: cleanTitle }),
           });
-          if (res.ok) {
-            const data = await res.json();
+          if (res?.ok && res.text) {
+            const data = JSON.parse(res.text);
             const cid = data?.conversation?.id || data?.conversation?.conversationId;
             if (cid) {
               this.conversationId = cid;
@@ -9355,11 +9355,11 @@
       if (this.config.adapter === "http" && this.adapters?.resetBridgeSession && this.config.endpointUrl) {
         const healthUrl = this.config.endpointUrl.replace(/\/chat\/?$/, "/health");
         if (healthUrl !== this.config.endpointUrl) {
-          fetch(healthUrl, {
+          this._proxyFetch(healthUrl, {
             method: "GET",
             headers: this.config.apiKey ? { Authorization: `Bearer ${this.config.apiKey}` } : {},
           })
-            .then((r) => (r.ok ? r.json() : null))
+            .then((r) => (r?.ok && r.text ? JSON.parse(r.text) : null))
             .then((h) => {
               if (h && !h.supportsHistoryResume && h.conversationId !== this.conversationId) {
                 this.adapters.resetBridgeSession(this.config.endpointUrl, this.config.apiKey).catch(() => {});
@@ -9623,7 +9623,7 @@
         if (this.config.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
         for (const k of linkedKeys) {
           if (String(k).startsWith("chat_")) continue;
-          fetch(`${base}/conversations/rename`, {
+          this._proxyFetch(`${base}/conversations/rename`, {
             method: "POST",
             headers,
             body: JSON.stringify({ conversationId: k, title: cleaned }),
@@ -10483,13 +10483,13 @@
             const headers = { "Content-Type": "application/json" };
             if (this.config.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
             const isReset = /^(reset|default)$/i.test(spArg);
-            const res = await fetch(`${base}/system-prompt`, spArg ? {
+            const res = await this._proxyFetch(`${base}/system-prompt`, spArg ? {
               method: "POST",
               headers,
               body: JSON.stringify({ systemPrompt: isReset ? "" : spArg }),
             } : { method: "GET", headers });
-            const data = await res.json();
-            if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+            const data = res?.text ? JSON.parse(res.text) : {};
+            if (!res?.ok || !data.ok) throw new Error(res?.error || data.error || `HTTP ${res?.status || 0}`);
             replyText = !spArg
               ? `Current system prompt:\n\n${data.systemPrompt}`
               : isReset
@@ -10653,7 +10653,7 @@
                 if (base) {
                   const headers = { "Content-Type": "application/json" };
                   if (this.config.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
-                  fetch(`${base}/conversations/rename`, {
+                  this._proxyFetch(`${base}/conversations/rename`, {
                     method: "POST",
                     headers,
                     body: JSON.stringify({ conversationId: cid, title: existingCustom }),
