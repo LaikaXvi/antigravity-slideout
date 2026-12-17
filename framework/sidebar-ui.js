@@ -1464,18 +1464,15 @@
             </div>
           </div>
           <div class="ag-header-actions">
-            <button type="button" class="ag-world-pill" id="agWorldPill" title="Connected world">
-              <span class="ag-world-dot" id="agWorldDot"></span>
-              <span class="ag-world-pill-label" id="agWorldPillLabel">Offline</span>
-            </button>
             <div class="ag-vol-wrap" id="agVolWrap">
-              <button type="button" class="ag-icon-btn" id="agVolBtn" title="Media output level" aria-label="Media output level" aria-expanded="false" aria-haspopup="true">
+              <button type="button" class="ag-icon-btn" id="agVolBtn" title="Media output level (scroll to adjust)" aria-label="Media output level" aria-expanded="false" aria-haspopup="true">
                 <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
                   <path class="ag-vol-wave-1" d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
                   <path class="ag-vol-wave-2" d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
                 </svg>
               </button>
+              <span class="ag-vol-wheel-hud" id="agVolWheelHud" aria-hidden="true">100%</span>
               <div class="ag-vol-popover" id="agVolPopover" role="dialog" aria-label="Audio output level">
                 <span class="ag-vol-popover-val" id="agHeaderVolVal">100%</span>
                 <div class="ag-vol-vtrack-wrap">
@@ -1499,36 +1496,9 @@
                 </button>
               </div>
             </div>
-            <button type="button" class="ag-icon-btn" id="agFilesBtn" title="Workspace files &amp; media" aria-label="Workspace files and media">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
-              </svg>
-            </button>
-            <button type="button" class="ag-icon-btn" id="agNewBtn" title="New conversation" aria-label="New conversation">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="12" y1="5" x2="12" y2="19"></line>
-                <line x1="5" y1="12" x2="19" y2="12"></line>
-              </svg>
-            </button>
-            <button type="button" class="ag-icon-btn" id="agExpandBtn" title="Open full-page workspace" aria-label="Open full-page workspace">
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="15 3 21 3 21 9"></polyline>
-                <polyline points="9 21 3 21 3 15"></polyline>
-                <line x1="21" y1="3" x2="14" y2="10"></line>
-                <line x1="3" y1="21" x2="10" y2="14"></line>
-              </svg>
-            </button>
-            <button type="button" class="ag-icon-btn" id="agSettingsBtn" title="Settings & Tools" aria-label="Settings">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="3"></circle>
-                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-              </svg>
-            </button>
-            <button type="button" class="ag-icon-btn" id="agCloseBtn" title="Close" aria-label="Close">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="18" y1="6" x2="6" y2="18"></line>
-                <line x1="6" y1="6" x2="18" y2="18"></line>
-              </svg>
+            <button type="button" class="ag-world-pill" id="agWorldPill" title="Settings &amp; Connected World">
+              <span class="ag-world-dot" id="agWorldDot"></span>
+              <span class="ag-world-pill-label" id="agWorldPillLabel">Offline</span>
             </button>
           </div>
         </header>
@@ -1664,6 +1634,14 @@
                   <span class="ag-settings-row-main">
                     <span class="ag-settings-row-title">Tools &amp; Permissions</span>
                     <span class="ag-settings-row-sub" id="agSubTools">Browser, local server &amp; approvals</span>
+                  </span>
+                  <span class="ag-settings-row-chev">&#8250;</span>
+                </button>
+                <button type="button" class="ag-settings-row" id="agSettingsFilesRow">
+                  <span class="ag-settings-row-icon">📁</span>
+                  <span class="ag-settings-row-main">
+                    <span class="ag-settings-row-title">Workspace Files &amp; Media</span>
+                    <span class="ag-settings-row-sub">Browse files, images &amp; music player</span>
                   </span>
                   <span class="ag-settings-row-chev">&#8250;</span>
                 </button>
@@ -2222,6 +2200,7 @@
         worldPillLabel: $("#agWorldPillLabel"),
         volWrap: $("#agVolWrap"),
         volBtn: $("#agVolBtn"),
+        volWheelHud: $("#agVolWheelHud"),
         volPopover: $("#agVolPopover"),
         headerVolVal: $("#agHeaderVolVal"),
         headerVolSlider: $("#agHeaderVolSlider"),
@@ -2416,9 +2395,13 @@
         this.hostEl.addEventListener(evt, (e) => e.stopPropagation());
       }
 
-      els.closeBtn.addEventListener("click", () => this.close());
+      els.closeBtn?.addEventListener("click", () => this.close());
       els.filesBtn?.addEventListener("click", () => this.toggleFilesBrowser());
-      els.newBtn.addEventListener("click", () => this.promptNewConversation());
+      $("#agSettingsFilesRow")?.addEventListener("click", () => {
+        this.closeSettings();
+        this.toggleFilesBrowser();
+      });
+      els.newBtn?.addEventListener("click", () => this.promptNewConversation());
       els.expandBtn?.addEventListener("click", () => {
         if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
           this._persistChatState().catch(() => {});
@@ -2659,7 +2642,7 @@
       });
 
       els.worldPill?.addEventListener("click", () => this.toggleSettings());
-      els.settingsBtn.addEventListener("click", () => this.toggleSettings());
+      els.settingsBtn?.addEventListener("click", () => this.toggleSettings());
       els.settingsBackdrop?.addEventListener("click", () => this.closeSettings());
       els.settingsCloseBtn?.addEventListener("click", () => this.closeSettings());
       els.settingsBackBtn?.addEventListener("click", () => this._openSettingsCategory(null));
@@ -5021,12 +5004,22 @@
         e.stopPropagation();
         this._toggleMediaMute();
       });
-      els?.volPopover?.addEventListener("wheel", (e) => {
+      let volHudTimer = null;
+      els?.volWrap?.addEventListener("wheel", (e) => {
         e.preventDefault();
+        e.stopPropagation();
         const delta = e.deltaY < 0 ? 5 : -5;
         const cur = Boolean(this.config?.mediaMuted) ? 0 : this._getMediaVolumePct();
         const next = Math.max(0, Math.min(100, cur + delta));
         this._setMediaOutputLevel(next, next === 0, true);
+        if (!this.volOpen && els.volWheelHud) {
+          els.volWheelHud.textContent = next === 0 ? "Muted" : `${next}%`;
+          els.volWheelHud.classList.add("is-visible");
+          if (volHudTimer) clearTimeout(volHudTimer);
+          volHudTimer = setTimeout(() => {
+            els.volWheelHud?.classList.remove("is-visible");
+          }, 800);
+        }
       }, { passive: false });
       this.rootEl?.addEventListener("pointerdown", (e) => {
         if (!this.volOpen) return;

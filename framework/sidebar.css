@@ -249,6 +249,29 @@
   white-space: nowrap;
 }
 
+.ag-vol-wheel-hud {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(15, 17, 21, 0.92);
+  border: 1px solid var(--ag-border);
+  color: var(--ag-text);
+  font-size: 10px;
+  font-weight: 600;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+  white-space: nowrap;
+  z-index: 40;
+}
+
+.ag-vol-wheel-hud.is-visible {
+  opacity: 1;
+}
+
 .ag-logo-btn {
   flex: 0 0 auto;
   width: 28px;
