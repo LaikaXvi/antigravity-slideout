@@ -207,6 +207,48 @@
   color: var(--ag-accent);
 }
 
+.ag-world-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--ag-border);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--ag-text);
+  font-size: 11px;
+  font-family: inherit;
+  cursor: pointer;
+  max-width: 115px;
+}
+
+.ag-world-pill:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.ag-world-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: 0 0 auto;
+  background: var(--ag-muted);
+}
+
+.ag-world-dot.is-online {
+  background: #34a853;
+}
+
+.ag-world-dot.is-offline {
+  background: #ea4335;
+}
+
+.ag-world-pill-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .ag-logo-btn {
   flex: 0 0 auto;
   width: 28px;

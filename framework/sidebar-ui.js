@@ -1460,10 +1460,14 @@
             </button>
             <div class="ag-brand-col">
               <span class="ag-title ag-title-editable" id="agConvTitle" title="Click to rename conversation">New Conversation</span>
-              <span class="ag-world-status" id="agWorldStatus">Not connected · Ready</span>
+              <span class="ag-world-status" id="agWorldStatus">Ready</span>
             </div>
           </div>
           <div class="ag-header-actions">
+            <button type="button" class="ag-world-pill" id="agWorldPill" title="Connected world">
+              <span class="ag-world-dot" id="agWorldDot"></span>
+              <span class="ag-world-pill-label" id="agWorldPillLabel">Offline</span>
+            </button>
             <div class="ag-vol-wrap" id="agVolWrap">
               <button type="button" class="ag-icon-btn" id="agVolBtn" title="Media output level" aria-label="Media output level" aria-expanded="false" aria-haspopup="true">
                 <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -2213,6 +2217,9 @@
         chatList: $("#agChatList"),
         convTitle: $("#agConvTitle"),
         worldStatus: $("#agWorldStatus"),
+        worldPill: $("#agWorldPill"),
+        worldDot: $("#agWorldDot"),
+        worldPillLabel: $("#agWorldPillLabel"),
         volWrap: $("#agVolWrap"),
         volBtn: $("#agVolBtn"),
         volPopover: $("#agVolPopover"),
@@ -2651,6 +2658,7 @@
         }
       });
 
+      els.worldPill?.addEventListener("click", () => this.toggleSettings());
       els.settingsBtn.addEventListener("click", () => this.toggleSettings());
       els.settingsBackdrop?.addEventListener("click", () => this.closeSettings());
       els.settingsCloseBtn?.addEventListener("click", () => this.closeSettings());
@@ -4329,22 +4337,36 @@
 
     async _refreshTopWorldStatus() {
       const el = this.els?.worldStatus;
-      if (!el) return;
+      const dot = this.els?.worldDot;
+      const pillLabel = this.els?.worldPillLabel;
+      const setPill = (name, online) => {
+        if (pillLabel) pillLabel.textContent = name;
+        if (dot) {
+          dot.classList.toggle("is-online", online === true);
+          dot.classList.toggle("is-offline", online === false);
+        }
+      };
       const adapter = this.config?.adapter || "http";
       if (adapter !== "http") {
         const label = adapter === "gemini" ? "Gemini API" : adapter === "openai" ? "OpenAI API" : adapter;
         const busy = Boolean(this.abortController);
-        el.textContent = `${label} · ${busy ? "Thinking…" : "Ready"}`;
-        el.classList.toggle("is-busy", busy);
+        if (el) {
+          el.textContent = busy ? "Thinking…" : "Ready";
+          el.classList.toggle("is-busy", busy);
+        }
+        setPill(label, true);
         return;
       }
       const base = this._nodeBaseUrl ? this._nodeBaseUrl() : "";
       if (!base) {
-        el.textContent = "No world connected · Idle";
-        el.classList.remove("is-busy");
+        if (el) {
+          el.textContent = "Idle";
+          el.classList.remove("is-busy");
+        }
+        setPill("No World", null);
         return;
       }
-      const fallbackHost = base.replace(/^https?:\/\//i, "").split("/")[0].slice(0, 22);
+      const fallbackHost = base.replace(/^https?:\/\//i, "").split("/")[0].slice(0, 20);
       const localBusy = Boolean(this.abortController);
       try {
         const headers = {};
@@ -4352,17 +4374,23 @@
         const res = await this._proxyFetch(`${base}/health`, { method: "GET", headers, _noTunnelRecover: true });
         if (res?.ok && res.text) {
           const data = JSON.parse(res.text);
-          const worldName = data.nodeName || data.nodeTag || data.name || fallbackHost;
+          const worldName = data.nodeName || data.name || data.deviceName || fallbackHost;
           const st = localBusy
             ? (data.currentFocus ? `Working: ${data.currentFocus}` : "Thinking…")
             : (data.agentStatus || (data.busy ? "Working…" : "Ready"));
-          el.textContent = `${worldName} · ${st}`;
-          el.classList.toggle("is-busy", Boolean(localBusy || data.busy || (data.activeTaskCount || 0) > 0));
+          if (el) {
+            el.textContent = st;
+            el.classList.toggle("is-busy", Boolean(localBusy || data.busy || (data.activeTaskCount || 0) > 0));
+          }
+          setPill(worldName, true);
           return;
         }
       } catch {}
-      el.textContent = `${fallbackHost} · ${localBusy ? "Thinking…" : "Offline"}`;
-      el.classList.toggle("is-busy", localBusy);
+      if (el) {
+        el.textContent = localBusy ? "Thinking…" : "Offline";
+        el.classList.toggle("is-busy", localBusy);
+      }
+      setPill(fallbackHost, false);
     }
 
     async _applyQuickPair(raw) {
