@@ -2217,6 +2217,7 @@
         settingsHeadTitle: $("#agSettingsHeadTitle"),
         settingsCloseBtn: $("#agSettingsCloseBtn"),
         settingsHome: $("#agSettingsHome"),
+        settingsFilesRow: $("#agSettingsFilesRow"),
         railResizer: $("#agRailResizer"),
         settingsResizer: $("#agSettingsResizer"),
         themeGrid: $("#agThemeGrid"),
@@ -2397,7 +2398,7 @@
 
       els.closeBtn?.addEventListener("click", () => this.close());
       els.filesBtn?.addEventListener("click", () => this.toggleFilesBrowser());
-      $("#agSettingsFilesRow")?.addEventListener("click", () => {
+      els.settingsFilesRow?.addEventListener("click", () => {
         this.closeSettings();
         this.toggleFilesBrowser();
       });

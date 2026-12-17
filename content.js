@@ -44,12 +44,13 @@
 
   async function ensureSidebar() {
     if (sidebarInstance) return sidebarInstance;
-    sidebarInstance = new window.AtmosphereSlideOut.SlideOutSidebar({
+    const sb = new window.AtmosphereSlideOut.SlideOutSidebar({
       cssUrl: chrome.runtime.getURL("framework/sidebar.css"),
       fontUrl: chrome.runtime.getURL("framework/fonts/FiraCode-VF.woff2"),
       storage: chromeStorageBridge,
     });
-    await sidebarInstance.mount(document.documentElement);
+    await sb.mount(document.documentElement);
+    sidebarInstance = sb;
     return sidebarInstance;
   }
 
