@@ -3903,16 +3903,26 @@
     async _redeemPairTicketUrl(ticketUrl) {
       const clean = String(ticketUrl || "").trim().replace(/[).,;]+$/, "");
       const sep = clean.includes("?") ? "&" : "?";
-      const res = await this._proxyFetch(`${clean}${sep}format=json`, {
-        method: "GET",
-        headers: { Accept: "application/json" },
-        _noTunnelRecover: true,
-      });
-      if (res.status === 410) {
+      const target = `${clean}${sep}format=json`;
+      let res = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (attempt > 0) {
+          await new Promise((r) => setTimeout(r, 1600));
+        }
+        res = await this._proxyFetch(target, {
+          method: "GET",
+          headers: { Accept: "application/json" },
+          _noTunnelRecover: true,
+        });
+        if (res?.ok || res?.status === 410) break;
+        const transient = !res || res.status === 0 || res.status === 530 || res.status === 502 || res.status === 503 || res.status === 504;
+        if (!transient) break;
+      }
+      if (res?.status === 410) {
         throw new Error("Pairing code expired or already used");
       }
-      if (!res.ok) {
-        throw new Error(res.error || `Could not redeem ticket (HTTP ${res.status})`);
+      if (!res?.ok) {
+        throw new Error(res?.error || `Could not redeem ticket (HTTP ${res?.status || 0})`);
       }
       const data = JSON.parse(res.text || "{}");
       const url = data.url || data.endpointUrl;
@@ -4539,22 +4549,42 @@
         agModels: this.availableModels,
         agConversationId: this.conversationId,
       });
+      if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage && this.config.apiKey) {
+        chrome.runtime.sendMessage({ type: "AG_RELAY_START", token: this.config.apiKey }).catch(() => {});
+      }
       this.els.quickPairInput.value = "";
       this._syncSettingsUI();
       this._onNodeConnectionChanged();
-      this._refreshTopWorldStatus?.();
+      this.els.settingsStatus.textContent = "Paired! Connecting to World…";
+      this.els.settingsStatus.classList.remove("ag-error");
+
+      // Verify reachability immediately; if the paired Quick Tunnel rotated or is mid-DNS propagation,
+      // auto-discover the node's live signed beacon / LAN bridge right away using the paired token.
+      (async () => {
+        const curBase = this._nodeBaseUrl();
+        const headers = this.config.apiKey ? { Authorization: `Bearer ${this.config.apiKey}` } : {};
+        if (curBase) {
+          const probe = await this._proxyFetchOnce(`${curBase}/health`, { method: "GET", headers });
+          if (!probe?.ok && this._isTunnelDropResult(probe)) {
+            this.els.settingsStatus.textContent = "Paired! Locating live World tunnel…";
+            await this._discoverLiveTunnelEndpoint(true);
+          }
+        }
+        this._refreshTopWorldStatus?.();
+        try {
+          await this._refreshModels();
+          this.els.settingsStatus.textContent = "Paired & ready";
+          this.els.settingsStatus.classList.remove("ag-error");
+        } catch {
+          this.els.settingsStatus.textContent = `Paired (${DEFAULT_BRIDGE_MODEL_LABEL})`;
+        }
+      })();
+
       if (!this._worldStatusTimer) {
         this._worldStatusTimer = setInterval(() => {
           if (this.isOpen) this._refreshTopWorldStatus?.();
         }, 6000);
       }
-      this.els.settingsStatus.textContent = "Paired! Loading models…";
-      this.els.settingsStatus.classList.remove("ag-error");
-      this._refreshModels().then(() => {
-        this.els.settingsStatus.textContent = "Paired & ready";
-      }).catch(() => {
-        this.els.settingsStatus.textContent = `Paired (${DEFAULT_BRIDGE_MODEL_LABEL})`;
-      });
       return true;
     }
 
