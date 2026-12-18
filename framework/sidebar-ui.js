@@ -3006,7 +3006,8 @@
           const obj = JSON.parse(atob(pad));
           const url = obj.url || obj.endpointUrl;
           const token = obj.token || obj.apiKey || "";
-          if (url && /^https?:\/\//i.test(url)) return { url, token };
+          const lanUrl = obj.lanUrl || obj.lanEndpointUrl || "";
+          if (url && /^https?:\/\//i.test(url)) return { url, token, lanUrl };
         } catch {}
       }
       if (s.startsWith("{")) {
@@ -3014,7 +3015,8 @@
           const obj = JSON.parse(s);
           const url = obj.url || obj.endpointUrl;
           const token = obj.token || obj.apiKey || "";
-          if (url && /^https?:\/\//i.test(url)) return { url, token };
+          const lanUrl = obj.lanUrl || obj.lanEndpointUrl || "";
+          if (url && /^https?:\/\//i.test(url)) return { url, token, lanUrl };
         } catch {}
       }
       const uMatch = s.match(/https?:\/\/\S+/);
@@ -3049,9 +3051,9 @@
       return /HTTP\s*530\b|Error\s*1033|error-1033|Cloudflare Tunnel error/i.test(combined);
     }
 
-    async _discoverTunnelBeaconDirect(token, currentEndpoint, waitRetry = false) {
+    async _discoverTunnelBeaconDirect(token, currentEndpoint, waitRetry = false, lanEndpoint = "") {
       const cleanTok = String(token || "").trim();
-      if (!cleanTok || !globalThis.crypto?.subtle) return { ok: false, url: null, changed: false };
+      if (!cleanTok || !globalThis.crypto?.subtle) return { ok: false, url: null, lanUrl: null, changed: false };
       const enc = new TextEncoder();
       const shaHex = async (s) => {
         const buf = await crypto.subtle.digest("SHA-256", enc.encode(s));
@@ -3068,7 +3070,42 @@
         const buf = await crypto.subtle.sign("HMAC", key, enc.encode(msg));
         return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
       };
-      const curNorm = String(currentEndpoint || "").trim().replace(/\/+$/, "");
+      const normChat = (raw) => {
+        const c = String(raw || "").trim().replace(/\/+$/, "");
+        if (!c || (!c.startsWith("https://") && !c.startsWith("http://"))) return "";
+        return c.endsWith("/chat") ? c : `${c}/chat`;
+      };
+      const isLan = (raw) => /^http:\/\/(?!127\.0\.0\.1(?::|\/|$)|localhost(?::|\/|$))/i.test(String(raw || "").trim());
+      const curNorm = normChat(currentEndpoint) || String(currentEndpoint || "").trim().replace(/\/+$/, "");
+      let knownLan = isLan(lanEndpoint) ? normChat(lanEndpoint) : isLan(curNorm) ? curNorm : "";
+      let liveLanFallback = "";
+      const authHeaders = cleanTok ? { Authorization: `Bearer ${cleanTok}` } : {};
+
+      const tryLanProbe = async (candLan) => {
+        const nl = isLan(candLan) ? normChat(candLan) : "";
+        if (!nl) return null;
+        const base = nl.replace(/\/chat\/?$/, "").replace(/\/+$/, "");
+        const probe = await this._proxyFetchOnce(`${base}/health`, { method: "GET", headers: authHeaders });
+        if (!probe?.ok) return null;
+        let data = null;
+        try { data = JSON.parse(probe.text || "{}"); } catch {}
+        if (isLan(data?.lanEndpointUrl)) knownLan = normChat(data.lanEndpointUrl);
+        else knownLan = nl;
+        liveLanFallback = knownLan;
+        const pub = normChat(data?.publicEndpointUrl || "");
+        if (pub.startsWith("https://") && (pub !== curNorm || data?.tunnelStatus === "live")) {
+          const pubBase = pub.replace(/\/chat\/?$/, "").replace(/\/+$/, "");
+          const pubProbe = await this._proxyFetchOnce(`${pubBase}/health`, { method: "GET", headers: authHeaders });
+          if (pubProbe?.ok) return { ok: true, url: pub, lanUrl: knownLan, changed: pub !== curNorm };
+        }
+        return null;
+      };
+
+      if (knownLan) {
+        const viaLan = await tryLanProbe(knownLan);
+        if (viaLan) return viaLan;
+      }
+
       const topic = `atmsync-${(await shaHex(`atmosphere-tunnel-beacon-v1:${cleanTok}`)).slice(0, 24)}`;
 
       const pollOnce = async () => {
@@ -3086,49 +3123,80 @@
             const env = JSON.parse(trimmed);
             if (env?.event !== "message" || !env.message) continue;
             const payload = JSON.parse(String(env.message));
-            const u = String(payload?.url || "").trim().replace(/\/+$/, "");
+            const u = normChat(payload?.url || "");
             const ts = Number(payload?.ts || 0);
             const sig = String(payload?.sig || "").trim().toLowerCase();
             if (!u.startsWith("https://") || !ts || !sig) continue;
             if (Math.abs(now - ts) > 24 * 60 * 60 * 1000) continue;
             if ((await hmacHex(cleanTok, `${u}|${ts}`)) !== sig) continue;
-            valid.push({ url: u, ts });
+            let verifiedLan = "";
+            const rawLan = normChat(payload?.lanUrl || "");
+            const rawLanSig = String(payload?.lanSig || "").trim().toLowerCase();
+            if (isLan(rawLan) && rawLanSig && (await hmacHex(cleanTok, `${rawLan}|${ts}`)) === rawLanSig) {
+              verifiedLan = rawLan;
+            }
+            valid.push({ url: u, lanUrl: verifiedLan, ts });
           } catch {}
         }
         if (!valid.length) return null;
         valid.sort((a, b) => b.ts - a.ts);
+        const newestLan = valid.find((v) => v.lanUrl)?.lanUrl || "";
+        if (newestLan && newestLan !== knownLan) {
+          const viaBeaconLan = await tryLanProbe(newestLan);
+          if (viaBeaconLan) return viaBeaconLan;
+        }
         const seen = new Set();
         const freshDiff = [];
         const sameList = [];
         for (const item of valid) {
           if (seen.has(item.url)) continue;
           seen.add(item.url);
-          if (item.url !== curNorm) freshDiff.push(item.url);
-          else sameList.push(item.url);
+          if (item.url !== curNorm) freshDiff.push(item);
+          else sameList.push(item);
           if (seen.size >= 3) break;
         }
-        for (const cand of [...freshDiff, ...sameList]) {
+        for (const item of [...freshDiff, ...sameList]) {
+          const cand = item.url;
           const base = cand.replace(/\/chat\/?$/, "").replace(/\/+$/, "");
-          const probe = await this._proxyFetchOnce(`${base}/health`, { method: "GET" });
-          if (probe?.ok) return { ok: true, url: cand, changed: cand !== curNorm };
+          let probe = await this._proxyFetchOnce(`${base}/health`, { method: "GET", headers: authHeaders });
+          if (!probe?.ok && cand !== curNorm && Math.abs(now - item.ts) < 120000) {
+            await new Promise((r) => setTimeout(r, 1500));
+            probe = await this._proxyFetchOnce(`${base}/health`, { method: "GET", headers: authHeaders });
+          }
+          if (probe?.ok) {
+            return { ok: true, url: cand, lanUrl: item.lanUrl || knownLan || null, changed: cand !== curNorm };
+          }
         }
         return null;
       };
 
       const first = await pollOnce();
       if (first) return first;
-      if (waitRetry) {
-        await new Promise((r) => setTimeout(r, 2500));
-        const second = await pollOnce();
-        if (second) return second;
+      if (liveLanFallback) {
+        return { ok: true, url: liveLanFallback, lanUrl: knownLan || liveLanFallback, changed: liveLanFallback !== curNorm };
       }
-      return { ok: false, url: null, changed: false };
+      if (waitRetry) {
+        for (const delayMs of [2200, 3200, 4500]) {
+          await new Promise((r) => setTimeout(r, delayMs));
+          if (knownLan) {
+            const viaLanRetry = await tryLanProbe(knownLan);
+            if (viaLanRetry) return viaLanRetry;
+          }
+          const next = await pollOnce();
+          if (next) return next;
+          if (liveLanFallback) {
+            return { ok: true, url: liveLanFallback, lanUrl: knownLan || liveLanFallback, changed: liveLanFallback !== curNorm };
+          }
+        }
+      }
+      return { ok: false, url: null, lanUrl: knownLan || null, changed: false };
     }
 
     async _discoverLiveTunnelEndpoint(waitRetry = false) {
       if (this.config?.adapter !== "http") return { ok: false, url: null, changed: false };
       const token = String(this.config?.apiKey || "").trim();
       const curEp = String(this.config?.endpointUrl || "").trim();
+      const lanEp = String(this.config?.lanEndpointUrl || "").trim();
       if (!token || !curEp || /^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/i.test(curEp)) {
         return { ok: false, url: null, changed: false };
       }
@@ -3145,6 +3213,7 @@
               type: "AG_DISCOVER_TUNNEL_BEACON",
               token,
               currentEndpoint: curEp,
+              lanEndpoint: lanEp,
               waitRetry: Boolean(waitRetry),
             });
           } catch {
@@ -3152,13 +3221,18 @@
           }
         }
         if (!res || typeof res.ok !== "boolean") {
-          res = await this._discoverTunnelBeaconDirect(token, curEp, waitRetry);
+          res = await this._discoverTunnelBeaconDirect(token, curEp, waitRetry, lanEp);
+        }
+        if (res?.lanUrl && res.lanUrl !== this.config.lanEndpointUrl) {
+          this.config.lanEndpointUrl = res.lanUrl;
+          this.storage.set({ agConfig: this.config }).catch(() => {});
         }
         if (res?.ok && res.url) {
           this._lastTunnelRecoverFailAt = 0;
           const prevBase = this._nodeBaseUrl();
           if (res.url !== this.config.endpointUrl) {
             this.config.endpointUrl = res.url;
+            if (res.lanUrl) this.config.lanEndpointUrl = res.lanUrl;
             if (this.els?.endpointInput) this.els.endpointInput.value = res.url;
             this.storage.set({ agConfig: this.config }).catch(() => {});
             const nextBase = this._nodeBaseUrl();
@@ -3167,9 +3241,11 @@
                 if (k.startsWith(prevBase)) this._imageCache.delete(k);
               }
             }
+            this._onNodeConnectionChanged();
+            this._refreshModels().catch(() => {});
             this._showToast?.("Reconnected to updated node tunnel");
           }
-          return { ok: true, url: res.url, changed: Boolean(res.changed) };
+          return { ok: true, url: res.url, lanUrl: res.lanUrl || null, changed: Boolean(res.changed) };
         }
         this._lastTunnelRecoverFailAt = Date.now();
         return { ok: false, url: null, changed: false };
@@ -3239,7 +3315,8 @@
       const base = this._nodeBaseUrl();
       if (base && typeof url === "string" && url.startsWith(base) && this._isTunnelDropResult(res)) {
         const is1033 = res.status === 530 || /Error\s*1033|error-1033/i.test(`${res.error || ""} ${res.text || ""}`);
-        const rec = await this._discoverLiveTunnelEndpoint(is1033);
+        const isQuickTunnelUrl = /\.trycloudflare\.com\b/i.test(base);
+        const rec = await this._discoverLiveTunnelEndpoint(is1033 || (isQuickTunnelUrl && res.status === 0));
         if (rec?.ok && rec.url) {
           const newBase = this._nodeBaseUrl();
           if (newBase) {
@@ -3247,10 +3324,16 @@
             return this._proxyFetchOnce(rewritten, options);
           }
         }
-        if (res.status === 530 || /Error\s*1033|error-1033/i.test(`${res.error || ""} ${res.text || ""}`)) {
+        if (is1033) {
           return {
             ...res,
             error: "Cloudflare Tunnel offline (Error 1033) — make sure Atmosphere is running on your phone and retry.",
+          };
+        }
+        if (isQuickTunnelUrl && res.status === 0) {
+          return {
+            ...res,
+            error: "Could not reach Atmosphere node (tunnel rotated after update or phone offline) — open Atmosphere on your phone and retry.",
           };
         }
       }
@@ -3834,7 +3917,8 @@
       const data = JSON.parse(res.text || "{}");
       const url = data.url || data.endpointUrl;
       const token = data.token || data.apiKey || "";
-      if (url && /^https?:\/\//i.test(url)) return { url, token };
+      const lanUrl = data.lanUrl || data.lanEndpointUrl || "";
+      if (url && /^https?:\/\//i.test(url)) return { url, token, lanUrl };
       throw new Error("Invalid pairing ticket response");
     }
 
@@ -4355,10 +4439,43 @@
       try {
         const headers = {};
         if (this.config?.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
-        const res = await this._proxyFetch(`${base}/health`, { method: "GET", headers, _noTunnelRecover: true });
+        let activeBase = base;
+        let res = await this._proxyFetchOnce(`${activeBase}/health`, { method: "GET", headers });
+        if (!res?.ok && this._isTunnelDropResult(res)) {
+          const rec = await this._discoverLiveTunnelEndpoint(false);
+          if (rec?.ok && rec.url) {
+            activeBase = this._nodeBaseUrl() || activeBase;
+            res = await this._proxyFetchOnce(`${activeBase}/health`, { method: "GET", headers });
+          }
+        }
         if (res?.ok && res.text) {
           const data = JSON.parse(res.text);
-          const worldName = data.nodeName || data.name || data.deviceName || fallbackHost;
+          if (
+            typeof data.lanEndpointUrl === "string" &&
+            /^http:\/\/(?!127\.0\.0\.1(?::|\/|$)|localhost(?::|\/|$))/i.test(data.lanEndpointUrl) &&
+            data.lanEndpointUrl !== this.config.lanEndpointUrl
+          ) {
+            this.config.lanEndpointUrl = data.lanEndpointUrl;
+            this.storage.set({ agConfig: this.config }).catch(() => {});
+          }
+          if (
+            typeof data.publicEndpointUrl === "string" &&
+            data.publicEndpointUrl.startsWith("https://") &&
+            data.tunnelStatus === "live" &&
+            /^http:\/\/(?!127\.0\.0\.1(?::|\/|$)|localhost(?::|\/|$))/i.test(this.config.endpointUrl || "") &&
+            data.publicEndpointUrl !== this.config.endpointUrl
+          ) {
+            const pubBase = data.publicEndpointUrl.replace(/\/chat\/?$/, "").replace(/\/+$/, "");
+            this._proxyFetchOnce(`${pubBase}/health`, { method: "GET", headers }).then((pubRes) => {
+              if (pubRes?.ok && this.config.endpointUrl !== data.publicEndpointUrl) {
+                this.config.endpointUrl = data.publicEndpointUrl;
+                if (this.els?.endpointInput) this.els.endpointInput.value = data.publicEndpointUrl;
+                this.storage.set({ agConfig: this.config }).catch(() => {});
+              }
+            }).catch(() => {});
+          }
+          const liveHost = activeBase.replace(/^https?:\/\//i, "").split("/")[0].slice(0, 20);
+          const worldName = data.nodeName || data.name || data.deviceName || liveHost;
           const st = localBusy
             ? (data.currentFocus ? `Working: ${data.currentFocus}` : "Thinking…")
             : (data.agentStatus || (data.busy ? "Working…" : "Ready"));
@@ -4406,6 +4523,7 @@
       this.config.adapter = "http";
       this.config.endpointUrl = parsed.url;
       this.config.apiKey = parsed.token;
+      this.config.lanEndpointUrl = parsed.lanUrl || "";
       if (prevEndpoint && prevEndpoint !== parsed.url) {
         this.conversationId = null;
         this.authSession = null;

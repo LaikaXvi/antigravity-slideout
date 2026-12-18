@@ -278,31 +278,123 @@ async function hmacSha256Hex(secret, message) {
   return Array.from(new Uint8Array(sigBuf), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-async function probeEndpointHealth(endpointUrl, timeoutMs = 6000) {
+async function probeEndpointHealthJson(endpointUrl, token = "", timeoutMs = 6000) {
   const base = String(endpointUrl || "").trim().replace(/\/chat\/?$/, "").replace(/\/+$/, "");
-  if (!base.startsWith("https://") && !base.startsWith("http://")) return false;
+  if (!base.startsWith("https://") && !base.startsWith("http://")) return { ok: false, data: null };
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
+    const headers = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
     const res = await fetch(`${base}/health`, {
       method: "GET",
+      headers,
       cache: "no-store",
       signal: ctrl.signal,
     });
-    return res.ok;
+    if (!res.ok) return { ok: false, data: null };
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
+    return { ok: true, data };
   } catch {
-    return false;
+    return { ok: false, data: null };
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function discoverTunnelBeacon(token, currentEndpoint, waitRetry = false) {
+async function probeEndpointHealth(endpointUrl, timeoutMs = 6000, token = "") {
+  const res = await probeEndpointHealthJson(endpointUrl, token, timeoutMs);
+  return res.ok;
+}
+
+function normalizeNodeChatUrl(raw) {
+  const clean = String(raw || "").trim().replace(/\/+$/, "");
+  if (!clean || (!clean.startsWith("https://") && !clean.startsWith("http://"))) return "";
+  return clean.endsWith("/chat") ? clean : `${clean}/chat`;
+}
+
+function isNonLoopbackLanUrl(raw) {
+  return /^http:\/\/(?!127\.0\.0\.1(?::|\/|$)|localhost(?::|\/|$))/i.test(String(raw || "").trim());
+}
+
+async function persistRecoveredEndpoint(token, nextUrl, nextLanUrl = "") {
   const cleanTok = String(token || "").trim();
-  if (!cleanTok) return { ok: false, url: null, changed: false };
-  const curNorm = String(currentEndpoint || "").trim().replace(/\/+$/, "");
+  const normUrl = normalizeNodeChatUrl(nextUrl);
+  const normLan = isNonLoopbackLanUrl(nextLanUrl) ? normalizeNodeChatUrl(nextLanUrl) : "";
+  if (!cleanTok || !normUrl) return;
+  try {
+    const data = await chrome.storage.sync.get("agConfig");
+    const cfg = data?.agConfig;
+    if (!cfg || cfg.adapter !== "http" || String(cfg.apiKey || "").trim() !== cleanTok) return;
+    let dirty = false;
+    if (cfg.endpointUrl !== normUrl) {
+      cfg.endpointUrl = normUrl;
+      dirty = true;
+    }
+    if (normLan && cfg.lanEndpointUrl !== normLan) {
+      cfg.lanEndpointUrl = normLan;
+      dirty = true;
+    }
+    if (dirty) {
+      await chrome.storage.sync.set({ agConfig: cfg });
+    }
+  } catch {
+    // ignore storage sync errors
+  }
+}
+
+async function discoverTunnelBeacon(token, currentEndpoint, waitRetry = false, lanEndpoint = "") {
+  const cleanTok = String(token || "").trim();
+  if (!cleanTok) return { ok: false, url: null, lanUrl: null, changed: false };
+  const curNorm = normalizeNodeChatUrl(currentEndpoint) || String(currentEndpoint || "").trim().replace(/\/+$/, "");
+  let knownLan = isNonLoopbackLanUrl(lanEndpoint)
+    ? normalizeNodeChatUrl(lanEndpoint)
+    : isNonLoopbackLanUrl(curNorm)
+    ? curNorm
+    : "";
+  if (!knownLan) {
+    try {
+      const saved = await chrome.storage.sync.get("agConfig");
+      const savedLan = saved?.agConfig?.lanEndpointUrl;
+      if (isNonLoopbackLanUrl(savedLan)) knownLan = normalizeNodeChatUrl(savedLan);
+    } catch {}
+  }
+
   const topicDigest = await sha256Hex(`atmosphere-tunnel-beacon-v1:${cleanTok}`);
   const topic = `atmsync-${topicDigest.slice(0, 24)}`;
+  let liveLanFallback = "";
+
+  const tryLanProbe = async (lanCandidate) => {
+    const normLan = isNonLoopbackLanUrl(lanCandidate) ? normalizeNodeChatUrl(lanCandidate) : "";
+    if (!normLan) return null;
+    const lanRes = await probeEndpointHealthJson(normLan, cleanTok, 2200);
+    if (!lanRes.ok) return null;
+    const reportedLan = isNonLoopbackLanUrl(lanRes.data?.lanEndpointUrl)
+      ? normalizeNodeChatUrl(lanRes.data.lanEndpointUrl)
+      : normLan;
+    knownLan = reportedLan || normLan;
+    liveLanFallback = knownLan;
+    const reportedPub = normalizeNodeChatUrl(lanRes.data?.publicEndpointUrl || "");
+    if (
+      reportedPub.startsWith("https://") &&
+      (reportedPub !== curNorm || lanRes.data?.tunnelStatus === "live") &&
+      (await probeEndpointHealth(reportedPub, 4500, cleanTok))
+    ) {
+      await persistRecoveredEndpoint(cleanTok, reportedPub, knownLan);
+      return { ok: true, url: reportedPub, lanUrl: knownLan, changed: reportedPub !== curNorm };
+    }
+    return null;
+  };
+
+  if (knownLan) {
+    const instantViaLan = await tryLanProbe(knownLan);
+    if (instantViaLan) return instantViaLan;
+  }
 
   const pollOnce = async () => {
     const ctrl = new AbortController();
@@ -332,7 +424,7 @@ async function discoverTunnelBeacon(token, currentEndpoint, waitRetry = false) {
         const env = JSON.parse(trimmed);
         if (env?.event !== "message" || !env.message) continue;
         const payload = JSON.parse(String(env.message));
-        const u = String(payload?.url || "").trim().replace(/\/+$/, "");
+        const u = normalizeNodeChatUrl(payload?.url || "");
         const ts = Number(payload?.ts || 0);
         const sig = String(payload?.sig || "").trim().toLowerCase();
         if (!u.startsWith("https://") || !ts || !sig) continue;
@@ -340,13 +432,26 @@ async function discoverTunnelBeacon(token, currentEndpoint, waitRetry = false) {
         if (Math.abs(now - ts) > 24 * 60 * 60 * 1000) continue;
         const expected = await hmacSha256Hex(cleanTok, `${u}|${ts}`);
         if (expected !== sig) continue;
-        valid.push({ url: u, ts });
+        let verifiedLan = "";
+        const rawLan = normalizeNodeChatUrl(payload?.lanUrl || "");
+        const rawLanSig = String(payload?.lanSig || "").trim().toLowerCase();
+        if (isNonLoopbackLanUrl(rawLan) && rawLanSig) {
+          const expectedLan = await hmacSha256Hex(cleanTok, `${rawLan}|${ts}`);
+          if (expectedLan === rawLanSig) verifiedLan = rawLan;
+        }
+        valid.push({ url: u, lanUrl: verifiedLan, ts });
       } catch {
         // ignore malformed lines
       }
     }
     if (!valid.length) return null;
     valid.sort((a, b) => b.ts - a.ts);
+
+    const newestLan = valid.find((v) => v.lanUrl)?.lanUrl || "";
+    if (newestLan && newestLan !== knownLan) {
+      const viaBeaconLan = await tryLanProbe(newestLan);
+      if (viaBeaconLan) return viaBeaconLan;
+    }
 
     // Deduplicate newest-first, trying candidates different from dead URL first
     const seen = new Set();
@@ -355,14 +460,23 @@ async function discoverTunnelBeacon(token, currentEndpoint, waitRetry = false) {
     for (const item of valid) {
       if (seen.has(item.url)) continue;
       seen.add(item.url);
-      if (item.url !== curNorm) freshDiff.push(item.url);
-      else sameList.push(item.url);
+      if (item.url !== curNorm) freshDiff.push(item);
+      else sameList.push(item);
       if (seen.size >= 3) break;
     }
     const candidates = [...freshDiff, ...sameList];
-    for (const cand of candidates) {
-      if (await probeEndpointHealth(cand, 6000)) {
-        return { ok: true, url: cand, changed: cand !== curNorm };
+    for (const item of candidates) {
+      const cand = item.url;
+      let healthy = await probeEndpointHealth(cand, 5500, cleanTok);
+      if (!healthy && cand !== curNorm && Math.abs(now - item.ts) < 120000) {
+        // Brand-new Quick Tunnel DNS may take ~1-2s to resolve at local resolver
+        await new Promise((r) => setTimeout(r, 1500));
+        healthy = await probeEndpointHealth(cand, 5500, cleanTok);
+      }
+      if (healthy) {
+        const bestLan = item.lanUrl || knownLan || "";
+        await persistRecoveredEndpoint(cleanTok, cand, bestLan);
+        return { ok: true, url: cand, lanUrl: bestLan || null, changed: cand !== curNorm };
       }
     }
     return null;
@@ -370,12 +484,37 @@ async function discoverTunnelBeacon(token, currentEndpoint, waitRetry = false) {
 
   const first = await pollOnce();
   if (first) return first;
-  if (waitRetry) {
-    await new Promise((r) => setTimeout(r, 2500));
-    const second = await pollOnce();
-    if (second) return second;
+  if (liveLanFallback) {
+    await persistRecoveredEndpoint(cleanTok, liveLanFallback, knownLan);
+    return {
+      ok: true,
+      url: liveLanFallback,
+      lanUrl: knownLan || liveLanFallback,
+      changed: liveLanFallback !== curNorm,
+    };
   }
-  return { ok: false, url: null, changed: false };
+  if (waitRetry) {
+    const retryDelays = [2200, 3200, 4500];
+    for (const delayMs of retryDelays) {
+      await new Promise((r) => setTimeout(r, delayMs));
+      if (knownLan) {
+        const viaLanRetry = await tryLanProbe(knownLan);
+        if (viaLanRetry) return viaLanRetry;
+      }
+      const next = await pollOnce();
+      if (next) return next;
+      if (liveLanFallback) {
+        await persistRecoveredEndpoint(cleanTok, liveLanFallback, knownLan);
+        return {
+          ok: true,
+          url: liveLanFallback,
+          lanUrl: knownLan || liveLanFallback,
+          changed: liveLanFallback !== curNorm,
+        };
+      }
+    }
+  }
+  return { ok: false, url: null, lanUrl: knownLan || null, changed: false };
 }
 
 function bytesToBase64(bytes) {
@@ -530,17 +669,52 @@ async function executeRelayCommand(cryptoKey, resTopic, cmd) {
   }
 }
 
+async function handleLiveBeaconPush(token, rawMessage) {
+  const cleanTok = String(token || "").trim();
+  if (!cleanTok || !rawMessage) return;
+  try {
+    const payload = JSON.parse(String(rawMessage));
+    const u = normalizeNodeChatUrl(payload?.url || "");
+    const ts = Number(payload?.ts || 0);
+    const sig = String(payload?.sig || "").trim().toLowerCase();
+    if (!u.startsWith("https://") || !ts || !sig) return;
+    if (Math.abs(Date.now() - ts) > 24 * 60 * 60 * 1000) return;
+    const expected = await hmacSha256Hex(cleanTok, `${u}|${ts}`);
+    if (expected !== sig) return;
+    let verifiedLan = "";
+    const rawLan = normalizeNodeChatUrl(payload?.lanUrl || "");
+    const rawLanSig = String(payload?.lanSig || "").trim().toLowerCase();
+    if (isNonLoopbackLanUrl(rawLan) && rawLanSig) {
+      const expectedLan = await hmacSha256Hex(cleanTok, `${rawLan}|${ts}`);
+      if (expectedLan === rawLanSig) verifiedLan = rawLan;
+    }
+    let healthy = await probeEndpointHealth(u, 5500, cleanTok);
+    if (!healthy) {
+      await new Promise((r) => setTimeout(r, 1800));
+      healthy = await probeEndpointHealth(u, 5500, cleanTok);
+    }
+    if (healthy) {
+      await persistRecoveredEndpoint(cleanTok, u, verifiedLan);
+    }
+  } catch {
+    // ignore malformed beacon push
+  }
+}
+
 async function runRelayLoop(token) {
   if (relayState.running) return;
   relayState.running = true;
-  const { cryptoKey, cmdTopic, resTopic } = await deriveRelayChannel(token);
+  const cleanTok = String(token || "").trim();
+  const { cryptoKey, cmdTopic, resTopic } = await deriveRelayChannel(cleanTok);
+  const beaconDigest = await sha256Hex(`atmosphere-tunnel-beacon-v1:${cleanTok}`);
+  const beaconTopic = `atmsync-${beaconDigest.slice(0, 24)}`;
   const pendingChunks = new Map();
 
   while (relayState.running && relayState.token === token) {
     const ctrl = new AbortController();
     relayState.abort = ctrl;
     try {
-      const resp = await fetch(`${NTFY_BASE}/${cmdTopic}/json`, {
+      const resp = await fetch(`${NTFY_BASE}/${cmdTopic},${beaconTopic}/json`, {
         signal: ctrl.signal,
         cache: "no-store",
       });
@@ -564,6 +738,10 @@ async function runRelayLoop(token) {
             continue;
           }
           if (ev.event !== "message" || !ev.message) continue;
+          if (ev.topic === beaconTopic) {
+            handleLiveBeaconPush(cleanTok, ev.message);
+            continue;
+          }
           const m = ev.message;
           const c1 = m.indexOf(":");
           const c2 = c1 >= 0 ? m.indexOf(":", c1 + 1) : -1;
@@ -652,6 +830,16 @@ async function autoStartRelayFromStorage() {
     const cfg = data?.agConfig;
     if (cfg?.adapter === "http" && cfg?.apiKey) {
       startRelay(cfg.apiKey, null);
+      if (
+        cfg.endpointUrl &&
+        !/^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/i.test(String(cfg.endpointUrl))
+      ) {
+        probeEndpointHealth(cfg.endpointUrl, 4500, cfg.apiKey).then((alive) => {
+          if (!alive) {
+            discoverTunnelBeacon(cfg.apiKey, cfg.endpointUrl, false, cfg.lanEndpointUrl || "").catch(() => {});
+          }
+        });
+      }
     }
   } catch {
     // ignore
@@ -729,9 +917,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg?.type === "AG_DISCOVER_TUNNEL_BEACON") {
-    discoverTunnelBeacon(msg.token, msg.currentEndpoint, Boolean(msg.waitRetry))
-      .then((res) => sendResponse(res || { ok: false, url: null, changed: false }))
-      .catch(() => sendResponse({ ok: false, url: null, changed: false }));
+    discoverTunnelBeacon(
+      msg.token,
+      msg.currentEndpoint,
+      Boolean(msg.waitRetry),
+      msg.lanEndpoint || ""
+    )
+      .then((res) => sendResponse(res || { ok: false, url: null, lanUrl: null, changed: false }))
+      .catch(() => sendResponse({ ok: false, url: null, lanUrl: null, changed: false }));
     return true;
   }
 

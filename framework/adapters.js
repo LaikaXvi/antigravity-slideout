@@ -20,7 +20,7 @@
       typeof chrome !== "undefined" &&
       chrome.runtime &&
       typeof chrome.runtime.sendMessage === "function" &&
-      location.protocol !== "chrome-extension:"
+      typeof document !== "undefined"
     ) {
       if (signal?.aborted) {
         const err = new Error("Aborted");
@@ -586,7 +586,7 @@
       typeof chrome === "undefined" ||
       !chrome.runtime ||
       typeof chrome.runtime.connect !== "function" ||
-      location.protocol === "chrome-extension:"
+      typeof document === "undefined"
     ) {
       throw new Error("PORT_STREAM_UNAVAILABLE");
     }
@@ -655,7 +655,9 @@
           err.name = "AbortError";
           finishErr(err);
         } else if (msg.type === "error") {
-          finishErr(new Error(msg.error || `HTTP ${msg.status || "error"}`));
+          const streamErr = new Error(msg.error || `HTTP ${msg.status || "error"}`);
+          streamErr.httpStatus = typeof msg.status === "number" ? msg.status : 0;
+          finishErr(streamErr);
         }
       });
       port.onDisconnect.addListener(() => {
@@ -687,11 +689,19 @@
     );
   }
 
-  function formatTunnelAwareError(err) {
+  function formatTunnelAwareError(err, endpointUrl = "") {
     const msg = String(err?.message || err || "Request failed");
     if (/HTTP\s*530\b|Error\s*1033|error-1033|Cloudflare Tunnel error/i.test(msg)) {
       return new Error(
-        "Cloudflare Tunnel offline (Error 1033) — the host node's tunnel disconnected or rotated and auto-reconnect could not reach a live endpoint yet. Make sure Atmosphere is running on your phone, then retry."
+        "Cloudflare Tunnel offline (Error 1033) — the host node's tunnel rotated or disconnected and auto-reconnect could not reach a live endpoint yet. Open Atmosphere on your phone, wait a few seconds, and retry."
+      );
+    }
+    if (
+      /Failed to fetch|NetworkError|Load failed/i.test(msg) &&
+      /\.trycloudflare\.com\b/i.test(String(endpointUrl || ""))
+    ) {
+      return new Error(
+        "Could not reach Atmosphere node (Quick Tunnel rotated after update or phone is offline) — open Atmosphere on your phone and retry in a few seconds."
       );
     }
     return err instanceof Error ? err : new Error(msg);
@@ -948,8 +958,15 @@
         } catch (directErr) {
           if (directErr.name === "AbortError") throw directErr;
           // If direct fetch received an explicit HTTP response (e.g. 530/1033, 401, 500),
-          // don't hammer the same dead URL via proxy fallbacks — let tunnel recovery handle it.
-          if (typeof directErr.httpStatus === "number" && directErr.httpStatus > 0) {
+          // or we are already inside an extension document (chrome-extension:// Side Panel) where
+          // host_permissions apply directly without page CORS/CSP, skip redundant retries on the
+          // dead URL and immediately trigger tunnel beacon recovery.
+          if (
+            (typeof directErr.httpStatus === "number" && directErr.httpStatus > 0) ||
+            (typeof location !== "undefined" &&
+              location.protocol === "chrome-extension:" &&
+              isCloudflareTunnelDisconnect(directErr, directErr.httpStatus || 0))
+          ) {
             throw directErr;
           }
           try {
@@ -1007,7 +1024,7 @@
               // fall through to clean error
             }
           }
-          throw formatTunnelAwareError(err);
+          throw formatTunnelAwareError(err, activeEndpoint);
         }
       }
     },
