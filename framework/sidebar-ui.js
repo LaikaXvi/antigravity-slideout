@@ -1245,15 +1245,18 @@
         theme: { ...DEFAULT_THEME },
       };
       const initialUid = makeUserId();
-      this.userProfile = {
+      this.anonProfile = {
         id: initialUid,
         tag: tagForUserId(initialUid),
         name: "",
-        color: USER_COLOR_PALETTE[0],
+        color: colorForUserId(initialUid),
         avatar: "",
         groupMode: true,
         mentionOnly: false,
       };
+      this.userProfile = { ...this.anonProfile };
+      this.accountProfiles = {};
+      this._firestoreUnavailable = false;
       this.nodeUsers = [];
       this.authSession = { sessionToken: "", refreshToken: "", expiresAt: 0, account: null };
       this.includeContext = false;
@@ -1317,6 +1320,8 @@
       const saved = await this.storage.get([
         "agConfig",
         "agUserProfile",
+        "agAnonProfile",
+        "agAccountProfiles",
         "agAuthSession",
         "agMessages",
         "agModels",
@@ -1338,22 +1343,27 @@
           this.config.adapter = "gemini";
         }
       }
-      if (saved.agUserProfile && typeof saved.agUserProfile === "object") {
-        const uid = saved.agUserProfile.id || this.userProfile.id;
-        this.userProfile = {
-          ...this.userProfile,
-          ...saved.agUserProfile,
-          id: uid,
-          tag: /^\d{4}$/.test(String(saved.agUserProfile.tag || "")) ? String(saved.agUserProfile.tag) : tagForUserId(uid),
-          name: cleanBaseUsername(saved.agUserProfile.name),
-          avatar: typeof saved.agUserProfile.avatar === "string" ? saved.agUserProfile.avatar : "",
+      if (saved.agAnonProfile && typeof saved.agAnonProfile === "object") {
+        const anonId = /^cli_[a-z0-9]+$/i.test(String(saved.agAnonProfile.id || ""))
+          ? String(saved.agAnonProfile.id)
+          : this.anonProfile.id;
+        this.anonProfile = {
+          ...this.anonProfile,
+          id: anonId,
+          tag: /^\d{4}$/.test(String(saved.agAnonProfile.tag || ""))
+            ? String(saved.agAnonProfile.tag)
+            : tagForUserId(anonId),
+          name: "",
+          color: colorForUserId(anonId, saved.agAnonProfile.color),
+          avatar: typeof saved.agAnonProfile.avatar === "string" ? saved.agAnonProfile.avatar : "",
           groupMode: true,
+          mentionOnly: Boolean(saved.agAnonProfile.mentionOnly),
         };
-        this.userProfile.color = colorForUserId(this.userProfile.id, this.userProfile.color);
       } else {
-        this.userProfile.tag = tagForUserId(this.userProfile.id);
-        this.userProfile.color = colorForUserId(this.userProfile.id);
-        this.storage.set({ agUserProfile: this.userProfile }).catch(() => {});
+        this.storage.set({ agAnonProfile: this.anonProfile }).catch(() => {});
+      }
+      if (saved.agAccountProfiles && typeof saved.agAccountProfiles === "object") {
+        this.accountProfiles = this._sanitizeAccountProfilesMap(saved.agAccountProfiles);
       }
       if (saved.agAuthSession && typeof saved.agAuthSession === "object") {
         this.authSession = {
@@ -1362,6 +1372,44 @@
           expiresAt: Number(saved.agAuthSession.expiresAt || 0),
           account: saved.agAuthSession.account || null,
         };
+      }
+      const signedInAcc = this.authSession?.sessionToken && this.authSession?.account?.id
+        ? this.authSession.account
+        : null;
+      if (signedInAcc) {
+        const uid = signedInAcc.id;
+        const vault = this.accountProfiles[uid] || {};
+        const tag = /^\d{4}$/.test(String(signedInAcc.tag || vault.tag || ""))
+          ? String(signedInAcc.tag || vault.tag)
+          : this._allocateUniqueTagForUid(uid);
+        const cleanName = cleanBaseUsername(signedInAcc.username || vault.name || "");
+        const nonCollidingName =
+          cleanName && !this._isUsernameTakenByOtherAccount(cleanName, uid)
+            ? cleanName
+            : this._deriveUniqueFallbackUsername(signedInAcc.email || "", uid, tag);
+        this.userProfile = {
+          id: uid,
+          tag,
+          name: nonCollidingName,
+          color: colorForUserId(uid, signedInAcc.color || vault.color || ""),
+          avatar: typeof (signedInAcc.avatar ?? vault.avatar) === "string" ? (signedInAcc.avatar || vault.avatar || "") : "",
+          groupMode: true,
+          mentionOnly: Boolean(
+            typeof signedInAcc.settings?.mentionOnly === "boolean"
+              ? signedInAcc.settings.mentionOnly
+              : vault.mentionOnly
+          ),
+        };
+        this.authSession.account = {
+          ...signedInAcc,
+          tag,
+          username: nonCollidingName,
+          displayName: `${nonCollidingName}#${tag}`,
+        };
+      } else {
+        // Signed out: strictly use isolated anonymous client identity (never leak a previous account's username or UID)
+        this.userProfile = { ...this.anonProfile, name: "" };
+        this.storage.set({ agUserProfile: this.userProfile }).catch(() => {});
       }
       if (Array.isArray(saved.agModels) && saved.agModels.length) {
         this.availableModels = saved.agModels;
@@ -1708,6 +1756,15 @@
                   <div class="ag-static-username-box">
                     <div class="ag-static-username-val" id="agProfileStaticName">Client#0000</div>
                     <div class="ag-share-qr-hint" id="agProfileIdMeta" style="text-align:left">Placeholder tag until you create an account</div>
+                    <div id="agClaimUsernameWrap" style="margin-top:8px" hidden>
+                      <div class="ag-share-row">
+                        <input id="agClaimUsernameInput" type="text" maxlength="27" placeholder="Set permanent unique username" style="flex:1;min-width:0" />
+                        <button type="button" class="ag-btn ag-btn-primary" id="agClaimUsernameBtn">Lock Username</button>
+                      </div>
+                      <div class="ag-share-qr-hint" style="text-align:left;margin-top:4px">
+                        One-time claim: locks this unique username permanently to this email account.
+                      </div>
+                    </div>
                   </div>
                 </div>
                 <div class="ag-field">
@@ -2271,6 +2328,9 @@
         avatarRemoveBtn: $("#agAvatarRemoveBtn"),
         avatarFileInput: $("#agAvatarFileInput"),
         profileColorHexInput: $("#agProfileColorHexInput"),
+        claimUsernameWrap: $("#agClaimUsernameWrap"),
+        claimUsernameInput: $("#agClaimUsernameInput"),
+        claimUsernameBtn: $("#agClaimUsernameBtn"),
         authRoleBadge: $("#agAuthRoleBadge"),
         authSignedOut: $("#agAuthSignedOut"),
         authSignedIn: $("#agAuthSignedIn"),
@@ -2464,6 +2524,31 @@
             return;
           }
           if (areaName !== "local") return;
+          if (changes.agAccountProfiles?.newValue && typeof changes.agAccountProfiles.newValue === "object") {
+            this.accountProfiles = this._sanitizeAccountProfilesMap(changes.agAccountProfiles.newValue);
+          }
+          if (changes.agAuthSession?.newValue && typeof changes.agAuthSession.newValue === "object") {
+            const nextSess = changes.agAuthSession.newValue;
+            const prevTok = this.authSession?.sessionToken || "";
+            const nextTok = nextSess.sessionToken || "";
+            const prevUid = this.authSession?.account?.id || "";
+            const nextUid = nextSess.account?.id || "";
+            this.authSession = {
+              sessionToken: nextTok,
+              refreshToken: nextSess.refreshToken || "",
+              expiresAt: Number(nextSess.expiresAt || 0),
+              account: nextSess.account || null,
+            };
+            if (!nextTok || !nextSess.account) {
+              this.userProfile = { ...this.anonProfile, name: "" };
+              this._renderAuthUI();
+              this._syncProfileUI();
+              this._renderMessages();
+            } else if (prevTok !== nextTok || prevUid !== nextUid) {
+              this._applyAccountToLocal(nextSess.account, false);
+              this._renderAuthUI();
+            }
+          }
           if (changes.agComposerDraft) {
             const nextDraft =
               typeof changes.agComposerDraft.newValue === "string"
@@ -7674,14 +7759,24 @@
       const tag = /^\d{4}$/.test(String(p.tag || "")) ? String(p.tag) : tagForUserId(p.id);
       const label = this._getTaggedUsername() || `Client#${tag}`;
       const signedIn = Boolean(this.authSession?.sessionToken && this.authSession?.account);
+      const usernameLocked = Boolean(this.authSession?.account?.usernameLocked);
       if (els?.profileStaticName) {
         els.profileStaticName.textContent = label;
         els.profileStaticName.style.color = col;
       }
       if (els?.profileIdMeta) {
         els.profileIdMeta.textContent = signedIn
-          ? `Static account username · ID: ${p.id || "—"}`
+          ? (usernameLocked
+            ? `Static account username · ID: ${p.id || "—"}`
+            : `Legacy account — lock your permanent unique username below · ID: ${p.id || "—"}`)
           : `Placeholder tag until you create an account · ID: ${p.id || "—"}`;
+      }
+      if (els?.claimUsernameWrap) {
+        const showClaim = signedIn && !usernameLocked;
+        els.claimUsernameWrap.hidden = !showClaim;
+        if (showClaim && els.claimUsernameInput && document.activeElement !== els.claimUsernameInput && !els.claimUsernameInput.value) {
+          els.claimUsernameInput.value = cleanBaseUsername(p.name || "");
+        }
       }
       if (els?.profileAvatarPreview) {
         els.profileAvatarPreview.innerHTML = this._renderAvatarRingHtml(label, col, p.avatar || "", "ag-avatar-lg");
@@ -7749,6 +7844,13 @@
       els?.gateModeRegisterBtn?.addEventListener("click", () => this._setAuthFormMode(true, true));
 
       els?.saveProfileBtn?.addEventListener("click", () => this._saveUserProfile());
+      els?.claimUsernameBtn?.addEventListener("click", () => this._claimStaticUsername());
+      els?.claimUsernameInput?.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          this._claimStaticUsername();
+        }
+      });
       els?.refreshUsersBtn?.addEventListener("click", () => this._refreshNodeUsers());
       els?.authLoginBtn?.addEventListener("click", () => this._doAuth("login", false));
       els?.authRegisterBtn?.addEventListener("click", () => this._doAuth("register", false));
@@ -7794,18 +7896,265 @@
       });
     }
 
+    _sanitizeAccountProfilesMap(rawMap) {
+      const out = {};
+      if (!rawMap || typeof rawMap !== "object") return out;
+      const usedNames = new Set();
+      const usedTags = new Set();
+      const entries = Object.entries(rawMap).filter(([uid, rec]) => uid && rec && typeof rec === "object");
+      // Process locked accounts first so locked static usernames always keep priority over un-locked fallbacks
+      entries.sort((a, b) => Number(Boolean(b[1]?.usernameLocked)) - Number(Boolean(a[1]?.usernameLocked)));
+      for (const [uid, rec] of entries) {
+        let tag = /^\d{4}$/.test(String(rec.tag || "")) ? String(rec.tag) : tagForUserId(uid);
+        if (usedTags.has(tag)) {
+          const baseNum = parseInt(tagForUserId(uid), 10) || 0;
+          for (let off = 1; off < 10000; off++) {
+            const cand = String((baseNum + off) % 10000).padStart(4, "0");
+            if (!usedTags.has(cand)) {
+              tag = cand;
+              break;
+            }
+          }
+        }
+        usedTags.add(tag);
+
+        let name = cleanBaseUsername(rec.name || rec.username || "");
+        let locked = Boolean(rec.usernameLocked && name.length >= 2);
+        if (!name || usedNames.has(name.toLowerCase())) {
+          const emailPrefix = cleanBaseUsername(String(rec.email || "").split("@")[0] || "");
+          if (emailPrefix.length >= 2 && !usedNames.has(emailPrefix.toLowerCase())) {
+            name = emailPrefix;
+          } else {
+            const base = (emailPrefix || name || "User").slice(0, 21);
+            name = cleanBaseUsername(`${base}_${tag}`);
+          }
+          locked = false;
+        }
+        usedNames.add(name.toLowerCase());
+
+        out[uid] = {
+          id: uid,
+          tag,
+          name,
+          email: String(rec.email || ""),
+          color: colorForUserId(uid, rec.color || ""),
+          avatar: typeof rec.avatar === "string" ? rec.avatar : "",
+          mentionOnly: Boolean(rec.mentionOnly),
+          usernameLocked: locked,
+          updatedAt: Number(rec.updatedAt || 0),
+        };
+      }
+      return out;
+    }
+
+    _isUsernameTakenByOtherAccount(rawUsername, excludeUid = "") {
+      const cleaned = cleanBaseUsername(rawUsername).toLowerCase();
+      if (!cleaned) return false;
+      for (const [uid, rec] of Object.entries(this.accountProfiles || {})) {
+        if (uid !== excludeUid && cleanBaseUsername(rec?.name || "").toLowerCase() === cleaned) {
+          return true;
+        }
+      }
+      for (const u of this.nodeUsers || []) {
+        if (u?.id && u.id !== excludeUid) {
+          const uBase = cleanBaseUsername(String(u.name || "").split("#")[0]);
+          if (uBase && uBase.toLowerCase() === cleaned && uBase.toLowerCase() !== "client") {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    _allocateUniqueTagForUid(uid, preferredTag = "") {
+      const taken = new Set();
+      for (const [otherUid, rec] of Object.entries(this.accountProfiles || {})) {
+        if (otherUid !== uid && /^\d{4}$/.test(String(rec?.tag || ""))) {
+          taken.add(String(rec.tag));
+        }
+      }
+      for (const u of this.nodeUsers || []) {
+        if (u?.id && u.id !== uid && /^\d{4}$/.test(String(u?.tag || ""))) {
+          taken.add(String(u.tag));
+        }
+      }
+      if (/^\d{4}$/.test(String(preferredTag || "")) && !taken.has(String(preferredTag))) {
+        return String(preferredTag);
+      }
+      const base = parseInt(tagForUserId(uid), 10) || 0;
+      for (let off = 0; off < 10000; off++) {
+        const cand = String((base + off) % 10000).padStart(4, "0");
+        if (!taken.has(cand)) return cand;
+      }
+      return tagForUserId(uid);
+    }
+
+    _deriveUniqueFallbackUsername(email, uid, tag) {
+      const prefix = cleanBaseUsername(String(email || "").split("@")[0] || "");
+      if (prefix.length >= 2 && prefix.toLowerCase() !== "client" && !this._isUsernameTakenByOtherAccount(prefix, uid)) {
+        return prefix;
+      }
+      const base = (prefix.length >= 2 ? prefix : "User").slice(0, 21);
+      const tagged = cleanBaseUsername(`${base}_${tag}`);
+      if (!this._isUsernameTakenByOtherAccount(tagged, uid)) return tagged;
+      for (let n = 2; n < 9999; n++) {
+        const cand = cleanBaseUsername(`${base}_${n}`);
+        if (!this._isUsernameTakenByOtherAccount(cand, uid)) return cand;
+      }
+      return cleanBaseUsername(`User_${String(uid || "").slice(-6)}`);
+    }
+
+    async _checkUsernameAvailableEverywhere(rawUsername, excludeUid = "") {
+      const cleaned = cleanBaseUsername(rawUsername);
+      if (cleaned.length < 2) {
+        return { ok: false, error: "Username must be at least 2 characters." };
+      }
+      if (cleaned.toLowerCase() === "client") {
+        return { ok: false, error: "\"Client\" is reserved for anonymous guests — choose a unique username." };
+      }
+      if (this._isUsernameTakenByOtherAccount(cleaned, excludeUid)) {
+        return { ok: false, error: `Username "${cleaned}" is already registered to another account.` };
+      }
+      const base = this._nodeBaseUrl();
+      if (this.config.adapter === "http" && base) {
+        try {
+          const headers = {};
+          if (this.config.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
+          const qs = `username=${encodeURIComponent(cleaned)}&excludeId=${encodeURIComponent(excludeUid || "")}`;
+          const res = await this._proxyFetch(`${base}/auth/check-username?${qs}`, { method: "GET", headers });
+          if (res?.ok && res.text) {
+            const d = JSON.parse(res.text);
+            if (d && d.available === false) {
+              return { ok: false, error: `Username "${cleaned}" is already registered on this World.` };
+            }
+          }
+        } catch {}
+      }
+      return { ok: true, username: cleaned };
+    }
+
+    async _fbUpdateAuthDisplayName(idToken, displayName) {
+      if (!idToken || !displayName) return false;
+      try {
+        const res = await this._proxyFetch(`${FB_AUTH_BASE}/accounts:update?key=${FB_API_KEY}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            idToken,
+            displayName,
+            returnSecureToken: false,
+          }),
+        });
+        return Boolean(res?.ok);
+      } catch {
+        return false;
+      }
+    }
+
+    async _syncAccountWithNode(idToken, opts = {}) {
+      const base = this._nodeBaseUrl();
+      if (this.config.adapter !== "http" || !base || !idToken) return null;
+      try {
+        const headers = {
+          "Content-Type": "application/json",
+          "X-Atmosphere-Session": idToken,
+        };
+        if (this.config.apiKey) headers["Authorization"] = `Bearer ${this.config.apiKey}`;
+        const payload = { idToken };
+        if (typeof opts.username === "string" && opts.username) payload.username = opts.username;
+        if (typeof opts.strictClaim === "boolean") payload.strictClaim = opts.strictClaim;
+        if (typeof opts.color === "string" && opts.color) payload.color = opts.color;
+        if (typeof opts.avatar === "string") payload.avatar = opts.avatar;
+        if (opts.settings && typeof opts.settings === "object") payload.settings = opts.settings;
+        const res = await this._proxyFetch(`${base}/auth/firebase-sync`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(payload),
+        });
+        if (res?.status === 409 && res.text) {
+          const errObj = JSON.parse(res.text);
+          const conflictErr = new Error(errObj?.error || "Username is already claimed by another account.");
+          conflictErr.isConflict = true;
+          throw conflictErr;
+        }
+        if (res?.ok && res.text) {
+          const d = JSON.parse(res.text);
+          if (d?.ok && d.account) return d.account;
+        }
+      } catch (err) {
+        if (err?.isConflict) throw err;
+      }
+      return null;
+    }
+
+    async _claimStaticUsername() {
+      if (!this.authSession?.sessionToken || !this.authSession?.account?.id) {
+        this._setAuthStatus("Sign in first to lock a static username.", "err");
+        return;
+      }
+      if (this.authSession.account.usernameLocked) {
+        this._setAuthStatus("Your static username is already permanently locked.", "err");
+        return;
+      }
+      const raw = this.els?.claimUsernameInput?.value || "";
+      const uid = this.authSession.account.id;
+      const check = await this._checkUsernameAvailableEverywhere(raw, uid);
+      if (!check.ok) {
+        this._setAuthStatus(check.error, "err");
+        this.els?.claimUsernameInput?.focus();
+        return;
+      }
+      await this._fbEnsureFreshToken();
+      const idToken = this.authSession.sessionToken;
+      const tag = this._allocateUniqueTagForUid(uid, this.authSession.account.tag);
+      const chosen = check.username;
+      const displayName = `${chosen}#${tag}`;
+
+      try {
+        const nodeAcc = await this._syncAccountWithNode(idToken, {
+          username: chosen,
+          strictClaim: true,
+          color: this.userProfile?.color || colorForUserId(uid),
+          avatar: this.userProfile?.avatar || "",
+        });
+        const finalTag = nodeAcc?.tag && /^\d{4}$/.test(String(nodeAcc.tag)) ? String(nodeAcc.tag) : tag;
+        const finalDisplay = `${chosen}#${finalTag}`;
+        await this._fbUpdateAuthDisplayName(idToken, finalDisplay);
+        const updatedAcc = {
+          ...this.authSession.account,
+          ...(nodeAcc || {}),
+          id: uid,
+          tag: finalTag,
+          username: chosen,
+          displayName: finalDisplay,
+          usernameLocked: true,
+        };
+        this.authSession.account = updatedAcc;
+        await this.storage.set({ agAuthSession: this.authSession });
+        this._applyAccountToLocal(updatedAcc);
+        this._renderAuthUI();
+        await this._refreshNodeUsers().catch(() => {});
+        this._setAuthStatus(`Locked permanent username ${finalDisplay}`, "ok");
+      } catch (err) {
+        this._setAuthStatus(err?.message || "Could not claim username.", "err");
+      }
+    }
+
     async _saveUserProfile() {
       const { els } = this;
-      const uid = this.userProfile.id || makeUserId();
-      const tag = /^\d{4}$/.test(String(this.userProfile.tag || "")) ? String(this.userProfile.tag) : tagForUserId(uid);
+      const signedInAcc = this.authSession?.sessionToken && this.authSession?.account?.id
+        ? this.authSession.account
+        : null;
+      const uid = signedInAcc ? signedInAcc.id : (this.anonProfile?.id || makeUserId());
+      const tag = signedInAcc
+        ? this._allocateUniqueTagForUid(uid, signedInAcc.tag || this.userProfile.tag)
+        : (/^\d{4}$/.test(String(this.anonProfile?.tag || "")) ? String(this.anonProfile.tag) : tagForUserId(uid));
       const typedHex = (els?.profileColorHexInput?.value || "").trim();
       const finalColor = /^#[0-9a-fA-F]{6}$/.test(typedHex)
         ? typedHex
         : colorForUserId(uid, this.userProfile.color);
-      // Username remains static (from account or Client#tag placeholder)
-      const staticName = cleanBaseUsername(
-        this.authSession?.account?.username || this.userProfile.name || ""
-      );
+      // Signed-in accounts strictly use their own account username; signed-out guests stay anonymous ("")
+      const staticName = signedInAcc ? cleanBaseUsername(signedInAcc.username || "") : "";
       this.userProfile = {
         ...this.userProfile,
         id: uid,
@@ -7816,7 +8165,30 @@
         groupMode: true,
         mentionOnly: Boolean(els?.mentionOnlyCheck?.checked),
       };
-      await this.storage.set({ agUserProfile: this.userProfile });
+      if (signedInAcc) {
+        this.accountProfiles[uid] = {
+          ...(this.accountProfiles[uid] || {}),
+          id: uid,
+          tag,
+          name: staticName,
+          email: signedInAcc.email || "",
+          color: finalColor,
+          avatar: this.userProfile.avatar || "",
+          mentionOnly: this.userProfile.mentionOnly,
+          usernameLocked: Boolean(signedInAcc.usernameLocked),
+          updatedAt: Date.now(),
+        };
+        await this.storage.set({
+          agUserProfile: this.userProfile,
+          agAccountProfiles: this.accountProfiles,
+        });
+      } else {
+        this.anonProfile = { ...this.userProfile, name: "" };
+        await this.storage.set({
+          agUserProfile: this.userProfile,
+          agAnonProfile: this.anonProfile,
+        });
+      }
       this._syncProfileUI();
       this._renderMessages();
 
@@ -7876,21 +8248,59 @@
       }
     }
 
-    _applyAccountToLocal(acc) {
-      if (!acc || typeof acc !== "object") return;
-      const uid = acc.id || this.userProfile.id;
-      const tag = /^\d{4}$/.test(String(acc.tag || "")) ? String(acc.tag) : tagForUserId(uid);
+    _applyAccountToLocal(acc, syncRemote = true) {
+      if (!acc || typeof acc !== "object" || !acc.id) return;
+      const uid = acc.id;
+      const vault = this.accountProfiles[uid] || {};
+      const tag = this._allocateUniqueTagForUid(uid, acc.tag || vault.tag || "");
+      const candidateName = cleanBaseUsername(acc.username || acc.displayName || vault.name || "");
+      const safeName =
+        candidateName && !this._isUsernameTakenByOtherAccount(candidateName, uid)
+          ? candidateName
+          : this._deriveUniqueFallbackUsername(acc.email || vault.email || "", uid, tag);
       const s = acc.settings && typeof acc.settings === "object" ? acc.settings : {};
+      // Never inherit name, color, or avatar from a previously active `this.userProfile` belonging to another UID
+      const safeColor = colorForUserId(uid, acc.color || vault.color || "");
+      const safeAvatar =
+        typeof acc.avatar === "string" && acc.avatar
+          ? acc.avatar
+          : (typeof vault.avatar === "string" ? vault.avatar : "");
+      const safeMentionOnly =
+        typeof s.mentionOnly === "boolean"
+          ? s.mentionOnly
+          : Boolean(vault.mentionOnly);
+
       this.userProfile = {
-        ...this.userProfile,
         id: uid,
         tag,
-        name: cleanBaseUsername(acc.username || acc.displayName || this.userProfile.name),
-        color: colorForUserId(uid, acc.color || this.userProfile.color),
-        avatar: typeof acc.avatar === "string" && acc.avatar ? acc.avatar : (this.userProfile.avatar || ""),
+        name: safeName,
+        color: safeColor,
+        avatar: safeAvatar,
         groupMode: true,
-        mentionOnly: typeof s.mentionOnly === "boolean" ? s.mentionOnly : this.userProfile.mentionOnly,
+        mentionOnly: safeMentionOnly,
       };
+      this.accountProfiles[uid] = {
+        id: uid,
+        tag,
+        name: safeName,
+        email: acc.email || vault.email || "",
+        color: safeColor,
+        avatar: safeAvatar,
+        mentionOnly: safeMentionOnly,
+        usernameLocked: Boolean(acc.usernameLocked ?? vault.usernameLocked),
+        updatedAt: Date.now(),
+      };
+      if (this.authSession?.account?.id === uid) {
+        this.authSession.account = {
+          ...this.authSession.account,
+          ...acc,
+          tag,
+          username: safeName,
+          displayName: `${safeName}#${tag}`,
+          color: safeColor,
+          avatar: safeAvatar,
+        };
+      }
       let cfgDirty = false;
       if (s.theme && typeof s.theme === "object") {
         this.config.theme = { ...this._getThemeConfig(), ...s.theme };
@@ -7910,10 +8320,18 @@
         this._applyMediaVolumeToAll();
         this.storage.set({ agConfig: this.config }).catch(() => {});
       }
-      this.storage.set({ agUserProfile: this.userProfile }).catch(() => {});
+      this.storage
+        .set({
+          agUserProfile: this.userProfile,
+          agAccountProfiles: this.accountProfiles,
+        })
+        .catch(() => {});
+      if (this.els?.claimUsernameInput) this.els.claimUsernameInput.value = "";
       this._syncProfileUI();
       this._renderMessages();
-      this._syncProfileToNode(true).catch(() => {});
+      if (syncRemote) {
+        this._syncProfileToNode(true).catch(() => {});
+      }
     }
 
     _renderAuthUI() {
@@ -8006,65 +8424,152 @@
       return true;
     }
 
-    async _fbLoadOrCreateUserDoc(uid, email, idToken, isSignUp = false, chosenUsername = "") {
-      const docUrl = `${FB_FS_BASE}/users/${encodeURIComponent(uid)}`;
-      const headers = { Authorization: `Bearer ${idToken}` };
-      try {
-        const getRes = await this._proxyFetch(docUrl, { method: "GET", headers });
-        if (getRes?.ok && getRes.text) {
-          return this._fbDocToAccount(JSON.parse(getRes.text), uid, email);
-        }
-        if (getRes?.status === 404 || isSignUp) {
-          const tag = tagForUserId(uid);
-          const username =
-            cleanBaseUsername(chosenUsername || this.userProfile?.name || email.split("@")[0] || "Client") || "Client";
-          const color = colorForUserId(uid, this.userProfile?.color);
-          const avatar = this.userProfile?.avatar || "";
-          const settingsObj = {
-            groupMode: true,
-            mentionOnly: Boolean(this.userProfile?.mentionOnly),
-            theme: this._getThemeConfig(),
-          };
-          const body = {
-            fields: {
-              uid: { stringValue: uid },
-              tag: { stringValue: tag },
-              username: { stringValue: username },
-              displayName: { stringValue: `${username}#${tag}` },
-              email: { stringValue: email || "" },
-              color: { stringValue: color },
-              avatar: { stringValue: avatar },
-              role: { stringValue: "member" },
-              groups: { arrayValue: { values: [{ stringValue: "members" }] } },
-              settingsJson: { stringValue: JSON.stringify(settingsObj) },
-              updatedAt: { integerValue: String(Date.now()) },
-            },
-          };
-          const putRes = await this._proxyFetch(docUrl, {
-            method: "PATCH",
-            headers: { ...headers, "Content-Type": "application/json" },
-            body: JSON.stringify(body),
-          });
-          if (putRes?.ok && putRes.text) {
-            return this._fbDocToAccount(JSON.parse(putRes.text), uid, email);
+    async _fbLoadOrCreateUserDoc(uid, email, idToken, isSignUp = false, chosenUsername = "", authDisplayName = "") {
+      const vault = this.accountProfiles[uid] || {};
+      const parsedAuthTag = /#(\d{4})$/.exec(String(authDisplayName || "").trim())?.[1] || "";
+      const parsedAuthName = cleanBaseUsername(authDisplayName || "");
+      let fsAcc = null;
+
+      if (!this._firestoreUnavailable) {
+        const docUrl = `${FB_FS_BASE}/users/${encodeURIComponent(uid)}`;
+        const headers = { Authorization: `Bearer ${idToken}` };
+        try {
+          const getRes = await this._proxyFetch(docUrl, { method: "GET", headers });
+          if (getRes?.status === 403 && /ACCESS_DENIED|SERVICE_DISABLED|firestore\.googleapis\.com/i.test(getRes.text || getRes.error || "")) {
+            this._firestoreUnavailable = true;
+          } else if (getRes?.ok && getRes.text) {
+            fsAcc = this._fbDocToAccount(JSON.parse(getRes.text), uid, email);
+            fsAcc.usernameLocked = true;
+          } else if ((getRes?.status === 404 || isSignUp) && !this._firestoreUnavailable) {
+            const initTag = this._allocateUniqueTagForUid(uid, parsedAuthTag || vault.tag || "");
+            const initName =
+              (isSignUp && chosenUsername) ||
+              (parsedAuthName.length >= 2 && !this._isUsernameTakenByOtherAccount(parsedAuthName, uid) ? parsedAuthName : "") ||
+              (vault.name && !this._isUsernameTakenByOtherAccount(vault.name, uid) ? cleanBaseUsername(vault.name) : "") ||
+              this._deriveUniqueFallbackUsername(email, uid, initTag);
+            const initColor = colorForUserId(uid, vault.color || "");
+            const initAvatar = typeof vault.avatar === "string" ? vault.avatar : "";
+            const settingsObj = {
+              groupMode: true,
+              mentionOnly: Boolean(vault.mentionOnly),
+              theme: this._getThemeConfig(),
+            };
+            const body = {
+              fields: {
+                uid: { stringValue: uid },
+                tag: { stringValue: initTag },
+                username: { stringValue: initName },
+                displayName: { stringValue: `${initName}#${initTag}` },
+                email: { stringValue: email || "" },
+                color: { stringValue: initColor },
+                avatar: { stringValue: initAvatar },
+                role: { stringValue: "member" },
+                groups: { arrayValue: { values: [{ stringValue: "members" }] } },
+                settingsJson: { stringValue: JSON.stringify(settingsObj) },
+                updatedAt: { integerValue: String(Date.now()) },
+              },
+            };
+            const putRes = await this._proxyFetch(docUrl, {
+              method: "PATCH",
+              headers: { ...headers, "Content-Type": "application/json" },
+              body: JSON.stringify(body),
+            });
+            if (putRes?.ok && putRes.text) {
+              fsAcc = this._fbDocToAccount(JSON.parse(putRes.text), uid, email);
+              fsAcc.usernameLocked = Boolean(isSignUp || parsedAuthName.length >= 2);
+            }
           }
-        }
-      } catch {}
-      const tag = tagForUserId(uid);
-      const username =
-        cleanBaseUsername(chosenUsername || this.userProfile?.name || email.split("@")[0] || "Client") || "Client";
+        } catch {}
+      }
+
+      const desiredTag = this._allocateUniqueTagForUid(
+        uid,
+        fsAcc?.tag || parsedAuthTag || vault.tag || ""
+      );
+      let desiredName = "";
+      let usernameLocked = false;
+
+      if (isSignUp && chosenUsername.length >= 2) {
+        desiredName = chosenUsername;
+        usernameLocked = true;
+      } else if (parsedAuthName.length >= 2 && !this._isUsernameTakenByOtherAccount(parsedAuthName, uid)) {
+        desiredName = parsedAuthName;
+        usernameLocked = true;
+      } else if (fsAcc?.username && !this._isUsernameTakenByOtherAccount(fsAcc.username, uid)) {
+        desiredName = cleanBaseUsername(fsAcc.username);
+        usernameLocked = Boolean(fsAcc.usernameLocked);
+      } else if (vault.name && !this._isUsernameTakenByOtherAccount(vault.name, uid)) {
+        desiredName = cleanBaseUsername(vault.name);
+        usernameLocked = Boolean(vault.usernameLocked);
+      } else {
+        desiredName = this._deriveUniqueFallbackUsername(email, uid, desiredTag);
+        usernameLocked = false;
+      }
+
+      const desiredColor = colorForUserId(uid, fsAcc?.color || vault.color || "");
+      const desiredAvatar =
+        (typeof fsAcc?.avatar === "string" && fsAcc.avatar) ||
+        (typeof vault.avatar === "string" ? vault.avatar : "");
+      const desiredSettings =
+        fsAcc?.settings && Object.keys(fsAcc.settings).length
+          ? fsAcc.settings
+          : {
+              groupMode: true,
+              mentionOnly: Boolean(vault.mentionOnly),
+              theme: this._getThemeConfig(),
+            };
+
+      // Sync & enforce 1-to-1 uniqueness on the paired Android World Node
+      const nodeAcc = await this._syncAccountWithNode(idToken, {
+        username: desiredName,
+        strictClaim: Boolean(isSignUp && chosenUsername.length >= 2),
+        color: desiredColor,
+        avatar: desiredAvatar,
+        settings: desiredSettings,
+      });
+
+      const finalTag =
+        nodeAcc?.tag && /^\d{4}$/.test(String(nodeAcc.tag))
+          ? String(nodeAcc.tag)
+          : desiredTag;
+      const finalUsername =
+        nodeAcc?.username && cleanBaseUsername(nodeAcc.username).length >= 2
+          ? cleanBaseUsername(nodeAcc.username)
+          : desiredName;
+      const finalLocked = Boolean(
+        usernameLocked || nodeAcc?.usernameLocked || (isSignUp && chosenUsername.length >= 2)
+      );
+      const finalDisplayName = `${finalUsername}#${finalTag}`;
+
+      // Persist canonical `Username#XXXX` into Firebase Auth displayName whenever locked so future
+      // sign-ins across any tab/device recover the exact static username even without Firestore.
+      if (finalLocked && String(authDisplayName || "").trim() !== finalDisplayName) {
+        await this._fbUpdateAuthDisplayName(idToken, finalDisplayName);
+      }
+
       return {
         id: uid,
-        tag,
-        username,
-        displayName: `${username}#${tag}`,
-        email,
-        color: colorForUserId(uid, this.userProfile?.color),
-        avatar: this.userProfile?.avatar || "",
-        role: "member",
-        groups: ["members"],
-        permissions: ["chat"],
-        settings: {},
+        tag: finalTag,
+        username: finalUsername,
+        displayName: finalDisplayName,
+        usernameLocked: finalLocked,
+        email: email || nodeAcc?.email || fsAcc?.email || "",
+        color: colorForUserId(uid, nodeAcc?.color || desiredColor),
+        avatar:
+          (typeof nodeAcc?.avatar === "string" && nodeAcc.avatar) ||
+          desiredAvatar ||
+          "",
+        role: nodeAcc?.role || fsAcc?.role || "member",
+        groups: Array.isArray(nodeAcc?.groups)
+          ? nodeAcc.groups
+          : (fsAcc?.groups || ["members"]),
+        permissions: Array.isArray(nodeAcc?.permissions)
+          ? nodeAcc.permissions
+          : (fsAcc?.permissions || ["chat"]),
+        settings:
+          (nodeAcc?.settings && typeof nodeAcc.settings === "object" && Object.keys(nodeAcc.settings).length
+            ? nodeAcc.settings
+            : desiredSettings) || {},
       };
     }
 
@@ -8072,13 +8577,11 @@
       if (!this.authSession?.sessionToken) return;
       const ok = await this._fbEnsureFreshToken();
       if (!ok) {
-        this.authSession = { sessionToken: "", refreshToken: "", expiresAt: 0, account: null };
-        await this.storage.set({ agAuthSession: this.authSession });
-        this._renderAuthUI();
+        await this._logoutAccount(true);
         return;
       }
       try {
-        const res = await this._proxyFetch(`${FB_AUTH_BASE}/accounts:lookup?key=${FB_API_KEY}`, {
+        let res = await this._proxyFetch(`${FB_AUTH_BASE}/accounts:lookup?key=${FB_API_KEY}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ idToken: this.authSession.sessionToken }),
@@ -8086,16 +8589,29 @@
         if (!res?.ok) {
           const refreshed = await this._fbRefreshIdToken();
           if (!refreshed) {
-            this.authSession = { sessionToken: "", refreshToken: "", expiresAt: 0, account: null };
-            await this.storage.set({ agAuthSession: this.authSession });
-            this._renderAuthUI();
+            await this._logoutAccount(true);
             return;
           }
+          res = await this._proxyFetch(`${FB_AUTH_BASE}/accounts:lookup?key=${FB_API_KEY}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ idToken: this.authSession.sessionToken }),
+          });
         }
-        const uid = this.authSession.account?.id;
-        const email = this.authSession.account?.email || "";
+        const lookupData = res?.ok && res.text ? JSON.parse(res.text) : null;
+        const fbUser = Array.isArray(lookupData?.users) ? lookupData.users[0] : null;
+        const uid = fbUser?.localId || this.authSession.account?.id;
+        const email = fbUser?.email || this.authSession.account?.email || "";
+        const authDisplayName = fbUser?.displayName || "";
         if (uid) {
-          const acc = await this._fbLoadOrCreateUserDoc(uid, email, this.authSession.sessionToken, false);
+          const acc = await this._fbLoadOrCreateUserDoc(
+            uid,
+            email,
+            this.authSession.sessionToken,
+            false,
+            "",
+            authDisplayName
+          );
           this.authSession.account = acc;
           await this.storage.set({ agAuthSession: this.authSession });
           this._applyAccountToLocal(acc);
@@ -8119,10 +8635,18 @@
         this._setAuthStatus("Password must be at least 6 characters.", "err");
         return;
       }
-      if (mode === "register" && chosenUsername.length < 2) {
-        this._setAuthStatus("Enter a static username (at least 2 characters).", "err");
-        nameEl?.focus();
-        return;
+      if (mode === "register") {
+        if (chosenUsername.length < 2) {
+          this._setAuthStatus("Enter a static username (at least 2 characters).", "err");
+          nameEl?.focus();
+          return;
+        }
+        const avail = await this._checkUsernameAvailableEverywhere(chosenUsername, "");
+        if (!avail.ok) {
+          this._setAuthStatus(avail.error, "err");
+          nameEl?.focus();
+          return;
+        }
       }
       this._setAuthStatus(mode === "register" ? "Creating Firebase account…" : "Signing in…");
       try {
@@ -8143,12 +8667,25 @@
         }
         const uid = data.localId;
         const idToken = data.idToken;
+        let authDisplayName = data.displayName || "";
+        if (!authDisplayName && mode !== "register") {
+          try {
+            const lk = await this._proxyFetch(`${FB_AUTH_BASE}/accounts:lookup?key=${FB_API_KEY}`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ idToken }),
+            });
+            const lkObj = lk?.ok && lk.text ? JSON.parse(lk.text) : null;
+            authDisplayName = lkObj?.users?.[0]?.displayName || "";
+          } catch {}
+        }
         const acc = await this._fbLoadOrCreateUserDoc(
           uid,
           data.email || email,
           idToken,
           mode === "register",
-          chosenUsername
+          chosenUsername,
+          authDisplayName
         );
         this.authSession = {
           sessionToken: idToken,
@@ -8159,14 +8696,13 @@
         await this.storage.set({ agAuthSession: this.authSession });
         if (pEl) pEl.value = "";
         if (nameEl) nameEl.value = "";
-        this._applyAccountToLocal(acc);
+        this._applyAccountToLocal(acc, true);
         this._renderAuthUI();
-        await this._saveUserProfile();
         this._refreshModels().catch(() => {});
         this._syncNodeConversations().catch(() => {});
         await this._refreshNodeUsers();
         this._setAuthStatus(
-          mode === "register" ? `Account created (${acc.displayName})` : "Signed in & settings synced",
+          mode === "register" ? `Account created (${acc.displayName})` : `Signed in as ${acc.displayName}`,
           "ok"
         );
       } catch (err) {
@@ -8185,46 +8721,104 @@
         mediaVolume: this._getMediaVolumePct(),
         mediaMuted: Boolean(this.config?.mediaMuted),
       };
-      // Username & tag remain static after account creation; sync only color, avatar, and settings
-      const mask = ["color", "avatar", "settingsJson", "updatedAt"]
-        .map((f) => `updateMask.fieldPaths=${encodeURIComponent(f)}`)
-        .join("&");
+      let syncedAny = false;
+
+      // 1. Sync per-account settings to paired Android World Node
       try {
-        const res = await this._proxyFetch(`${FB_FS_BASE}/users/${encodeURIComponent(uid)}?${mask}`, {
-          method: "PATCH",
-          headers: {
-            Authorization: `Bearer ${this.authSession.sessionToken}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            fields: {
-              color: { stringValue: this.userProfile.color || colorForUserId(uid) },
-              avatar: { stringValue: this.userProfile.avatar || "" },
-              settingsJson: { stringValue: JSON.stringify(settingsObj) },
-              updatedAt: { integerValue: String(Date.now()) },
-            },
-          }),
+        const nodeAcc = await this._syncAccountWithNode(this.authSession.sessionToken, {
+          color: this.userProfile.color || colorForUserId(uid),
+          avatar: this.userProfile.avatar || "",
+          settings: settingsObj,
         });
-        if (res?.ok && res.text) {
-          const acc = this._fbDocToAccount(JSON.parse(res.text), uid, this.authSession.account.email);
-          this.authSession.account = acc;
+        if (nodeAcc) {
+          this.authSession.account = {
+            ...this.authSession.account,
+            ...nodeAcc,
+          };
           await this.storage.set({ agAuthSession: this.authSession });
           this._renderAuthUI();
-          if (showStatus) this._setAuthStatus("Settings synced to Firebase.", "ok");
-        } else if (showStatus) {
-          this._setAuthStatus(`Sync failed (HTTP ${res?.status || "error"})`, "err");
+          syncedAny = true;
         }
-      } catch (err) {
-        if (showStatus) this._setAuthStatus(`Sync failed: ${err.message || err}`, "err");
+      } catch {}
+
+      // 2. Also sync to Firestore when enabled on the Firebase project
+      if (!this._firestoreUnavailable) {
+        const mask = ["color", "avatar", "settingsJson", "updatedAt"]
+          .map((f) => `updateMask.fieldPaths=${encodeURIComponent(f)}`)
+          .join("&");
+        try {
+          const res = await this._proxyFetch(`${FB_FS_BASE}/users/${encodeURIComponent(uid)}?${mask}`, {
+            method: "PATCH",
+            headers: {
+              Authorization: `Bearer ${this.authSession.sessionToken}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              fields: {
+                color: { stringValue: this.userProfile.color || colorForUserId(uid) },
+                avatar: { stringValue: this.userProfile.avatar || "" },
+                settingsJson: { stringValue: JSON.stringify(settingsObj) },
+                updatedAt: { integerValue: String(Date.now()) },
+              },
+            }),
+          });
+          if (res?.status === 403 && /ACCESS_DENIED|SERVICE_DISABLED|firestore\.googleapis\.com/i.test(res.text || res.error || "")) {
+            this._firestoreUnavailable = true;
+          } else if (res?.ok && res.text) {
+            const fsAcc = this._fbDocToAccount(JSON.parse(res.text), uid, this.authSession.account.email);
+            this.authSession.account = {
+              ...this.authSession.account,
+              color: fsAcc.color,
+              avatar: fsAcc.avatar,
+              settings: fsAcc.settings,
+            };
+            await this.storage.set({ agAuthSession: this.authSession });
+            this._renderAuthUI();
+            syncedAny = true;
+          }
+        } catch {}
+      }
+
+      this.accountProfiles[uid] = {
+        ...(this.accountProfiles[uid] || {}),
+        id: uid,
+        tag: this.authSession.account.tag || tagForUserId(uid),
+        name: this.authSession.account.username,
+        email: this.authSession.account.email || "",
+        color: this.userProfile.color || colorForUserId(uid),
+        avatar: this.userProfile.avatar || "",
+        mentionOnly: Boolean(this.userProfile.mentionOnly),
+        usernameLocked: Boolean(this.authSession.account.usernameLocked),
+        updatedAt: Date.now(),
+      };
+      await this.storage.set({ agAccountProfiles: this.accountProfiles }).catch(() => {});
+      if (showStatus) {
+        this._setAuthStatus(syncedAny ? "Account settings synced." : "Account settings saved locally.", "ok");
       }
     }
 
-    async _logoutAccount() {
+    async _logoutAccount(silent = false) {
+      const oldToken = this.authSession?.sessionToken || "";
+      const base = this._nodeBaseUrl();
+      if (oldToken && this.config.adapter === "http" && base) {
+        this._proxyFetch(`${base}/auth/logout`, {
+          method: "POST",
+          headers: this._authHeaders(),
+        }).catch(() => {});
+      }
       this.authSession = { sessionToken: "", refreshToken: "", expiresAt: 0, account: null };
-      await this.storage.set({ agAuthSession: this.authSession });
+      // Reset active profile strictly to the anonymous guest placeholder so signing into another
+      // account can never inherit the previous account's username, UID, tag, color, or avatar.
+      this.userProfile = { ...this.anonProfile, name: "" };
+      if (this.els?.claimUsernameInput) this.els.claimUsernameInput.value = "";
+      await this.storage.set({
+        agAuthSession: this.authSession,
+        agUserProfile: this.userProfile,
+      });
       this._renderAuthUI();
       this._syncProfileUI();
-      this._setAuthStatus("Signed out.");
+      this._renderMessages();
+      if (!silent) this._setAuthStatus("Signed out.");
     }
 
     async _refreshNodeAccounts() {
@@ -8232,6 +8826,42 @@
       if (!listEl || !this.authSession?.sessionToken) return;
       await this._fbEnsureFreshToken();
       try {
+        const base = this._nodeBaseUrl();
+        if (this.config.adapter === "http" && base) {
+          const nodeRes = await this._proxyFetch(`${base}/auth/accounts`, {
+            method: "GET",
+            headers: this._authHeaders(),
+          });
+          if (nodeRes?.ok && nodeRes.text) {
+            const nodeData = JSON.parse(nodeRes.text);
+            const accounts = Array.isArray(nodeData.accounts) ? nodeData.accounts : [];
+            if (!accounts.length) {
+              listEl.innerHTML = `<div class="ag-share-qr-hint">No accounts yet.</div>`;
+              return;
+            }
+            listEl.innerHTML = accounts
+              .map((a) => {
+                const col = colorForUserId(a.id, a.color);
+                const r = String(a.role || "member").toLowerCase();
+                return (
+                  `<div class="ag-user-roster-row" title="UserID: ${escapeHtml(a.id || "")}">` +
+                  `<span class="ag-user-roster-info">` +
+                  this._renderAvatarRingHtml(a.displayName || a.username, col, a.avatar || "", "ag-avatar-md") +
+                  `<span class="ag-user-roster-name" style="color:${escapeHtml(col)}">${escapeHtml(a.displayName || a.username)}</span>` +
+                  `</span>` +
+                  `<select class="ag-role-select" data-role-account="${escapeHtml(a.id)}">` +
+                  `<option value="developer"${r === "developer" || r === "owner" ? " selected" : ""}>Developer</option>` +
+                  `<option value="member"${r === "member" ? " selected" : ""}>Member</option>` +
+                  `<option value="guest"${r === "guest" ? " selected" : ""}>Guest</option>` +
+                  `</select>` +
+                  `</div>`
+                );
+              })
+              .join("");
+            return;
+          }
+        }
+        if (this._firestoreUnavailable) return;
         const res = await this._proxyFetch(`${FB_FS_BASE}/users?pageSize=100`, {
           method: "GET",
           headers: { Authorization: `Bearer ${this.authSession.sessionToken}` },
@@ -8269,6 +8899,33 @@
     async _setAccountRole(accountId, role) {
       if (!this.authSession?.sessionToken || !accountId) return;
       await this._fbEnsureFreshToken();
+      const base = this._nodeBaseUrl();
+      if (this.config.adapter === "http" && base) {
+        try {
+          const nodeRes = await this._proxyFetch(`${base}/auth/role`, {
+            method: "POST",
+            headers: this._authHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify({ accountId, role }),
+          });
+          if (nodeRes?.ok && nodeRes.text) {
+            const d = JSON.parse(nodeRes.text);
+            const acc = d?.account;
+            if (acc) {
+              this._setAuthStatus(`Updated ${acc.displayName} → ${role.toUpperCase()}`, "ok");
+              if (this.authSession?.account?.id === accountId) {
+                this.authSession.account = { ...this.authSession.account, ...acc };
+                await this.storage.set({ agAuthSession: this.authSession });
+                this._renderAuthUI();
+              }
+              return;
+            }
+          } else if (nodeRes?.status === 403) {
+            this._setAuthStatus("Role update denied (Developer role required).", "err");
+            return;
+          }
+        } catch {}
+      }
+      if (this._firestoreUnavailable) return;
       const grp = role === "developer" ? "developers" : `${role}s`;
       const mask = "updateMask.fieldPaths=role&updateMask.fieldPaths=groups&updateMask.fieldPaths=updatedAt";
       try {
