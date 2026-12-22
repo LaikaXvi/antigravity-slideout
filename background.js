@@ -348,6 +348,55 @@ async function persistRecoveredEndpoint(token, nextUrl, nextLanUrl = "") {
   }
 }
 
+const verifiedQuickTunnelHosts = new Set();
+
+async function queryDohHasAnswer(dohUrl) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 3000);
+  try {
+    const r = await fetch(dohUrl, {
+      method: "GET",
+      headers: { Accept: "application/dns-json" },
+      cache: "no-store",
+      signal: ctrl.signal,
+    });
+    if (!r.ok) return null;
+    const j = await r.json();
+    return Boolean(j && j.Status === 0 && Array.isArray(j.Answer) && j.Answer.length > 0);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+async function waitQuickTunnelDnsReady(endpointUrl, maxWaitMs = 20000) {
+  let host = "";
+  try {
+    host = new URL(endpointUrl).hostname || "";
+  } catch {
+    return true;
+  }
+  if (!host.endsWith(".trycloudflare.com")) return true;
+  if (verifiedQuickTunnelHosts.has(host)) return true;
+  const deadline = Date.now() + maxWaitMs;
+  while (Date.now() < deadline) {
+    const [gRes, cfRes] = await Promise.all([
+      queryDohHasAnswer(`https://dns.google/resolve?name=${encodeURIComponent(host)}&type=A`),
+      queryDohHasAnswer(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(host)}&type=A`),
+    ]);
+    // If both DoH endpoints are unreachable/blocked offline, don't stall
+    if (gRes === null && cfRes === null) return true;
+    if ((gRes === true && cfRes === true) || (gRes === true && cfRes === null) || (cfRes === true && gRes === null)) {
+      await new Promise((res) => setTimeout(res, 2000));
+      verifiedQuickTunnelHosts.add(host);
+      return true;
+    }
+    await new Promise((res) => setTimeout(res, 1500));
+  }
+  return false;
+}
+
 async function discoverTunnelBeacon(token, currentEndpoint, waitRetry = false, lanEndpoint = "") {
   const cleanTok = String(token || "").trim();
   if (!cleanTok) return { ok: false, url: null, lanUrl: null, changed: false };
@@ -464,49 +513,13 @@ async function discoverTunnelBeacon(token, currentEndpoint, waitRetry = false, l
       else sameList.push(item);
       if (seen.size >= 3) break;
     }
-    const waitQuickTunnelDnsReady = async (endpointUrl, maxWaitMs = 15000) => {
-      let host = "";
-      try {
-        host = new URL(endpointUrl).hostname || "";
-      } catch {
-        return true;
-      }
-      if (!host.endsWith(".trycloudflare.com")) return true;
-      const deadline = Date.now() + maxWaitMs;
-      while (Date.now() < deadline) {
-        const ctrl = new AbortController();
-        const t = setTimeout(() => ctrl.abort(), 3000);
-        try {
-          const r = await fetch(`https://dns.google/resolve?name=${encodeURIComponent(host)}&type=A`, {
-            method: "GET",
-            headers: { Accept: "application/dns-json" },
-            cache: "no-store",
-            signal: ctrl.signal,
-          });
-          if (r.ok) {
-            const j = await r.json();
-            if (j && j.Status === 0 && Array.isArray(j.Answer) && j.Answer.length > 0) {
-              return true;
-            }
-          }
-        } catch {
-          // If DoH itself is blocked/offline, don't block the probe
-          return true;
-        } finally {
-          clearTimeout(t);
-        }
-        await new Promise((res) => setTimeout(res, 1500));
-      }
-      return false;
-    };
-
     const candidates = [...freshDiff, ...sameList];
     for (const item of candidates) {
       const cand = item.url;
       if (cand !== curNorm && Math.abs(now - item.ts) < 120000) {
-        // Wait for global DNS via DoH BEFORE calling fetch(cand) so the OS/router
-        // never receives NXDOMAIN and caches it for 5 minutes!
-        await waitQuickTunnelDnsReady(cand, 15000);
+        // Wait for global DNS via dual DoH BEFORE calling fetch(cand) so the OS/router
+        // never receives NXDOMAIN and caches it for 5-15 minutes!
+        await waitQuickTunnelDnsReady(cand, 20000);
       }
       let healthy = await probeEndpointHealth(cand, 5500, cleanTok);
       if (!healthy && cand !== curNorm && Math.abs(now - item.ts) < 120000) {
@@ -953,6 +966,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg?.type === "AG_CHECK_UPDATES") {
     checkForUpdates().then((info) => sendResponse(info || { error: "Could not reach GitHub." }));
+    return true;
+  }
+
+  if (msg?.type === "AG_WAIT_TUNNEL_DNS") {
+    waitQuickTunnelDnsReady(msg.url || "", Number(msg.maxWaitMs) || 20000)
+      .then((ready) => sendResponse({ ok: true, ready: Boolean(ready) }))
+      .catch(() => sendResponse({ ok: true, ready: false }));
     return true;
   }
 

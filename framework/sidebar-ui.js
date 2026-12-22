@@ -4645,8 +4645,9 @@
       this.els.settingsStatus.classList.remove("ag-error");
 
       // Verify reachability immediately; if the paired Quick Tunnel is mid-DNS propagation on the
-      // local ISP resolver, use saved LAN / beacon recovery right away so chat works in <1s.
-      (async () => {
+      // local ISP resolver, use saved LAN if reachable, otherwise wait for dual-DoH confirmation
+      // BEFORE Chrome sends its first DNS query (prevents 5-15m OS/router NXDOMAIN negative cache).
+      const dnsGate = (async () => {
         const curBase = this._nodeBaseUrl();
         const headers = this.config.apiKey ? { Authorization: `Bearer ${this.config.apiKey}` } : {};
         const isQuick = /\.trycloudflare\.com\b/i.test(curBase);
@@ -4660,6 +4661,17 @@
             this._onNodeConnectionChanged();
           }
         }
+        const activeBase = this._nodeBaseUrl();
+        if (activeBase && /\.trycloudflare\.com\b/i.test(activeBase) && typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+          this.els.settingsStatus.textContent = "Paired! Verifying Quick Tunnel DNS…";
+          await chrome.runtime.sendMessage({ type: "AG_WAIT_TUNNEL_DNS", url: activeBase, maxWaitMs: 20000 }).catch(() => {});
+        }
+      })();
+      this._dnsGatePromise = dnsGate;
+
+      (async () => {
+        await dnsGate;
+        const headers = this.config.apiKey ? { Authorization: `Bearer ${this.config.apiKey}` } : {};
         const activeBase = this._nodeBaseUrl();
         if (activeBase) {
           const probe = await this._proxyFetchOnce(`${activeBase}/health`, { method: "GET", headers });
@@ -11467,6 +11479,9 @@
           senderColor: m.senderColor,
           senderAvatar: m.senderAvatar,
         }));
+        if (this._dnsGatePromise) {
+          await this._dnsGatePromise.catch(() => {});
+        }
         const reply = await adapter.send({
           messages: outboundMessages,
           context,
