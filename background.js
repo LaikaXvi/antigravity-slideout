@@ -464,12 +464,52 @@ async function discoverTunnelBeacon(token, currentEndpoint, waitRetry = false, l
       else sameList.push(item);
       if (seen.size >= 3) break;
     }
+    const waitQuickTunnelDnsReady = async (endpointUrl, maxWaitMs = 15000) => {
+      let host = "";
+      try {
+        host = new URL(endpointUrl).hostname || "";
+      } catch {
+        return true;
+      }
+      if (!host.endsWith(".trycloudflare.com")) return true;
+      const deadline = Date.now() + maxWaitMs;
+      while (Date.now() < deadline) {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 3000);
+        try {
+          const r = await fetch(`https://dns.google/resolve?name=${encodeURIComponent(host)}&type=A`, {
+            method: "GET",
+            headers: { Accept: "application/dns-json" },
+            cache: "no-store",
+            signal: ctrl.signal,
+          });
+          if (r.ok) {
+            const j = await r.json();
+            if (j && j.Status === 0 && Array.isArray(j.Answer) && j.Answer.length > 0) {
+              return true;
+            }
+          }
+        } catch {
+          // If DoH itself is blocked/offline, don't block the probe
+          return true;
+        } finally {
+          clearTimeout(t);
+        }
+        await new Promise((res) => setTimeout(res, 1500));
+      }
+      return false;
+    };
+
     const candidates = [...freshDiff, ...sameList];
     for (const item of candidates) {
       const cand = item.url;
+      if (cand !== curNorm && Math.abs(now - item.ts) < 120000) {
+        // Wait for global DNS via DoH BEFORE calling fetch(cand) so the OS/router
+        // never receives NXDOMAIN and caches it for 5 minutes!
+        await waitQuickTunnelDnsReady(cand, 15000);
+      }
       let healthy = await probeEndpointHealth(cand, 5500, cleanTok);
       if (!healthy && cand !== curNorm && Math.abs(now - item.ts) < 120000) {
-        // Brand-new Quick Tunnel DNS may take ~1-2s to resolve at local resolver
         await new Promise((r) => setTimeout(r, 1500));
         healthy = await probeEndpointHealth(cand, 5500, cleanTok);
       }
