@@ -4615,10 +4615,11 @@
       this._lastTunnelRecoverFailAt = 0;
       this._tunnelRecoverPromise = null;
       this._imageCache?.clear?.();
+      const sameNode = Boolean(this.config.apiKey && parsed.token && this.config.apiKey === parsed.token);
       this.config.adapter = "http";
       this.config.endpointUrl = parsed.url;
       this.config.apiKey = parsed.token;
-      this.config.lanEndpointUrl = parsed.lanUrl || "";
+      this.config.lanEndpointUrl = parsed.lanUrl || (sameNode ? this.config.lanEndpointUrl || "" : "");
       if (prevEndpoint && prevEndpoint !== parsed.url) {
         this.conversationId = null;
         this.authSession = null;
@@ -4643,13 +4644,25 @@
       this.els.settingsStatus.textContent = "Paired! Connecting to World…";
       this.els.settingsStatus.classList.remove("ag-error");
 
-      // Verify reachability immediately; if the paired Quick Tunnel rotated or is mid-DNS propagation,
-      // auto-discover the node's live signed beacon / LAN bridge right away using the paired token.
+      // Verify reachability immediately; if the paired Quick Tunnel is mid-DNS propagation on the
+      // local ISP resolver, use saved LAN / beacon recovery right away so chat works in <1s.
       (async () => {
         const curBase = this._nodeBaseUrl();
         const headers = this.config.apiKey ? { Authorization: `Bearer ${this.config.apiKey}` } : {};
-        if (curBase) {
-          const probe = await this._proxyFetchOnce(`${curBase}/health`, { method: "GET", headers });
+        const isQuick = /\.trycloudflare\.com\b/i.test(curBase);
+        if (isQuick && this.config.lanEndpointUrl) {
+          const lanBase = String(this.config.lanEndpointUrl).replace(/\/chat\/?$/i, "").replace(/\/+$/, "");
+          const lanProbe = await this._proxyFetchOnce(`${lanBase}/health`, { method: "GET", headers });
+          if (lanProbe?.ok) {
+            this.config.endpointUrl = `${lanBase}/chat`;
+            if (this.els?.endpointInput) this.els.endpointInput.value = this.config.endpointUrl;
+            this.storage.set({ agConfig: this.config }).catch(() => {});
+            this._onNodeConnectionChanged();
+          }
+        }
+        const activeBase = this._nodeBaseUrl();
+        if (activeBase) {
+          const probe = await this._proxyFetchOnce(`${activeBase}/health`, { method: "GET", headers });
           if (!probe?.ok && this._isTunnelDropResult(probe)) {
             this.els.settingsStatus.textContent = "Paired! Locating live World tunnel…";
             await this._discoverLiveTunnelEndpoint(true);
