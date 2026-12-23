@@ -9520,7 +9520,8 @@
         const last = this.messages[this.messages.length - 1];
         if (last && last.role === "assistant") {
           last.status = "";
-          if (last.content === "…") last.content = "(Stopped)";
+          last.userCancelled = true;
+          if (last.content === "…") last.content = "(Paused by user)";
         }
         controller.abort();
       }
@@ -10858,6 +10859,9 @@
           : 0;
 
       if (!isWorking && !hasTools && !hasPhases) {
+        if (msg.userCancelled && !msg.isError) {
+          return `<div class="ag-work-status-only"><span class="ag-work-text">Paused by user</span></div>`;
+        }
         if (durMs >= 1000 && !msg.isError && msg.content && msg.content !== "…") {
           return `<div class="ag-work-status-only"><span class="ag-work-text">Thought for ${escapeHtml(
             formatElapsed(durMs)
@@ -11478,6 +11482,7 @@
           senderName: m.senderName,
           senderColor: m.senderColor,
           senderAvatar: m.senderAvatar,
+          userCancelled: m.userCancelled ? true : undefined,
         }));
         if (this._dnsGatePromise) {
           await this._dnsGatePromise.catch(() => {});
@@ -11608,7 +11613,8 @@
         if (this.abortController === controller && assistantMsg) {
           if (err.name === "AbortError") {
             wasAborted = true;
-            assistantMsg.content = assistantMsg.content === "…" ? "(Stopped)" : assistantMsg.content;
+            assistantMsg.userCancelled = true;
+            assistantMsg.content = assistantMsg.content === "…" ? "(Paused by user)" : assistantMsg.content;
           } else {
             assistantMsg.content = `Error: ${err.message || String(err)}`;
             assistantMsg.isError = true;
